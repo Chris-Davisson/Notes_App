@@ -1,0 +1,303 @@
+import { randomUUID } from 'node:crypto';
+import * as nodeFs from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import type { FileStat, WsPath } from '../../contracts/paths';
+import type { ExpectedSelfChange, FileChange } from '../../contracts/watcher';
+import type { MoveRequest, MutationHooks, MutationResult, ReadPreviewResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
+import { WRITE_TEMP_PREFIX } from '../../shared/ignore';
+import { decode, encode } from '../../shared/text-codec';
+import { wsPathKey } from '../../shared/workspace-path';
+import { AccessError } from '../access';
+import { toFileStat } from '../fs-stat';
+
+/**
+ * Block: write-path (main). The only mutation funnel (VISION Clarification 4):
+ * access check → mtime check → history hook → atomic write → watcher expectation.
+ * The expectation is set before the final rename (a rename keeps the temp
+ * file's mtime), so the watcher can never see the app's own write first.
+ */
+export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'unlink' | 'mkdir' | 'copyFile' | 'cp'>;
+
+export interface WritePathOptions {
+  access: { resolve(path: WsPath, mode?: 'existing' | 'new'): Promise<string> };
+  watcher: { expectSelfChange(change: ExpectedSelfChange): void };
+  hooks?: MutationHooks;
+  trash(absolute: string): Promise<void>;
+  textSizeLimitBytes: number;
+  renameRetryCount: number;
+  renameRetryBackoffMs: number;
+  caseInsensitive: boolean;
+  fs?: WriteFs;
+  sleep?: (ms: number) => Promise<void>;
+  /** Every successful mutation, so the scanner's entry list stays current. */
+  onMutated?: (changes: FileChange[]) => void;
+}
+
+export const NO_HOOKS: MutationHooks = {
+  beforeOverwrite: async () => {},
+  afterWrite: async () => {},
+  beforeDelete: async () => {},
+  afterMove: async () => {},
+};
+
+const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+export type WritePath = ReturnType<typeof createWritePath>;
+
+export function createWritePath(options: WritePathOptions) {
+  const fs = options.fs ?? nodeFs;
+  const hooks = options.hooks ?? NO_HOOKS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const locks = new Map<string, Promise<unknown>>();
+
+  /** One mutation at a time per path. */
+  function locked<T>(paths: WsPath[], run: () => Promise<T>): Promise<T> {
+    const keys = paths.map((p) => wsPathKey(p, options.caseInsensitive));
+    const prior = Promise.all(keys.map((k) => locks.get(k)?.catch(() => {})));
+    const next = prior.then(run);
+    for (const k of keys) locks.set(k, next);
+    void next.finally(() => keys.forEach((k) => locks.get(k) === next && locks.delete(k))).catch(() => {});
+    return next;
+  }
+
+  async function stat(absolute: string) {
+    try {
+      return await fs.lstat(absolute);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+      throw error;
+    }
+  }
+
+  async function renameWithRetry(from: string, to: string): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(from, to);
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? '';
+        if (!RETRYABLE.has(code) || attempt >= options.renameRetryCount) throw error;
+        await sleep(options.renameRetryBackoffMs * 2 ** attempt);
+      }
+    }
+  }
+
+  const tempBeside = (absolute: string) => join(dirname(absolute), `${WRITE_TEMP_PREFIX}${randomUUID()}`);
+
+  /** Temp file, expectation, rename. Returns the final stat. */
+  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array): Promise<FileStat> {
+    const tmp = tempBeside(absolute);
+    await fs.writeFile(tmp, bytes);
+    try {
+      const s = await fs.lstat(tmp);
+      options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
+      await renameWithRetry(tmp, absolute);
+      return toFileStat(path, s);
+    } catch (error) {
+      await fs.unlink(tmp).catch(() => {});
+      throw error;
+    }
+  }
+
+  function failure(error: unknown): Extract<MutationResult, { ok: false; reason: 'exists' | 'notFound' | 'denied' | 'error' }> {
+    if (error instanceof AccessError) return { ok: false, reason: /Not found/.test(error.message) ? 'notFound' : 'denied', message: error.message };
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return { ok: false, reason: 'notFound', message: String(error) };
+    if (code === 'EEXIST') return { ok: false, reason: 'exists' };
+    return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  async function guard(run: () => Promise<MutationResult>): Promise<MutationResult> {
+    try {
+      return await run();
+    } catch (error) {
+      return failure(error);
+    }
+  }
+
+  const changed = (changes: FileChange[]) => options.onMutated?.(changes);
+
+  return {
+    /** Up to `maxBytes` of a text file, cut back to a whole UTF-8 character. */
+    async readPreview(path: WsPath, maxBytes: number): Promise<ReadPreviewResult> {
+      try {
+        const absolute = await options.access.resolve(path);
+        const handle = await nodeFs.open(absolute, 'r');
+        try {
+          const s = await handle.stat();
+          if (s.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
+          const buffer = new Uint8Array(Math.min(Math.max(0, Math.floor(maxBytes)), s.size));
+          const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+          const truncated = bytesRead < s.size;
+          const decoded = decode(truncated ? wholeCharacters(buffer.subarray(0, bytesRead)) : buffer.subarray(0, bytesRead));
+          if (decoded.kind === 'binary') return { ok: false, reason: 'binary' };
+          return { ok: true, text: decoded.text, truncated, mtimeMs: s.mtimeMs };
+        } finally {
+          await handle.close();
+        }
+      } catch (error) {
+        const f = failure(error);
+        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
+      }
+    },
+
+    async readText(path: WsPath): Promise<ReadTextResult> {
+      try {
+        const absolute = await options.access.resolve(path);
+        // Re-read if the file changed between stat and read, so mtime always matches the text.
+        for (let attempt = 0; ; attempt++) {
+          const before = await fs.lstat(absolute);
+          if (before.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
+          const bytes = await fs.readFile(absolute);
+          const after = await fs.lstat(absolute);
+          if (after.mtimeMs !== before.mtimeMs && attempt === 0) continue;
+          const decoded = decode(bytes);
+          if (decoded.kind === 'binary') return { ok: false, reason: 'binary' };
+          return {
+            ok: true,
+            content: {
+              path,
+              text: decoded.text,
+              bom: decoded.bom,
+              eol: decoded.eol,
+              size: after.size,
+              mtimeMs: after.mtimeMs,
+              ...(after.size > options.textSizeLimitBytes ? { readOnly: 'tooLarge' as const } : {}),
+            },
+          };
+        }
+      } catch (error) {
+        const f = failure(error);
+        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
+      }
+    },
+
+    writeText(request: WriteTextRequest): Promise<MutationResult> {
+      const { path } = request;
+      return locked([path], () =>
+        guard(async () => {
+          const absolute = await options.access.resolve(path, 'new');
+          const current = await stat(absolute);
+          const conflict =
+            request.expectedMtimeMs === null ? current !== null : current === null || current.mtimeMs !== request.expectedMtimeMs;
+          if (conflict) return { ok: false, reason: 'conflict', disk: current ? toFileStat(path, current) : null };
+          if (current?.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
+          if (current) await hooks.beforeOverwrite(path);
+          else await fs.mkdir(dirname(absolute), { recursive: true });
+          const s = await atomicWrite(path, absolute, encode(request.text, request.bom));
+          await hooks.afterWrite(path, request.text, request.source ?? 'app');
+          changed([{ type: current ? 'update' : 'create', stat: s }]);
+          return { ok: true, stat: s };
+        }),
+      );
+    },
+
+    createFile(path: WsPath, text: string): Promise<MutationResult> {
+      return locked([path], () =>
+        guard(async () => {
+          const absolute = await options.access.resolve(path, 'new');
+          if (await stat(absolute)) return { ok: false, reason: 'exists' };
+          await fs.mkdir(dirname(absolute), { recursive: true });
+          const s = await atomicWrite(path, absolute, encode(text, false));
+          await hooks.afterWrite(path, text, 'app');
+          changed([{ type: 'create', stat: s }]);
+          return { ok: true, stat: s };
+        }),
+      );
+    },
+
+    createFolder(path: WsPath): Promise<MutationResult> {
+      return locked([path], () =>
+        guard(async () => {
+          const absolute = await options.access.resolve(path, 'new');
+          if (await stat(absolute)) return { ok: false, reason: 'exists' };
+          await fs.mkdir(absolute);
+          const s = toFileStat(path, (await stat(absolute))!);
+          changed([{ type: 'create', stat: s }]);
+          return { ok: true, stat: s };
+        }),
+      );
+    },
+
+    copy(from: WsPath, to: WsPath): Promise<MutationResult> {
+      return locked([from, to], () =>
+        guard(async () => {
+          const source = await options.access.resolve(from);
+          const target = await options.access.resolve(to, 'new');
+          if (await stat(target)) return { ok: false, reason: 'exists' };
+          const s = await fs.lstat(source);
+          if (s.isDirectory()) {
+            await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false });
+            const result = toFileStat(to, (await stat(target))!);
+            changed([{ type: 'create', stat: result }]);
+            return { ok: true, stat: result };
+          }
+          const tmp = tempBeside(target);
+          await fs.copyFile(source, tmp);
+          try {
+            const ts = await fs.lstat(tmp);
+            options.watcher.expectSelfChange({ type: 'present', path: to, mtimeMs: ts.mtimeMs, size: ts.size });
+            await renameWithRetry(tmp, target);
+            const result = toFileStat(to, ts);
+            changed([{ type: 'create', stat: result }]);
+            return { ok: true, stat: result };
+          } catch (error) {
+            await fs.unlink(tmp).catch(() => {});
+            throw error;
+          }
+        }),
+      );
+    },
+
+    move({ from, to }: MoveRequest): Promise<MutationResult> {
+      return locked([from, to], () =>
+        guard(async () => {
+          const source = await options.access.resolve(from);
+          const target = await options.access.resolve(to, 'new');
+          const caseOnly = from !== to && wsPathKey(from, options.caseInsensitive) === wsPathKey(to, options.caseInsensitive);
+          if (!caseOnly && (await stat(target))) return { ok: false, reason: 'exists' };
+          const s = await fs.lstat(source);
+          if (!caseOnly) options.watcher.expectSelfChange({ type: 'absent', path: from });
+          options.watcher.expectSelfChange({ type: 'present', path: to, mtimeMs: s.mtimeMs, size: s.isDirectory() ? 0 : s.size });
+          await fs.mkdir(dirname(target), { recursive: true });
+          if (caseOnly) {
+            // The file system treats both names as one file; go through a temp name so the case change lands.
+            const tmp = tempBeside(source);
+            await renameWithRetry(source, tmp);
+            await renameWithRetry(tmp, target);
+          } else {
+            await renameWithRetry(source, target);
+          }
+          await hooks.afterMove(from, to);
+          const result = toFileStat(to, s);
+          changed([{ type: 'delete', path: from }, { type: 'create', stat: result }]);
+          return { ok: true, stat: result };
+        }),
+      );
+    },
+
+    trash(path: WsPath): Promise<MutationResult> {
+      return locked([path], () =>
+        guard(async () => {
+          const absolute = await options.access.resolve(path);
+          const s = await fs.lstat(absolute);
+          await hooks.beforeDelete(path);
+          options.watcher.expectSelfChange({ type: 'absent', path });
+          await options.trash(absolute);
+          changed([{ type: 'delete', path }]);
+          return { ok: true, stat: toFileStat(path, s) };
+        }),
+      );
+    },
+  };
+}
+
+/** Drops a UTF-8 sequence cut off at the end, so a prefix of a file still decodes. */
+export function wholeCharacters(bytes: Uint8Array): Uint8Array {
+  let i = bytes.length;
+  while (i > 0 && bytes.length - i < 3 && (bytes[i - 1]! & 0xc0) === 0x80) i--;
+  if (i === 0) return bytes;
+  const lead = bytes[i - 1]!;
+  const needed = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+  return bytes.length - (i - 1) < needed ? bytes.subarray(0, i - 1) : bytes;
+}

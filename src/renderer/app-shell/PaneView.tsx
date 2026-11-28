@@ -1,0 +1,211 @@
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
+import type { DeletedFile, HistoryEntry } from '../../contracts/history';
+import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
+import type { FileStat, WsPath } from '../../contracts/paths';
+import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
+import { ConflictBar } from '../conflict-bar/ConflictBar';
+import type { ConflictFatigue } from '../conflict-bar/fatigue';
+import { activeTab } from '../pane-layout/model';
+import { needsBuffer, VIEW_LABELS, viewRuleFor } from '../view-renderers/rules';
+import type { TerminalSessions } from '../terminal-view/sessions';
+import { ViewRenderer } from '../view-renderers/ViewRenderer';
+
+const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
+const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
+const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
+const SettingsView = lazy(() => import('../theme-engine/SettingsView').then((m) => ({ default: m.SettingsView })));
+const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
+
+export interface PaneViewProps {
+  pane: PaneNode;
+  active: boolean;
+  services: ViewServices;
+  buffers: BufferStore;
+  fatigue: ConflictFatigue;
+  /** The tab that takes focus when it mounts (one the user just opened), or null. */
+  focusTab: string | null;
+  /** Whether the tab's buffer hold has landed, so its text view can mount. */
+  bufferReady(tab: Tab): boolean;
+  dispatch(command: LayoutCommand): void;
+  /** The tab's view painted; the first paint of each restored tab releases the background pass. */
+  onPainted(tab: Tab): void;
+  onRestore(path: WsPath, hash: string): void;
+  onRepair(source: WsPath, raw: string, target: WsPath): void;
+  workspaceId: string;
+  terminals: TerminalSessions;
+}
+
+/**
+ * One pane's header and its active tab's view: the file and its view-mode
+ * switch, the buffer's state, History, and the conflict bar.
+ */
+export function PaneView(props: PaneViewProps) {
+  const { pane, active, services, buffers, fatigue, dispatch } = props;
+  const tab = activeTab(pane);
+  const content = tab?.content;
+  const path = content?.type === 'file' ? content.path : null;
+  const [readyTab, setReadyTab] = useState<string | null>(null);
+  const buffer = useBuffer(buffers, path);
+  const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
+  const collapsed = useSyncExternalStore(fatigue.subscribe, () => (path ? fatigue.isCollapsed(path) : false));
+
+  useEffect(() => {
+    setConflict(null);
+    if (!path) return;
+    const b = buffers.get(path);
+    if (b?.state === 'conflict') setConflict({ disk: null });
+    return buffers.subscribe(path, (event) => {
+      if (event.type === 'conflict') setConflict({ disk: event.disk });
+      if (event.type === 'changed' && event.buffer.state !== 'conflict') setConflict(null);
+    });
+  }, [buffers, path]);
+
+  const onPainted = props.onPainted;
+  const onReady = useCallback(() => {
+    if (!tab) return;
+    setReadyTab(tab.id);
+    onPainted(tab);
+  }, [tab, onPainted]);
+
+  const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
+
+  const bar = (isCollapsed: boolean) =>
+    path &&
+    conflict && <ConflictBar path={path} disk={conflict.disk} collapsed={isCollapsed} onResolve={(choice) => void buffers.resolveConflict(path, choice)} onExpand={() => fatigue.expand(path)} />;
+
+  const rule = path ? viewRuleFor(path) : null;
+  const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
+  return (
+    <>
+      <div className="app-shell__header">
+        <span className="app-shell__title" title={path ?? undefined}>
+          {content ? titleOf(content) : 'No file open'}
+        </span>
+        {collapsed && bar(true)}
+        {buffer && <span className="app-shell__state">{stateLabel(buffer)}</span>}
+        {content?.type === 'file' && rule && rule.allowed.length > 1 && (
+          <span className="app-shell__views" role="group" aria-label="View">
+            {rule.allowed.map((v) => (
+              <button
+                key={v}
+                type="button"
+                className={`app-shell__view${v === content.view ? ' is-active' : ''}`}
+                data-testid={`view-${v}`}
+                onClick={() => switchView(v)}
+              >
+                {VIEW_LABELS[v]}
+              </button>
+            ))}
+          </span>
+        )}
+        {content?.type === 'file' && (
+          <button type="button" className="app-shell__link" data-testid="show-history" onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'history', path: content.path } })}>
+            History
+          </button>
+        )}
+        {content?.type === 'history' && (
+          <button
+            type="button"
+            className="app-shell__link"
+            onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'file', path: content.path, view: viewRuleFor(content.path).default } })}
+          >
+            Back to file
+          </button>
+        )}
+        <button type="button" className="app-shell__icon" title="Split right" aria-label="Split right" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'right' })}>
+          ⇥
+        </button>
+        <button type="button" className="app-shell__icon" title="Split down" aria-label="Split down" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'bottom' })}>
+          ⤓
+        </button>
+        <button type="button" className="app-shell__icon" title="Zen mode" aria-label="Zen mode" onClick={() => dispatch({ type: 'toggleZen' })}>
+          ⤢
+        </button>
+      </div>
+      {!collapsed && bar(false)}
+      <div
+        className="app-shell__content"
+        data-testid={active ? 'pane-ready' : 'pane'}
+        data-ready={waitsForPaint ? String(readyTab === tab?.id) : 'true'}
+        data-path={path ?? ''}
+      >
+        {!tab && <div className="app-shell__empty">Pick a file from the tree.</div>}
+        {tab && content?.type === 'file' && (!needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
+          <ViewRenderer
+            key={tab.id}
+            path={content.path}
+            view={content.view}
+            services={services}
+            viewKey={tab.id}
+            autoFocus={props.focusTab === tab.id}
+            onSwitchView={switchView}
+            onReady={onReady}
+          />
+        )}
+        {tab && content?.type === 'history' && (
+          <Suspense fallback={null}>
+            <HistoryView key={content.path} path={content.path} onRestore={(entry: HistoryEntry) => props.onRestore(content.path, entry.hash)} />
+          </Suspense>
+        )}
+        {content?.type === 'deletedFiles' && (
+          <Suspense fallback={null}>
+            <DeletedFilesView onRestore={(file: DeletedFile) => props.onRestore(file.path, file.lastHash)} />
+          </Suspense>
+        )}
+        {content?.type === 'brokenReferences' && (
+          <Suspense fallback={null}>
+            <BrokenReferencesView onOpen={(p) => services.open(p)} onRepair={props.onRepair} />
+          </Suspense>
+        )}
+        {content?.type === 'settings' && (
+          <Suspense fallback={null}>
+            <SettingsView workspaceId={props.workspaceId} />
+          </Suspense>
+        )}
+        {tab && content?.type === 'terminal' && (
+          <Suspense fallback={null}>
+            <TerminalView key={content.id} session={props.terminals.session(content.id)} autoFocus={props.focusTab === tab.id} />
+          </Suspense>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function titleOf(content: Tab['content']): string {
+  switch (content.type) {
+    case 'file':
+      return content.path;
+    case 'history':
+      return `History: ${content.path}`;
+    case 'deletedFiles':
+      return 'Deleted Files';
+    case 'brokenReferences':
+      return 'Broken References';
+    case 'settings':
+      return 'Settings';
+    case 'terminal':
+      return 'Terminal';
+  }
+}
+
+function useBuffer(buffers: BufferStore, path: WsPath | null): FileBuffer | undefined {
+  const [, force] = useState(0);
+  useEffect(() => (path ? buffers.subscribe(path, () => force((n) => n + 1)) : undefined), [buffers, path]);
+  return path ? buffers.get(path) : undefined;
+}
+
+function stateLabel(buffer: FileBuffer): string {
+  switch (buffer.state) {
+    case 'dirty':
+    case 'saving':
+      return 'Saving…';
+    case 'conflict':
+      return 'Not saved';
+    case 'readOnly':
+      return buffer.readOnlyReason === 'tooLarge' ? 'Read-only (too large)' : 'Read-only';
+    default:
+      return '';
+  }
+}

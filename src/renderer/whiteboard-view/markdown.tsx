@@ -1,0 +1,196 @@
+import type { Blockquote, Definition, Nodes, PhrasingContent, RootContent } from 'mdast';
+import { Fragment, type ReactNode } from 'react';
+import type { WsPath } from '../../contracts/paths';
+import type { WhiteboardFiles } from '../../contracts/views';
+import { mediaUrl } from '../../contracts/media-protocol';
+import { parseMarkdown } from '../../shared/md-bridge';
+import { resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
+
+/**
+ * Markdown as formatted text for a card (VISION §1 goal 2: no raw `#` or `**`
+ * on screen), in the rich editor's markup and classes (`rich-doc.css`), so an
+ * inert card looks like the entered one (Phase 4 decision 12). Built as React
+ * elements from md-bridge's mdast, never as an HTML string, so nothing in a
+ * note can inject markup. Links are inert text: a card is not a browser.
+ * Images in the workspace show through `canvas-file://`.
+ */
+export interface CardMarkdownContext {
+  /** The file relative paths resolve from: the note, or a text card's board. */
+  boardPath: WsPath;
+  workspaceId: string;
+  files: WhiteboardFiles;
+}
+
+const rendered = new Map<string, ReactNode>();
+/** Rendered texts kept for reuse; the oldest is dropped past this. A card re-mounted by culling hits it. */
+const CACHE_ENTRIES = 2000;
+
+let ctx: CardMarkdownContext | null = null;
+let definitions = new Map<string, string>();
+
+export function renderMarkdown(text: string, context?: CardMarkdownContext): ReactNode {
+  const key = context ? `${context.workspaceId}\u0000${context.boardPath}\u0000${text}` : text;
+  const hit = rendered.get(key);
+  if (hit !== undefined) {
+    // Refresh its place, so the cache drops the least recently used text.
+    rendered.delete(key);
+    rendered.set(key, hit);
+    return hit;
+  }
+  let out: ReactNode;
+  try {
+    ctx = context ?? null;
+    const root = parseMarkdown(text);
+    definitions = new Map();
+    const visit = (n: { type: string; children?: unknown[] }) => {
+      if (n.type === 'definition') definitions.set((n as unknown as Definition).identifier, (n as unknown as Definition).url);
+      n.children?.forEach((c) => visit(c as typeof n));
+    };
+    visit(root);
+    out = children(root.children);
+  } catch {
+    out = <p>{text}</p>;
+  } finally {
+    ctx = null;
+  }
+  rendered.set(key, out);
+  if (rendered.size > CACHE_ENTRIES) rendered.delete(rendered.keys().next().value!);
+  return out;
+}
+
+function imageSrc(url: string | undefined): string | null {
+  if (!ctx || !url || /^[a-z][a-z\d+.-]*:/i.test(url)) return null;
+  const path = resolveLinkTarget(ctx.boardPath, url);
+  const stat = path ? ctx.files.stat(path) : undefined;
+  return path && stat?.kind === 'file' ? mediaUrl(ctx.workspaceId, path, stat.mtimeMs) : null;
+}
+
+function image(url: string | undefined, alt: string | null | undefined): ReactNode {
+  const src = imageSrc(url);
+  if (src) {
+    return (
+      <span className="rich-image">
+        <img src={src} alt={alt ?? ''} loading="lazy" draggable={false} />
+      </span>
+    );
+  }
+  return alt || url ? <span className="rich-image is-missing">{alt || url}</span> : null;
+}
+
+function wikiStatus(target: string): string | null {
+  if (!ctx) return null;
+  const key = wikiLookupKey(target);
+  let n = 0;
+  for (const p of ctx.files.files()) if (wikiKeys(p).includes(key) && ++n > 1) break;
+  return n === 0 ? 'broken' : n === 1 ? 'resolved' : 'ambiguous';
+}
+
+function children(nodes: readonly RootContent[] | readonly Nodes[]): ReactNode {
+  return nodes.map((node, i) => <Fragment key={i}>{render(node as Nodes)}</Fragment>);
+}
+
+function render(node: Nodes): ReactNode {
+  switch (node.type) {
+    case 'root':
+      return children(node.children);
+    case 'paragraph':
+      return <p>{children(node.children)}</p>;
+    case 'heading': {
+      const H = `h${Math.min(node.depth, 6)}` as 'h1';
+      return <H>{children(node.children)}</H>;
+    }
+    case 'text':
+      return node.value;
+    case 'emphasis':
+      return <em>{children(node.children)}</em>;
+    case 'strong':
+      return <strong>{children(node.children)}</strong>;
+    case 'delete':
+      return <del>{children(node.children)}</del>;
+    case 'inlineCode':
+      return <code>{node.value}</code>;
+    case 'code':
+      return (
+        <pre className="rich-code" data-language={node.lang ?? ''}>
+          <code>{node.value}</code>
+        </pre>
+      );
+    case 'blockquote':
+      return callout(node) ?? <blockquote>{children(node.children)}</blockquote>;
+    case 'list': {
+      const L = node.ordered ? 'ol' : 'ul';
+      return <L {...(node.ordered && node.start != null && node.start !== 1 ? { start: node.start } : {})}>{children(node.children)}</L>;
+    }
+    case 'listItem':
+      return (
+        node.checked != null ? (
+          <li className="rich-task" data-checked={String(node.checked)}>
+            <input type="checkbox" className="rich-task__box" checked={node.checked} readOnly tabIndex={-1} />
+            <div className="rich-task__body">{children(node.children)}</div>
+          </li>
+        ) : (
+          <li>{children(node.children)}</li>
+        )
+      );
+    case 'thematicBreak':
+      return <hr />;
+    case 'break':
+      return <br />;
+    case 'link':
+    case 'linkReference':
+      return <span className="rich-link">{children(node.children)}</span>;
+    case 'image':
+      return image(node.url, node.alt);
+    case 'imageReference':
+      return image(definitions.get(node.identifier), node.alt);
+    case 'wikiLink': {
+      const [target = '', alias] = node.value.split('|');
+      const base = target.split('#')[0]!;
+      if (node.embed && ctx && /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(base)) {
+        const path = ctx.files.files().find((p) => wikiKeys(p).includes(wikiLookupKey(base)));
+        if (path) return image(`/${path}`, alias ?? base);
+      }
+      const status = wikiStatus(base);
+      return <span className={`rich-wikilink${status ? ` is-${status}` : ''}`}>{alias ?? target}</span>;
+    }
+    case 'table':
+      return (
+        <table className="rich-table">
+          <tbody>
+            {node.children.map((row, r) => (
+              <tr key={r}>
+                {row.children.map((cell, c) => (r === 0 ? <th key={c}>{children(cell.children)}</th> : <td key={c}>{children(cell.children)}</td>))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      );
+    case 'html':
+      return <code className="rich-raw-inline">{node.value}</code>;
+    default:
+      // Frontmatter, definitions, footnotes: nothing to show on a card.
+      return null;
+  }
+}
+
+/** `> [!type] Title` as a callout, the way the rich editor shows it (md-bridge's `calloutToPm`, display only). */
+function callout(node: Blockquote): ReactNode | null {
+  const first = node.children[0];
+  const head = first?.type === 'paragraph' ? first.children[0] : undefined;
+  if (!first || first.type !== 'paragraph' || head?.type !== 'text') return null;
+  const m = /^\[!([A-Za-z][\w-]*)\]([+-]?)(?=$|[ \r\n])/.exec(head.value);
+  if (!m) return null;
+  const after = head.value.slice(m[0].length);
+  const nl = after.indexOf('\n');
+  const titleText = (nl < 0 ? after : after.slice(0, nl)).trim();
+  const rest: PhrasingContent[] = nl < 0 ? first.children.slice(1) : [{ type: 'text', value: after.slice(nl + 1) }, ...first.children.slice(1)];
+  const title: PhrasingContent[] = nl < 0 ? [{ type: 'text', value: titleText }, ...rest] : [{ type: 'text', value: titleText }];
+  const type = m[1]!;
+  return (
+    <div className={`rich-callout rich-callout--${type.toLowerCase()}`} data-callout={type}>
+      <div className="rich-callout__title">{titleText || nl >= 0 || rest.length ? children(title) : type}</div>
+      {nl >= 0 && <p>{children(rest)}</p>}
+      {children(node.children.slice(1))}
+    </div>
+  );
+}

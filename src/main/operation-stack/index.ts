@@ -1,0 +1,247 @@
+import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import type { MoveOptions, OperationResult, OperationSummary, UndoResult } from '../../contracts/operation-stack';
+import type { WsPath } from '../../contracts/paths';
+import type { MutationResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
+import type { RewriteResult } from '../../shared/references/rewrite';
+import { sourceType } from '../../shared/references/scan';
+import { wsBasename, wsDirname, wsPathKey } from '../../shared/workspace-path';
+import type { RewriteSource } from '../reference-index';
+
+/**
+ * Block: operation-stack (main). Workspace-level undoable operations (VISION
+ * Clarification 8). Each operation remembers the mtime of every file it
+ * touched; undo refuses with `changedSince` when any of them changed, unless
+ * forced, so it never lands blindly over an agent's later work. The stack
+ * lives for the workspace session.
+ *
+ * A move can rewrite every reference to what moved (VISION Clarification 7):
+ * the move and all its rewrites are one operation and one undo.
+ */
+export interface OperationStackOptions {
+  writePath: {
+    readText(path: WsPath): Promise<ReadTextResult>;
+    writeText(request: WriteTextRequest): Promise<MutationResult>;
+    move(request: { from: WsPath; to: WsPath }): Promise<MutationResult>;
+    trash(path: WsPath): Promise<MutationResult>;
+  };
+  history: { readBlob(hash: string): Promise<string | null> };
+  access: { resolve(path: WsPath): Promise<string> };
+  references?: {
+    settled(): Promise<void>;
+    prepareRewrite(
+      moves: { from: WsPath; to: WsPath }[],
+      movedAlready?: boolean,
+    ): Promise<{ sources: RewriteSource[]; rewrite(text: string, src: RewriteSource): RewriteResult }>;
+  };
+  caseInsensitive?: boolean;
+  now?: () => number;
+  newId?: () => string;
+  onChanged?: (operations: OperationSummary[]) => void;
+}
+
+/** A file an operation rewrote: its text before, and its mtime right after. */
+interface Rewritten {
+  path: WsPath;
+  mtimeMs: number;
+  previous: { text: string; bom: boolean };
+}
+
+/** What undo needs, per kind. `mtimeMs` is the touched file's mtime right after the operation. */
+type Inverse =
+  | { kind: 'move'; from: WsPath; to: WsPath; mtimeMs: number; rewrites: Rewritten[] }
+  | { kind: 'restore'; path: WsPath; mtimeMs: number; previous: { text: string; bom: boolean } | null }
+  | { kind: 'rewrite'; rewrites: Rewritten[] };
+
+interface Operation {
+  summary: OperationSummary;
+  inverse: Inverse;
+}
+
+export type OperationStack = ReturnType<typeof createOperationStack>;
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+export function createOperationStack(options: OperationStackOptions) {
+  const now = options.now ?? Date.now;
+  const newId = options.newId ?? randomUUID;
+  const key = (p: WsPath) => wsPathKey(p, options.caseInsensitive ?? false);
+  const operations: Operation[] = [];
+  let queue: Promise<unknown> = Promise.resolve();
+
+  /** One operation or undo at a time, so an undo's mtime check and its write see the same disk. */
+  function serial<T>(task: () => Promise<T>): Promise<T> {
+    const run = queue.then(task);
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  const list = (): OperationSummary[] => operations.map((o) => ({ ...o.summary, touched: [...o.summary.touched] })).reverse();
+  const changed = () => options.onChanged?.(list());
+
+  async function mtimeOf(path: WsPath): Promise<number | null> {
+    try {
+      return (await lstat(await options.access.resolve(path))).mtimeMs;
+    } catch {
+      return null;
+    }
+  }
+
+  function push(kind: OperationSummary['kind'], label: string, touched: WsPath[], inverse: Inverse): OperationResult {
+    const summary: OperationSummary = { id: newId(), kind, label, time: now(), touched, undone: false };
+    operations.push({ summary, inverse });
+    changed();
+    return { ok: true, operation: { ...summary, touched: [...touched] } };
+  }
+
+  function failed(result: Exclude<MutationResult, { ok: true }>): OperationResult {
+    if (result.reason === 'conflict') return { ok: false, reason: 'conflict' };
+    if (result.reason === 'exists' || result.reason === 'notFound') return { ok: false, reason: result.reason, ...(result.message ? { message: result.message } : {}) };
+    return { ok: false, reason: 'error', message: result.reason === 'denied' ? `Denied: ${result.message ?? ''}` : (result.message ?? 'Failed') };
+  }
+
+  /**
+   * Rewrites each source in place through write-path, against the mtime it
+   * was read at. A file that changed in between, or is in `skip`, is left
+   * alone; its links show as broken.
+   */
+  async function rewriteAll(
+    prepared: Awaited<ReturnType<NonNullable<OperationStackOptions['references']>['prepareRewrite']>>,
+    skip: ReadonlySet<string>,
+  ): Promise<{ rewrites: Rewritten[]; links: number }> {
+    const rewrites: Rewritten[] = [];
+    let links = 0;
+    for (const src of prepared.sources) {
+      if (skip.has(key(src.oldPath)) || skip.has(key(src.newPath))) continue;
+      const read = await options.writePath.readText(src.newPath);
+      if (!read.ok || read.content.readOnly) continue;
+      const r = prepared.rewrite(read.content.text, src);
+      if (r.changed === 0) continue;
+      const written = await options.writePath.writeText({ path: src.newPath, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
+      if (!written.ok) continue;
+      rewrites.push({ path: src.newPath, mtimeMs: written.stat.mtimeMs, previous: { text: read.content.text, bom: read.content.bom } });
+      links += r.changed;
+    }
+    return { rewrites, links };
+  }
+
+  const linkNote = (links: number, files: number) => (links ? ` (${plural(links, 'link')} in ${plural(files, 'file')})` : '');
+
+  return {
+    list,
+
+    /** Write-path move; history renames the log through its hook. With `rewriteReferences`, every reference follows. */
+    move: (from: WsPath, to: WsPath, moveOptions?: MoveOptions): Promise<OperationResult> =>
+      serial(async () => {
+        const refs = moveOptions?.rewriteReferences ? options.references : undefined;
+        // Decided before the move, while wikilinks still resolve to the files as they are.
+        if (refs) await refs.settled();
+        const prepared = await refs?.prepareRewrite([{ from, to }]);
+        const result = await options.writePath.move({ from, to });
+        if (!result.ok) return failed(result);
+        const { rewrites, links } = prepared ? await rewriteAll(prepared, new Set((moveOptions?.skip ?? []).map(key))) : { rewrites: [], links: 0 };
+        // After the rewrites: writing inside a moved folder changes the folder's own mtime.
+        const mtimeMs = (await mtimeOf(to)) ?? result.stat.mtimeMs;
+        const verb = wsDirname(from) === wsDirname(to) ? `Rename ${wsBasename(from)} to ${wsBasename(to)}` : `Move ${wsBasename(from)} to ${wsDirname(to) || 'workspace'}`;
+        return push('move', verb + linkNote(links, rewrites.length), [to, ...rewrites.map((r) => r.path)], { kind: 'move', from, to, mtimeMs, rewrites });
+      }),
+
+    /** Writes a history version back as a `restore`; a deleted file is recreated. */
+    restore: (path: WsPath, hash: string): Promise<OperationResult> =>
+      serial(async () => {
+        const text = await options.history.readBlob(hash);
+        if (text === null) return { ok: false, reason: 'notFound', message: 'That version is no longer in history' };
+        const current = await options.writePath.readText(path);
+        if (!current.ok && current.reason !== 'notFound') return { ok: false, reason: 'error', message: `Cannot restore over this file (${current.reason})` };
+        if (current.ok && current.content.readOnly) return { ok: false, reason: 'error', message: 'The file is too large to restore over' };
+        const result = await options.writePath.writeText({
+          path,
+          text,
+          bom: current.ok ? current.content.bom : false,
+          expectedMtimeMs: current.ok ? current.content.mtimeMs : null,
+          source: 'restore',
+        });
+        if (!result.ok) return failed(result);
+        const previous = current.ok ? { text: current.content.text, bom: current.content.bom } : null;
+        return push('restore', `Restore ${wsBasename(path)}`, [path], { kind: 'restore', path, mtimeMs: result.stat.mtimeMs, previous });
+      }),
+
+    /** Points every link in `source` written as `raw` at `target` (Broken References). */
+    repairReference: (source: WsPath, raw: string, target: WsPath): Promise<OperationResult> =>
+      serial(async () => {
+        const read = await options.writePath.readText(source);
+        if (!read.ok) return { ok: false, reason: read.reason === 'notFound' ? 'notFound' : 'error', message: `Cannot read ${source}` };
+        const type = sourceType(source);
+        // md-bridge loads on first use, never at startup.
+        const { retargetMarkdown, retargetCanvas } = await import('../../shared/references/rewrite');
+        const r =
+          type === 'markdown' ? retargetMarkdown(read.content.text, source, raw, target) : type === 'canvas' ? retargetCanvas(read.content.text, raw, target) : null;
+        if (!r || r.changed === 0) return { ok: false, reason: 'notFound', message: `No link to ${raw} in ${source}` };
+        const written = await options.writePath.writeText({ path: source, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
+        if (!written.ok) return failed(written);
+        const rewrites = [{ path: source, mtimeMs: written.stat.mtimeMs, previous: { text: read.content.text, bom: read.content.bom } }];
+        return push('referenceRepair', `Point ${plural(r.changed, 'link')} in ${wsBasename(source)} at ${target}`, [source], { kind: 'rewrite', rewrites });
+      }),
+
+    /**
+     * Rewrites references after moves made outside the app (VISION
+     * Clarification 7). The moves already happened, so undo reverts only the
+     * rewrites. Null when nothing needed rewriting.
+     */
+    externalMoves: (moves: { from: WsPath; to: WsPath }[]): Promise<OperationSummary | null> =>
+      serial(async () => {
+        const refs = options.references;
+        if (!refs) return null;
+        await refs.settled();
+        const { rewrites, links } = await rewriteAll(await refs.prepareRewrite(moves, true), new Set());
+        if (rewrites.length === 0) return null;
+        const first = moves[0]!;
+        const what = moves.length === 1 ? `${wsBasename(first.from)} moved to ${wsDirname(first.to) || 'workspace'}` : `${plural(moves.length, 'file')} moved`;
+        const result = push('referenceRepair', `Update links after ${what} outside the app` + linkNote(links, rewrites.length), rewrites.map((r) => r.path), { kind: 'rewrite', rewrites });
+        return result.ok ? result.operation : null;
+      }),
+
+    undo: (id: string, force: boolean): Promise<UndoResult> =>
+      serial(async () => {
+        const op = operations.find((o) => o.summary.id === id);
+        if (!op) return { ok: false, reason: 'notFound' };
+        if (op.summary.undone) return { ok: false, reason: 'alreadyUndone' };
+        const inv = op.inverse;
+
+        const expected: { path: WsPath; mtimeMs: number }[] =
+          inv.kind === 'restore' ? [{ path: inv.path, mtimeMs: inv.mtimeMs }] : inv.kind === 'move' ? [{ path: inv.to, mtimeMs: inv.mtimeMs }, ...inv.rewrites] : inv.rewrites;
+        const current = new Map<WsPath, number | null>();
+        for (const e of expected) current.set(e.path, await mtimeOf(e.path));
+        const changedSince = expected.filter((e) => current.get(e.path) !== e.mtimeMs).map((e) => e.path);
+        if (changedSince.length && !force) return { ok: false, reason: 'changedSince', changed: changedSince };
+
+        const fail = (result: Exclude<MutationResult, { ok: true }>, path: WsPath): UndoResult =>
+          result.reason === 'conflict'
+            ? { ok: false, reason: 'changedSince', changed: [path] }
+            : { ok: false, reason: 'error', message: result.reason === 'exists' ? `${path} exists` : (result.message ?? result.reason) };
+
+        // Rewrites first: for a move they sit at the moved paths, which the move-back changes.
+        const rewrites = inv.kind === 'restore' ? [] : inv.rewrites;
+        for (const r of rewrites) {
+          const result = await options.writePath.writeText({ path: r.path, text: r.previous.text, bom: r.previous.bom, expectedMtimeMs: current.get(r.path) ?? null, source: 'rewrite' });
+          if (!result.ok) return fail(result, r.path);
+        }
+        if (inv.kind === 'move') {
+          const result = await options.writePath.move({ from: inv.to, to: inv.from });
+          if (!result.ok) return fail(result.reason === 'exists' ? { ok: false, reason: 'exists' } : result, inv.from);
+        } else if (inv.kind === 'restore') {
+          const result =
+            inv.previous === null
+              ? await options.writePath.trash(inv.path)
+              : await options.writePath.writeText({ path: inv.path, text: inv.previous.text, bom: inv.previous.bom, expectedMtimeMs: current.get(inv.path) ?? null, source: 'restore' });
+          if (!result.ok) return fail(result, inv.path);
+        }
+        op.summary.undone = true;
+        changed();
+        return { ok: true };
+      }),
+
+    /** Waits for the running operation, if any. */
+    close: () => serial(async () => {}),
+  };
+}

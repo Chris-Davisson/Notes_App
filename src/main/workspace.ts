@@ -1,0 +1,322 @@
+import { BrowserWindow, dialog, shell } from 'electron';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { WorkspaceInfo } from '../contracts/access';
+import type { WsPath } from '../contracts/paths';
+import type { FileChange } from '../contracts/watcher';
+import type { ScanSummary } from '../contracts/workspace-scanner';
+import type { MutationHooks } from '../contracts/write-path';
+import { behavior } from '../shared/config';
+import { createIgnoreMatcher } from '../shared/ignore';
+import type { Access } from './access';
+import type { AppState } from './app-state';
+import { createHistory, type History } from './history';
+import { emit, handle } from './ipc';
+import { createOperationStack, type OperationStack } from './operation-stack';
+import { createReferenceIndex, type ReferenceIndex } from './reference-index';
+import { createWatcher, type WatcherHandle } from './watcher';
+import { Scanner } from './workspace-scanner';
+import { createWritePath, type WritePath } from './write-path';
+
+/**
+ * Composition for one open workspace: access grants the root, then the watcher,
+ * scanner and write-path start against it. Not a block: the glue that wires
+ * blocks through their contracts.
+ */
+interface Session {
+  /** Resolves once the watcher has subscribed; subscribing can take seconds on a large workspace. */
+  watcher: Promise<WatcherHandle | null>;
+  scanner: Scanner;
+  writePath: WritePath;
+  history: History;
+  refs: ReferenceIndex;
+  ops: OperationStack;
+  scan: Promise<ScanSummary>;
+  /** Releases the open-time background pass; idempotent. */
+  startBackground(): void;
+}
+
+export interface WorkspaceHost {
+  open(folder: string): Promise<WorkspaceInfo>;
+  close(): Promise<void>;
+  /** The open session's history, for tests and the reattach clean-up. */
+  readonly history: History | null;
+  /** `app:workspaceShown`: the renderer painted this workspace, so the background pass may start. */
+  startBackground(workspaceId: string): void;
+}
+
+export interface WorkspaceHostOptions {
+  /** `history/` in app data; each workspace keeps `history/<workspace-id>/` (VISION Clarification 6). */
+  historyRoot: string;
+  /**
+   * Hold the scanner's content pass and history's index load until
+   * `startBackground` (the app). Without it they start once the listing is done
+   * (tests, which have no renderer).
+   */
+  deferBackground?: boolean;
+  /** Every file change, the app's own writes and outside ones alike (web-sandbox hot reload, Phase 5 decision 6). */
+  onFilesChanged?(changes: FileChange[]): void;
+  /** The open workspace is closing or being replaced (web-sandbox revokes its tokens). */
+  onClosed?(): void;
+}
+
+export function createWorkspaceHost(access: Access, caseInsensitive: boolean, hostOptions: WorkspaceHostOptions): WorkspaceHost {
+  let session: Session | null = null;
+
+  const close = async () => {
+    const s = session;
+    session = null;
+    hostOptions.onClosed?.();
+    access.close();
+    if (!s) return;
+    await (await s.watcher)?.close();
+    s.refs.close();
+    await s.ops.close();
+    await s.history.close();
+  };
+
+  const open = async (folder: string) => {
+    performance.mark('workspace:open');
+    await close();
+    const info = await access.open(folder);
+    const root = access.root!;
+    const ignoreGlobs = behavior('watcherIgnoreGlobs');
+    const textSizeLimitBytes = behavior('textSizeLimitBytes');
+    let startBackground = () => {};
+    const background = hostOptions.deferBackground ? new Promise<void>((resolve) => (startBackground = resolve)) : Promise.resolve();
+    const scanner = new Scanner({
+      root,
+      caseInsensitive,
+      ignored: createIgnoreMatcher(ignoreGlobs),
+      textSizeLimitBytes,
+      contentAfter: background,
+      onProgress: (progress) => emit('scanner:progress', progress),
+    });
+    let live: WatcherHandle | null = null;
+    const history = createHistory({
+      dir: join(hostOptions.historyRoot, info.id),
+      access,
+      caseInsensitive,
+      ignored: createIgnoreMatcher(ignoreGlobs),
+      textSizeLimitBytes,
+      sessionIdleMs: behavior('historySessionIdleMs'),
+      sessionIntervalMs: behavior('historySessionIntervalMs'),
+      fullRetentionDays: behavior('historyFullRetentionDays'),
+      dailyRetentionDays: behavior('historyDailyRetentionDays'),
+      maxBytes: behavior('historyMaxBytes'),
+      loadAfter: Promise.all([scanner.listed, background]),
+      onChanged: (path) => emit('history:changed', path),
+    });
+    scanner.register(history.consumer);
+    let ops: OperationStack | null = null;
+    const refs = createReferenceIndex({
+      access,
+      caseInsensitive,
+      textSizeLimitBytes,
+      largeFileHashEdgeBytes: behavior('largeFileHashEdgeBytes'),
+      tombstoneWindowMs: behavior('tombstoneWindowMs'),
+      tombstoneMinBytes: behavior('tombstoneMinBytes'),
+      onChanged: () => emit('refs:changed'),
+      onMovedOutside: (moves) =>
+        void ops
+          ?.externalMoves(moves)
+          .then((operation) => operation && emit('refs:movedOutside', { moves, operation }))
+          .catch((error: unknown) => console.error('rewriting references after an outside move failed', error)),
+    });
+    scanner.register(refs.consumer);
+    // History records first; the reference index re-reads after.
+    const hooks: MutationHooks = {
+      beforeOverwrite: (path) => history.hooks.beforeOverwrite(path),
+      afterWrite: async (path, text, source) => {
+        await history.hooks.afterWrite(path, text, source);
+        await refs.hooks.afterWrite(path, text, source);
+      },
+      beforeDelete: (path) => history.hooks.beforeDelete(path),
+      afterMove: async (from, to) => {
+        await history.hooks.afterMove(from, to);
+        await refs.hooks.afterMove(from, to);
+      },
+    };
+    const writePath = createWritePath({
+      access,
+      hooks,
+      // Before the watcher is live there are no events to suppress.
+      watcher: { expectSelfChange: (change) => live?.expectSelfChange(change) },
+      trash: (absolute) => shell.trashItem(absolute),
+      textSizeLimitBytes,
+      renameRetryCount: behavior('renameRetryCount'),
+      renameRetryBackoffMs: behavior('renameRetryBackoffMs'),
+      caseInsensitive,
+      onMutated: (changes) => {
+        scanner.apply(changes);
+        refs.applyChanges(changes, 'self');
+        hostOptions.onFilesChanged?.(changes);
+      },
+    });
+    ops = createOperationStack({ writePath, history, access, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
+    const scan = scanner.start();
+    void scanner.listed.then(() => performance.mark('workspace:listed'));
+    scan.catch((error: unknown) => console.error('workspace-scanner failed', error));
+    // The tree needs only the listing. The watcher subscribes after it, because on
+    // Windows its initial scan competes with the listing for seconds. Once live, a
+    // second listing (`reconcile`) reports anything that changed in between. That
+    // is a full walk, so it is part of the background pass, after the first paint.
+    let reconciled: () => void = () => {};
+    const reconcileDone = new Promise<void>((resolve) => (reconciled = resolve));
+    const watcher = scanner.listed.then(() => createWatcher({ root, caseInsensitive, ignoreGlobs })).then(
+      async (handle) => {
+        if (session?.scanner !== scanner) {
+          reconciled();
+          await handle.close();
+          return null;
+        }
+        live = handle;
+        performance.mark('watcher:live');
+        handle.onExternalChanges((changes) => {
+          scanner.apply(changes);
+          emit('watcher:externalChanges', changes);
+          void history.recordExternal(changes);
+          refs.applyChanges(changes, 'external');
+          hostOptions.onFilesChanged?.(changes);
+        });
+        void background
+          .then(() => (session?.scanner === scanner ? scanner.reconcile() : []))
+          .then((missed) => {
+            performance.mark('workspace:reconciled');
+            if (missed.length) {
+              emit('watcher:externalChanges', missed);
+              void history.recordExternal(missed);
+              refs.applyChanges(missed, 'external');
+              hostOptions.onFilesChanged?.(missed);
+            }
+          })
+          .catch((error: unknown) => console.error('reconcile failed', error))
+          .finally(reconciled);
+        return handle;
+      },
+      (error: unknown) => {
+        console.error('watcher failed to start', error);
+        reconciled();
+        return null;
+      },
+    );
+    session = { watcher, scanner, writePath, history, refs, ops, scan, startBackground };
+    // The idleCpu probe waits for this: idle starts once the open-time pass is done.
+    void Promise.all([scan, history.ready, reconcileDone])
+      .then(() => refs.settled())
+      .then(() => performance.mark('workspace:background'));
+    emit('access:workspaceChanged', info);
+    return info;
+  };
+
+  const current = (): Session => {
+    if (!session) throw new Error('No workspace is open');
+    return session;
+  };
+
+  handle('scanner:getEntries', async () => {
+    const s = current();
+    await s.scanner.listed;
+    return s.scanner.list();
+  });
+  handle('fs:readText', async (path) => {
+    const s = current();
+    const result = await s.writePath.readText(path);
+    // A buffer that reads may have reloaded: its next unsaved snapshot starts a new version.
+    s.history.noteRead(path);
+    return result;
+  });
+  handle('fs:readPreview', (path, maxBytes) => current().writePath.readPreview(path, maxBytes));
+  handle('fs:writeText', (request) => current().writePath.writeText(request));
+  handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
+  handle('fs:createFolder', (path) => current().writePath.createFolder(path));
+  handle('fs:copy', (from, to) => current().writePath.copy(from, to));
+  handle('fs:move', (request) => {
+    // A folder move waits for history's whole index.
+    current().startBackground();
+    return current().writePath.move(request);
+  });
+  handle('fs:trash', (path) => current().writePath.trash(path));
+  handle('history:list', (path) => current().history.list(path));
+  handle('history:readBlob', (hash) => current().history.readBlob(hash));
+  handle('history:listDeleted', () => {
+    current().startBackground();
+    return current().history.listDeleted();
+  });
+  handle('history:recordLocalUnsaved', (path, text) => current().history.recordLocalUnsaved(path, text));
+  handle('ops:move', (from, to, options) => {
+    current().startBackground();
+    return current().ops.move(from, to, options);
+  });
+  handle('ops:repairReference', (source, raw, target) => current().ops.repairReference(source, raw, target));
+  /** Current text of a file for the reference index, or null. */
+  const readOrNull = (s: Session) => async (path: WsPath) => {
+    const r = await s.writePath.readText(path);
+    return r.ok ? r.content.text : null;
+  };
+  // The reference index is built by the background pass; asking for it starts that pass.
+  handle('refs:incoming', (path) => {
+    current().startBackground();
+    return current().refs.incoming(path);
+  });
+  handle('refs:planMove', (from, to, skip) => {
+    const s = current();
+    s.startBackground();
+    return s.refs.planMove(from, to, skip, readOrNull(s));
+  });
+  handle('refs:broken', () => {
+    const s = current();
+    s.startBackground();
+    return s.refs.broken(readOrNull(s));
+  });
+  handle('ops:restore', (path, hash) => current().ops.restore(path, hash));
+  handle('ops:list', () => current().ops.list());
+  handle('ops:undo', (id, force) => current().ops.undo(id, force));
+
+  return {
+    open,
+    close,
+    get history() {
+      return session?.history ?? null;
+    },
+    startBackground(workspaceId) {
+      if (session && access.workspace?.id === workspaceId) session.startBackground();
+    },
+  };
+}
+
+/** access:* and appState:* handlers. `benchWorkspace` (from `--bench-workspace`) replaces the last workspace. */
+export function registerAccessHandlers(
+  access: Access,
+  host: WorkspaceHost,
+  appState: AppState,
+  benchWorkspace: string | null,
+  historyRoot: string,
+): void {
+  handle('access:openWorkspaceDialog', async () => {
+    const win = BrowserWindow.getFocusedWindow();
+    const options: Electron.OpenDialogOptions = { properties: ['openDirectory'] };
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+    const folder = picked.canceled ? undefined : picked.filePaths[0];
+    return folder ? host.open(folder) : null;
+  });
+  handle('access:openLastWorkspace', async () => {
+    const folder = benchWorkspace ?? (await access.lastWorkspacePath());
+    return folder ? host.open(folder) : null;
+  });
+  handle('access:getWorkspace', () => access.workspace);
+  handle('access:listReattachCandidates', () => access.reattachCandidates());
+  handle('access:reattach', async (workspaceId) => {
+    const abandoned = access.workspace?.id;
+    const root = access.root;
+    await access.reattach(workspaceId);
+    if (!root) throw new Error('No workspace is open');
+    // Reopen under the old id, so history, scanner and watcher all follow it.
+    const info = await host.open(root);
+    // The folder's brief identity began seeding its own history; that copy is now unused.
+    if (abandoned && abandoned !== info.id) await rm(join(historyRoot, abandoned), { recursive: true, force: true });
+    return info;
+  });
+  handle('appState:get', (workspaceId, key) => appState.get(workspaceId, key));
+  handle('appState:set', (workspaceId, key, value) => appState.set(workspaceId, key, value));
+}

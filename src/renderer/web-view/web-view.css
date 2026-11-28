@@ -1,0 +1,15 @@
+/* Block: web-view. Every size and color comes from config/tokens.json. */
+
+.web-view {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* A page with no background of its own shows a browser's white canvas, in any theme. */
+.web-view__frame {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background-color: var(--color-web-page-bg);
+}

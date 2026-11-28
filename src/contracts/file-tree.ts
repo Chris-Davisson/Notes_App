@@ -1,0 +1,42 @@
+import type { EntryKind, Unsubscribe, WsPath } from './paths';
+
+/**
+ * Block: file-tree (renderer). Tree state, expansion memory per workspace,
+ * virtualized flattened rows. CRUD requests go to write-path or operation-stack.
+ */
+/** Drag-and-drop data type a tree row carries: its WsPath. A board drops it as a file card. */
+export const TREE_DRAG_TYPE = 'application/x-notes-path';
+
+export interface TreeRow {
+  path: WsPath;
+  name: string;
+  kind: EntryKind;
+  depth: number;
+  expanded: boolean;
+}
+
+export type TreeCommand =
+  | { type: 'createFile'; parent: WsPath; name: string }
+  | { type: 'createFolder'; parent: WsPath; name: string }
+  | { type: 'rename'; path: WsPath; newName: string }
+  | { type: 'move'; path: WsPath; newParent: WsPath }
+  | { type: 'duplicate'; path: WsPath }
+  | { type: 'trash'; path: WsPath };
+
+export interface FileTree {
+  /** Visible rows only; folders are collapsed by default. */
+  rows(): readonly TreeRow[];
+  toggle(path: WsPath): void;
+  reveal(path: WsPath): void;
+  run(command: TreeCommand): Promise<void>;
+  subscribe(listener: () => void): Unsubscribe;
+}
+
+export interface FileTreeViewProps {
+  tree: FileTree;
+  activePath: WsPath | null;
+  /** A click (or Enter): the file replaces the active tab (Phase 3 decision 1). */
+  onOpen(path: WsPath): void;
+  /** A double-click, or Open in New Tab: the file gets a tab of its own. */
+  onOpenInNewTab(path: WsPath): void;
+}

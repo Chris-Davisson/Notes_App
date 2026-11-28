@@ -1,0 +1,342 @@
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--app-sidebar-width, var(--size-sidebar-width)) minmax(0, 1fr);
+  height: 100%;
+}
+
+.app-shell__sidebar {
+  position: relative;
+  background-color: var(--color-surface);
+  border-right: var(--size-hairline) solid var(--color-border);
+}
+
+.app-shell.is-zen {
+  grid-template-columns: 1fr;
+}
+
+.app-shell__main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.app-shell__header {
+  display: flex;
+  align-items: center;
+  height: var(--size-header-height);
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.app-shell__empty {
+  padding: var(--space-4) var(--space-3);
+  color: var(--color-text-faint);
+}
+
+.app-shell__sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.app-shell__tree {
+  flex: 1;
+  min-height: 0;
+}
+
+.app-shell__title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.app-shell__state {
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+}
+
+.app-shell__content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.app-shell__button,
+.app-shell__link {
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.app-shell__button {
+  padding: var(--space-2) var(--space-4);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.app-shell__notice {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-danger-bg);
+  border-bottom: var(--size-hairline) solid var(--color-danger);
+  cursor: pointer;
+}
+
+.app-shell__header .app-shell__link {
+  margin-left: var(--space-3);
+  font-size: var(--font-size-xs);
+}
+
+.reattach {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-bottom: var(--size-hairline) solid var(--color-accent);
+}
+
+.recent-ops {
+  border-top: var(--size-hairline) solid var(--color-border);
+  font-size: var(--font-size-sm);
+}
+
+.recent-ops__header {
+  width: 100%;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  color: var(--color-text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.recent-ops__list {
+  max-height: var(--size-sidebar-width);
+  margin: 0;
+  padding: 0 0 var(--space-2);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.recent-ops__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+}
+
+.recent-ops__label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.recent-ops__done {
+  color: var(--color-text-faint);
+  font-size: var(--font-size-xs);
+}
+
+.recent-ops__confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-2);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-warning);
+  border-radius: var(--radius-md);
+}
+
+.recent-ops__actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.move-prompt__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: var(--space-8);
+  background-color: var(--color-backdrop);
+}
+
+.move-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: var(--size-dialog-width);
+  max-height: 80vh;
+  overflow-y: auto;
+  padding: var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.move-prompt__title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.move-prompt__group summary {
+  cursor: pointer;
+}
+
+.move-prompt__files {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+  color: var(--color-text-muted);
+}
+
+.move-prompt__count {
+  color: var(--color-text-faint);
+}
+
+.move-prompt__always {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.move-prompt__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.move-prompt__actions button,
+.app-shell__toast button {
+  font: inherit;
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.move-prompt__actions button.is-primary {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+  border-color: var(--color-accent-strong);
+}
+
+.app-shell__toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-bottom: var(--size-hairline) solid var(--color-accent);
+}
+
+.app-shell__toast span {
+  flex: 1;
+}
+
+.app-shell__views {
+  display: inline-flex;
+  margin-left: var(--space-3);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.app-shell__view {
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.app-shell__view.is-active {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+}
+
+.app-shell__icon {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--color-text-faint);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.app-shell__icon:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+/* The sidebar's right edge: drag to resize, double-click to reset. */
+.app-shell__resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-pane-header);
+  width: var(--size-sidebar-handle);
+  padding: 0 var(--size-sidebar-handle-inset);
+  background-clip: content-box;
+  cursor: col-resize;
+  transform: translateX(50%);
+  transition: background-color var(--motion-fast) var(--motion-easing);
+}
+
+/* The line shows only after the pointer rests on it, so passing over the edge doesn't flash it. */
+.app-shell__resize:hover {
+  background-color: var(--color-accent);
+  transition-delay: var(--motion-fast);
+}
+
+.is-resizing-sidebar .app-shell__resize {
+  background-color: var(--color-accent);
+}
+
+.is-resizing-sidebar {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Frames would swallow the pointer mid-drag. */
+.is-resizing-sidebar iframe,
+.is-resizing-sidebar webview {
+  pointer-events: none;
+}

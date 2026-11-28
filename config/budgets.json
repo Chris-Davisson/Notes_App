@@ -1,0 +1,13 @@
+{
+  "coldStart": { "description": "Cold start to usable workspace (tree visible, last pane rendered)", "limits": { "ms": { "max": 3000 } } },
+  "openNote": { "description": "Open a note under 100 KB from the tree", "limits": { "ms": { "max": 200 } } },
+  "keystrokeToPaint": { "description": "Keystroke to paint in any editor, never blocked by autosave or indexing", "limits": { "ms": { "max": 33 } } },
+  "panZoom": { "description": "Pan/zoom on the 1,000-card board", "limits": { "fps": { "min": 30 }, "frameMs": { "max": 67 } } },
+  "enterCardRich": { "description": "Enter a rich/plain card (editor mounted and focused)", "limits": { "ms": { "max": 300 } } },
+  "enterCardMonaco": { "description": "Enter a Monaco card (editor mounted and focused)", "limits": { "ms": { "max": 600 } } },
+  "externalChangeVisible": { "description": "External file change shown in tree and open pane", "limits": { "ms": { "max": 1000 } } },
+  "searchFirstResults": { "description": "Workspace search, first results", "limits": { "ms": { "max": 100 } } },
+  "indexOnOpen": { "description": "Background index of bench/ on open, interaction never blocked", "limits": { "ms": { "max": 10000 } } },
+  "idleCpu": { "description": "Idle CPU, window open, nothing focused (no polling loops)", "limits": { "cpuPercent": { "max": 1 } } },
+  "boardMemory": { "description": "Memory with the 1,000-card board open", "limits": { "bytes": { "max": 786432000 } } }
+}

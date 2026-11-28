@@ -1,0 +1,19 @@
+# Runs on GitHub Actions and Forgejo Actions (Forgejo reads .github/workflows when .forgejo/workflows is absent).
+name: ci
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.22'
+          cache: npm
+      - run: npm ci
+      - run: npm run tokens
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test

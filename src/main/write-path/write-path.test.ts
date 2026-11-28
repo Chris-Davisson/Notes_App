@@ -1,0 +1,144 @@
+import * as fs from 'node:fs/promises';
+import { basename } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WsPath } from '../../contracts/paths';
+import type { ExpectedSelfChange } from '../../contracts/watcher';
+import type { MutationHooks } from '../../contracts/write-path';
+import { Access } from '../access';
+import { tempWorkspace } from '../test-fixtures';
+import { createWritePath, wholeCharacters, type WriteFs } from '.';
+
+let ws: Awaited<ReturnType<typeof tempWorkspace>>;
+afterEach(() => ws?.dispose());
+const p = (s: string) => s as WsPath;
+
+async function setup(files: Record<string, string | Uint8Array>, overrides: { fs?: WriteFs; caseInsensitive?: boolean } = {}) {
+  ws = await tempWorkspace(files);
+  const access = await Access.create({ registryFile: `${ws.root}/../reg-${Date.now()}.json`, caseInsensitive: !!overrides.caseInsensitive });
+  await access.open(ws.root);
+  const expected: ExpectedSelfChange[] = [];
+  const calls: string[] = [];
+  const hooks: MutationHooks = {
+    beforeOverwrite: async (path) => void calls.push(`beforeOverwrite ${path}`),
+    afterWrite: async (path, text, source) => void calls.push(`afterWrite ${path} ${source} ${text.length}`),
+    beforeDelete: async (path) => void calls.push(`beforeDelete ${path}`),
+    afterMove: async (from, to) => void calls.push(`afterMove ${from} ${to}`),
+  };
+  const trash = vi.fn(async (absolute: string) => fs.rm(absolute, { recursive: true }));
+  const sleeps: number[] = [];
+  const wp = createWritePath({
+    access,
+    watcher: { expectSelfChange: (c) => expected.push(c) },
+    hooks,
+    trash,
+    textSizeLimitBytes: 10,
+    renameRetryCount: 3,
+    renameRetryBackoffMs: 5,
+    caseInsensitive: !!overrides.caseInsensitive,
+    sleep: async (ms) => void sleeps.push(ms),
+    ...(overrides.fs ? { fs: overrides.fs } : {}),
+  });
+  return { wp, expected, calls, trash, sleeps };
+}
+
+describe('write-path', () => {
+  it('reads text with BOM and EOL recorded, and marks large files read-only', async () => {
+    const { wp } = await setup({ 'a.md': new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0d, 0x0a]), 'big.md': 'x'.repeat(20), 'b.bin': new Uint8Array([0, 1]) });
+    expect(await wp.readText(p('a.md'))).toMatchObject({ ok: true, content: { text: 'hi\r\n', bom: true, eol: 'crlf' } });
+    expect(await wp.readText(p('big.md'))).toMatchObject({ ok: true, content: { readOnly: 'tooLarge' } });
+    expect(await wp.readText(p('b.bin'))).toEqual({ ok: false, reason: 'binary' });
+    expect(await wp.readText(p('none.md'))).toMatchObject({ ok: false, reason: 'notFound' });
+  });
+
+  it('reads a preview: the start of a text file, cut at a whole character, BOM stripped', async () => {
+    const { wp } = await setup({ 'a.md': new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('héllo')]), 'b.bin': new Uint8Array([0, 1]), 'small.md': 'hi' });
+    // BOM (3) + "h" (1) + half of "é" (1): the half character is dropped.
+    expect(await wp.readPreview(p('a.md'), 5)).toMatchObject({ ok: true, text: 'h', truncated: true });
+    expect(await wp.readPreview(p('a.md'), 100)).toMatchObject({ ok: true, text: 'héllo', truncated: false });
+    expect(await wp.readPreview(p('small.md'), 2)).toMatchObject({ ok: true, text: 'hi', truncated: false });
+    expect(await wp.readPreview(p('b.bin'), 10)).toEqual({ ok: false, reason: 'binary' });
+    expect(await wp.readPreview(p('none.md'), 10)).toMatchObject({ ok: false, reason: 'notFound' });
+    const euro = new TextEncoder().encode('a€'); // € is 3 bytes
+    expect(wholeCharacters(euro.subarray(0, 2))).toEqual(euro.subarray(0, 1));
+    expect(wholeCharacters(euro.subarray(0, 3))).toEqual(euro.subarray(0, 1));
+    expect(wholeCharacters(euro)).toEqual(euro);
+  });
+
+  it('writes atomically, preserving BOM and CRLF byte for byte, and expects its own change', async () => {
+    const { wp, expected, calls } = await setup({ 'a.md': 'old' });
+    const read = await wp.readText(p('a.md'));
+    if (!read.ok) throw new Error('read failed');
+    const result = await wp.writeText({ path: p('a.md'), text: 'new\r\n', bom: true, expectedMtimeMs: read.content.mtimeMs });
+    expect(result.ok).toBe(true);
+    expect([...(await fs.readFile(ws.abs('a.md')))]).toEqual([0xef, 0xbb, 0xbf, 0x6e, 0x65, 0x77, 0x0d, 0x0a]);
+    const s = await fs.lstat(ws.abs('a.md'));
+    expect(expected).toEqual([{ type: 'present', path: 'a.md', mtimeMs: s.mtimeMs, size: s.size }]);
+    expect(calls).toEqual(['beforeOverwrite a.md', 'afterWrite a.md app 5']);
+    expect((await fs.readdir(ws.root)).filter((n) => n.startsWith('.notesapp-tmp-'))).toEqual([]);
+  });
+
+  it('holds the write on an mtime mismatch', async () => {
+    const { wp, calls } = await setup({ 'a.md': 'old' });
+    const result = await wp.writeText({ path: p('a.md'), text: 'x', bom: false, expectedMtimeMs: 1 });
+    expect(result).toMatchObject({ ok: false, reason: 'conflict', disk: { path: 'a.md' } });
+    expect(await fs.readFile(ws.abs('a.md'), 'utf8')).toBe('old');
+    expect(calls).toEqual([]);
+    expect(await wp.writeText({ path: p('a.md'), text: 'x', bom: false, expectedMtimeMs: null })).toMatchObject({ reason: 'conflict' });
+    expect(await wp.writeText({ path: p('gone.md'), text: 'x', bom: false, expectedMtimeMs: 5 })).toMatchObject({ reason: 'conflict', disk: null });
+  });
+
+  it('retries the rename on EPERM/EBUSY with doubling backoff, then gives up', async () => {
+    let failures = 2;
+    const flaky: WriteFs = { ...fs, rename: async (a, b) => (failures-- > 0 ? Promise.reject(Object.assign(new Error('busy'), { code: failures % 2 ? 'EPERM' : 'EBUSY' })) : fs.rename(a, b)) };
+    const { wp, sleeps } = await setup({ 'a.md': 'old' }, { fs: flaky });
+    const read = await wp.readText(p('a.md'));
+    if (!read.ok) throw new Error('read failed');
+    expect((await wp.writeText({ path: p('a.md'), text: 'new', bom: false, expectedMtimeMs: read.content.mtimeMs })).ok).toBe(true);
+    expect(sleeps).toEqual([5, 10]);
+    failures = 99;
+    const again = await wp.readText(p('a.md'));
+    if (!again.ok) throw new Error('read failed');
+    expect(await wp.writeText({ path: p('a.md'), text: 'z', bom: false, expectedMtimeMs: again.content.mtimeMs })).toMatchObject({ ok: false, reason: 'error' });
+    expect(await fs.readFile(ws.abs('a.md'), 'utf8')).toBe('new');
+  });
+
+  it('creates, copies, moves and trashes through hooks and expectations', async () => {
+    const { wp, calls, trash, expected } = await setup({ 'a.md': 'a', 'dir/x.md': 'x' });
+    expect(await wp.createFile(p('n/new.md'), 'hello')).toMatchObject({ ok: true, stat: { path: 'n/new.md', size: 5 } });
+    expect(await wp.createFile(p('a.md'), '')).toEqual({ ok: false, reason: 'exists' });
+    expect(await wp.createFolder(p('folder'))).toMatchObject({ ok: true, stat: { kind: 'dir' } });
+    expect(await wp.copy(p('a.md'), p('a copy.md'))).toMatchObject({ ok: true });
+    expect(await wp.copy(p('dir'), p('dir copy'))).toMatchObject({ ok: true, stat: { kind: 'dir' } });
+    expect(await fs.readFile(ws.abs('dir copy/x.md'), 'utf8')).toBe('x');
+    expect(await wp.move({ from: p('a.md'), to: p('dir/a.md') })).toMatchObject({ ok: true, stat: { path: 'dir/a.md' } });
+    expect(await wp.move({ from: p('dir/a.md'), to: p('dir/x.md') })).toEqual({ ok: false, reason: 'exists' });
+    expect(await wp.trash(p('dir/x.md'))).toMatchObject({ ok: true });
+    expect(trash).toHaveBeenCalledWith(ws.abs('dir/x.md'));
+    expect(calls).toEqual(['afterWrite n/new.md app 5', 'afterMove a.md dir/a.md', 'beforeDelete dir/x.md']);
+    expect(expected.map((e) => `${e.type} ${e.path}`)).toContain('absent dir/x.md');
+  });
+
+  it('renames case-only through a temp name', async () => {
+    const renames: string[] = [];
+    const spy: WriteFs = { ...fs, rename: async (a, b) => (renames.push(`${basename(String(a))}→${basename(String(b))}`), fs.rename(a, b)) };
+    const { wp } = await setup({ 'notes.md': 'n' }, { fs: spy, caseInsensitive: true });
+    expect(await wp.move({ from: p('notes.md'), to: p('Notes.md') })).toMatchObject({ ok: true });
+    expect(renames).toHaveLength(2);
+    expect(renames[0]).toMatch(/^notes\.md→\.notesapp-tmp-/);
+    expect(renames[1]).toMatch(/→Notes\.md$/);
+    expect(await fs.readdir(ws.root)).toContain('Notes.md');
+  });
+
+  it('refuses paths outside the workspace', async () => {
+    const { wp } = await setup({});
+    try {
+      // A junction needs no privileges on Windows; elsewhere the type is ignored.
+      await fs.symlink(`${ws.root}/..`, ws.abs('up'), 'junction');
+    } catch {
+      return; // Symlinks need privileges on some setups.
+    }
+    await fs.writeFile(`${ws.root}/../outside-${process.pid}.md`, 'x');
+    expect(await wp.readText(p(`up/outside-${process.pid}.md`))).toMatchObject({ ok: false, reason: 'denied' });
+    await fs.rm(`${ws.root}/../outside-${process.pid}.md`);
+  });
+});

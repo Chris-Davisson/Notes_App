@@ -1,0 +1,160 @@
+@import "./rich-doc.css";
+
+/* Block: rich-editor. The editor's chrome around a rich document. */
+.rich-note {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.rich-note__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  position: relative;
+}
+
+.rich-note__host {
+  max-width: calc(var(--size-dialog-width) * 1.75);
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8);
+}
+
+.rich-note__frontmatter {
+  max-width: calc(var(--size-dialog-width) * 1.75);
+  margin: var(--space-3) auto 0;
+  padding: 0 var(--space-8);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-faint);
+}
+
+.rich-note__frontmatter summary {
+  cursor: pointer;
+}
+
+.rich-note__frontmatter pre {
+  margin: var(--space-2) 0 0;
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.rich-note--raw .code-view {
+  flex: 1;
+  min-height: 0;
+}
+
+.rich-note__banner {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-bottom: var(--size-hairline) solid var(--color-warning);
+}
+
+.rich-note__detail {
+  color: var(--color-text-faint);
+}
+
+.rich-card {
+  height: 100%;
+  overflow: auto;
+}
+
+.rich-card .rich-doc {
+  --rich-size: var(--font-size-sm);
+  padding: var(--space-2);
+}
+
+/* ProseMirror's required base styles. */
+.rich-doc.ProseMirror {
+  position: relative;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  outline: none;
+  font-variant-ligatures: none;
+}
+
+.rich-doc.ProseMirror pre {
+  white-space: pre;
+}
+
+.rich-doc.ProseMirror[contenteditable="false"] {
+  caret-color: transparent;
+}
+
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+
+.ProseMirror-selectednode {
+  outline: var(--size-card-border) solid var(--color-focus-ring);
+}
+
+.ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+}
+
+.ProseMirror-gapcursor::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: calc(var(--size-hairline) * -2);
+  width: 1.2em;
+  border-top: var(--size-hairline) solid var(--color-text);
+}
+
+.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+
+.prosemirror-dropcursor-block,
+.prosemirror-dropcursor-inline {
+  background-color: var(--color-accent);
+}
+
+/* The `[[` list. */
+.rich-wiki-popup {
+  position: absolute;
+  z-index: var(--z-overlay);
+  min-width: calc(var(--size-palette-width) / 2);
+  max-width: var(--size-palette-width);
+  padding: var(--space-1) 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.rich-wiki-popup__item {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-1) var(--space-3);
+  cursor: pointer;
+}
+
+.rich-wiki-popup__item.is-active {
+  background-color: var(--color-surface-hover);
+}
+
+.rich-wiki-popup__name {
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.rich-wiki-popup__folder {
+  overflow: hidden;
+  color: var(--color-text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rich-wiki-popup__empty {
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text-faint);
+}

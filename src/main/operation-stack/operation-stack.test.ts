@@ -1,0 +1,149 @@
+import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { OperationSummary } from '../../contracts/operation-stack';
+import type { WsPath } from '../../contracts/paths';
+import { createIgnoreMatcher } from '../../shared/ignore';
+import { Access } from '../access';
+import { createHistory, type History } from '../history';
+import { tempWorkspace } from '../test-fixtures';
+import { Scanner } from '../workspace-scanner';
+import { createWritePath } from '../write-path';
+import { createOperationStack } from '.';
+
+const p = (s: string) => s as WsPath;
+const LIMIT = 1000;
+let ws: Awaited<ReturnType<typeof tempWorkspace>>;
+let appData: string;
+let history: History;
+afterEach(async () => {
+  await history?.close();
+  await ws?.dispose();
+  if (appData) await rm(appData, { recursive: true, force: true });
+});
+
+async function setup(files: Record<string, string>) {
+  ws = await tempWorkspace(files);
+  appData = await mkdtemp(join(tmpdir(), 'notes-ops-'));
+  const access = await Access.create({ registryFile: join(appData, 'reg.json'), caseInsensitive: false });
+  await access.open(ws.root);
+  const ignored = createIgnoreMatcher([]);
+  history = createHistory({
+    dir: join(appData, 'history'),
+    access,
+    caseInsensitive: false,
+    ignored,
+    textSizeLimitBytes: LIMIT,
+    sessionIdleMs: 1,
+    sessionIntervalMs: 1,
+    fullRetentionDays: 7,
+    dailyRetentionDays: 90,
+    maxBytes: 1_000_000,
+  });
+  const scanner = new Scanner({ root: ws.root, caseInsensitive: false, ignored, textSizeLimitBytes: LIMIT });
+  scanner.register(history.consumer);
+  await scanner.start();
+  await history.ready;
+  const writePath = createWritePath({
+    access,
+    hooks: history.hooks,
+    watcher: { expectSelfChange: () => {} },
+    trash: (absolute) => rm(absolute, { recursive: true }),
+    textSizeLimitBytes: LIMIT,
+    renameRetryCount: 1,
+    renameRetryBackoffMs: 1,
+    caseInsensitive: false,
+  });
+  const lists: OperationSummary[][] = [];
+  let n = 0;
+  const ops = createOperationStack({ writePath, history, access, newId: () => `op${++n}`, onChanged: (list) => lists.push(list) });
+  /** Changes a file's content and pushes its mtime forward, as an agent would. */
+  const agent = async (path: string, text: string) => {
+    await writeFile(ws.abs(path), text);
+    const later = new Date(Date.now() + 10_000);
+    await utimes(ws.abs(path), later, later);
+  };
+  const exists = (path: string) => stat(ws.abs(path)).then(() => true, () => false);
+  return { ops, lists, agent, exists };
+}
+
+describe('operation-stack', () => {
+  it('moves a file, lists the operation, and undoes it', async () => {
+    const { ops, lists, exists } = await setup({ 'a.md': 'A' });
+    const moved = await ops.move(p('a.md'), p('notes/b.md'));
+    expect(moved).toMatchObject({ ok: true, operation: { id: 'op1', kind: 'move', touched: ['notes/b.md'], undone: false } });
+    expect(await exists('notes/b.md')).toBe(true);
+    expect(await history.list(p('notes/b.md'))).toHaveLength(1);
+
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await exists('a.md')).toBe(true);
+    expect(await exists('notes/b.md')).toBe(false);
+    expect(await history.list(p('a.md'))).toHaveLength(1);
+    expect(lists.at(-1)).toMatchObject([{ id: 'op1', undone: true }]);
+    expect(await ops.undo('op1', false)).toEqual({ ok: false, reason: 'alreadyUndone' });
+    expect(await ops.undo('nope', false)).toEqual({ ok: false, reason: 'notFound' });
+  });
+
+  it('restores a version as a restore write and undoes it back to what was on disk', async () => {
+    const { ops } = await setup({ 'a.md': 'original' });
+    const [initial] = await history.list(p('a.md'));
+    await writeFile(ws.abs('a.md'), 'changed');
+    const restored = await ops.restore(p('a.md'), initial!.hash);
+    expect(restored).toMatchObject({ ok: true, operation: { kind: 'restore', touched: ['a.md'] } });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('original');
+    expect((await history.list(p('a.md'))).map((e) => e.source)).toEqual(['restore', 'external', 'initial']);
+
+    expect(await ops.undo((restored as { operation: OperationSummary }).operation.id, false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('changed');
+  });
+
+  it('refuses to undo over a later change unless forced', async () => {
+    const { ops, agent } = await setup({ 'a.md': 'original' });
+    const [initial] = await history.list(p('a.md'));
+    await writeFile(ws.abs('a.md'), 'changed');
+    const restored = await ops.restore(p('a.md'), initial!.hash);
+    const id = (restored as { operation: OperationSummary }).operation.id;
+    await agent('a.md', 'agent kept working');
+
+    expect(await ops.undo(id, false)).toEqual({ ok: false, reason: 'changedSince', changed: ['a.md'] });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('agent kept working');
+    expect(await ops.undo(id, true)).toEqual({ ok: true });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('changed');
+    // The agent's version was recorded before the forced undo overwrote it.
+    const texts = await Promise.all((await history.list(p('a.md'))).map((e) => history.readBlob(e.hash)));
+    expect(texts).toContain('agent kept working');
+  });
+
+  it('refuses to undo a move when the moved file changed since', async () => {
+    const { ops, agent, exists } = await setup({ 'a.md': 'A' });
+    await ops.move(p('a.md'), p('b.md'));
+    await agent('b.md', 'edited after the move');
+    expect(await ops.undo('op1', false)).toEqual({ ok: false, reason: 'changedSince', changed: ['b.md'] });
+    expect(await exists('b.md')).toBe(true);
+  });
+
+  it('recreates a deleted file from history, and undo sends it back to the Trash', async () => {
+    const { ops, exists } = await setup({ 'notes/a.md': 'keep me' });
+    await rm(ws.abs('notes'), { recursive: true });
+    await history.recordExternal([{ type: 'delete', path: p('notes') }]);
+    const [deleted] = await history.listDeleted();
+    expect(deleted).toMatchObject({ path: 'notes/a.md' });
+
+    const restored = await ops.restore(deleted!.path, deleted!.lastHash);
+    expect(restored.ok).toBe(true);
+    expect(await readFile(ws.abs('notes/a.md'), 'utf8')).toBe('keep me');
+    expect(await history.listDeleted()).toEqual([]);
+
+    expect(await ops.undo((restored as { operation: OperationSummary }).operation.id, false)).toEqual({ ok: true });
+    expect(await exists('notes/a.md')).toBe(false);
+  });
+
+  it('reports a missing version and lists operations newest first', async () => {
+    const { ops } = await setup({ 'a.md': 'A', 'b.md': 'B' });
+    expect(await ops.restore(p('a.md'), '0'.repeat(64))).toMatchObject({ ok: false, reason: 'notFound' });
+    await ops.move(p('a.md'), p('a2.md'));
+    await ops.move(p('b.md'), p('b2.md'));
+    expect(ops.list().map((o) => o.label)).toEqual(['Rename b.md to b2.md', 'Rename a.md to a2.md']);
+  });
+});

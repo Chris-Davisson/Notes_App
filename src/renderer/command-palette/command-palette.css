@@ -1,0 +1,74 @@
+/* Block: command-palette. Every size and color comes from config/tokens.json. */
+
+.palette__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-palette);
+  display: flex;
+  justify-content: center;
+  padding-top: var(--space-8);
+  background-color: var(--color-backdrop);
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: var(--size-palette-width);
+  max-height: 60%;
+  overflow: hidden;
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  align-self: flex-start;
+}
+
+.palette__input {
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: none;
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  outline: none;
+}
+
+.palette__list {
+  margin: 0;
+  padding: var(--space-1) 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.palette__item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.palette__item.is-selected {
+  background-color: var(--color-surface-hover);
+}
+
+.palette__label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.palette__hint {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+.palette__empty {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-faint);
+}

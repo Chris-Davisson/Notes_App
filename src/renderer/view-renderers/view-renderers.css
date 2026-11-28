@@ -1,0 +1,85 @@
+/* Block: view-renderers. Every size and color comes from config/tokens.json. */
+
+.view-message,
+.media-view--message {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.view-message__action {
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.media-view {
+  flex: 1;
+  min-height: 0;
+  background-color: var(--color-bg);
+}
+
+.media-view--image {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  overflow: auto;
+}
+
+.media-view--image img,
+.media-view--image video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.media-view--pdf {
+  display: flex;
+}
+
+.media-view--pdf iframe {
+  flex: 1;
+  border: none;
+}
+
+.media-view--table {
+  overflow: auto;
+}
+
+.csv-table {
+  position: relative;
+  min-width: calc(var(--columns) * var(--size-table-column));
+}
+
+.csv-table__row {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), var(--size-table-column));
+  font-size: var(--font-size-sm);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.csv-table__row.is-header {
+  font-weight: var(--font-weight-bold);
+  background-color: var(--color-surface-raised);
+}
+
+.csv-table__cell {
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: var(--size-row-height);
+  border-right: var(--size-hairline) solid var(--color-border);
+}

@@ -1,0 +1,122 @@
+.history-view {
+  display: grid;
+  grid-template-columns: var(--size-sidebar-width) 1fr;
+  flex: 1;
+  min-height: 0;
+}
+
+.history-view__list,
+.deleted-files__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.history-view__list {
+  border-right: var(--size-hairline) solid var(--color-border);
+}
+
+.history-view__entry {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.history-view__entry:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.history-view__entry.is-selected {
+  background-color: var(--color-surface-raised);
+  box-shadow: inset var(--size-hairline) 0 0 var(--color-accent);
+}
+
+.history-view__source {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+}
+
+.history-view__time,
+.history-view__size,
+.history-view__caption {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.history-view__size {
+  text-align: right;
+}
+
+.history-view__detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.history-view__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.history-view__caption {
+  flex: 1;
+}
+
+.history-view__diff {
+  flex: 1;
+  min-height: 0;
+}
+
+.history-view__button {
+  font: inherit;
+  font-size: var(--font-size-sm);
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+  border: var(--size-hairline) solid var(--color-accent-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.history-view__button:disabled {
+  color: var(--color-text-faint);
+  background-color: var(--color-surface);
+  border-color: var(--color-border);
+  cursor: default;
+}
+
+.history-view__empty {
+  padding: var(--space-4) var(--space-3);
+  color: var(--color-text-faint);
+}
+
+.deleted-files {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.deleted-files__item {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.deleted-files__path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

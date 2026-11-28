@@ -1,0 +1,100 @@
+/**
+ * The IPC registry. Every channel any process uses is declared in a block's
+ * contract and merged here. The preload exposes exactly these channels.
+ *
+ * - Invoke: renderer → main request/response.
+ * - Events: main → renderer push.
+ * - Sends: renderer → main fire-and-forget.
+ */
+import type { AppEvents, AppInvoke, AppSends } from './app';
+import type { AccessEvents, AccessInvoke } from './access';
+import type { ScannerEvents, ScannerInvoke } from './workspace-scanner';
+import type { WatcherEvents } from './watcher';
+import type { WritePathInvoke } from './write-path';
+import type { HistoryEvents, HistoryInvoke } from './history';
+import type { OperationEvents, OperationInvoke } from './operation-stack';
+import type { ReferenceIndexEvents, ReferenceIndexInvoke } from './reference-index';
+import type { SettingsEvents, SettingsInvoke } from './theme-engine';
+import type { TerminalEvents, TerminalInvoke, TerminalSends } from './terminal';
+import type { WebSandboxEvents, WebSandboxInvoke, WebSandboxSends } from './web-sandbox';
+
+export type InvokeMap = AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke;
+export type EventMap = AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents;
+export type SendMap = AppSends & WebSandboxSends & TerminalSends;
+
+export type InvokeChannel = keyof InvokeMap;
+export type EventChannel = keyof EventMap;
+export type SendChannel = keyof SendMap;
+export type InvokeArgs<C extends InvokeChannel> = InvokeMap[C]['args'];
+export type InvokeResult<C extends InvokeChannel> = InvokeMap[C]['result'];
+
+/* Runtime allowlists. `satisfies` makes the compiler reject a missing or extra channel. */
+export const INVOKE_CHANNELS = {
+  'app:getInfo': true,
+  'appState:get': true,
+  'appState:set': true,
+  'access:openWorkspaceDialog': true,
+  'access:openLastWorkspace': true,
+  'access:getWorkspace': true,
+  'access:listReattachCandidates': true,
+  'access:reattach': true,
+  'scanner:getEntries': true,
+  'fs:readText': true,
+  'fs:readPreview': true,
+  'fs:writeText': true,
+  'fs:createFile': true,
+  'fs:createFolder': true,
+  'fs:copy': true,
+  'fs:move': true,
+  'fs:trash': true,
+  'history:list': true,
+  'history:readBlob': true,
+  'history:listDeleted': true,
+  'history:recordLocalUnsaved': true,
+  'ops:move': true,
+  'ops:restore': true,
+  'ops:list': true,
+  'ops:undo': true,
+  'ops:repairReference': true,
+  'refs:incoming': true,
+  'refs:planMove': true,
+  'refs:broken': true,
+  'settings:get': true,
+  'settings:set': true,
+  'settings:listThemes': true,
+  'web:mount': true,
+  'web:unmount': true,
+  'terminal:start': true,
+  'terminal:kill': true,
+} as const satisfies Record<InvokeChannel, true>;
+
+export const EVENT_CHANNELS = {
+  'app:flushBeforeClose': true,
+  'access:workspaceChanged': true,
+  'scanner:progress': true,
+  'watcher:externalChanges': true,
+  'history:changed': true,
+  'ops:changed': true,
+  'refs:changed': true,
+  'refs:movedOutside': true,
+  'settings:changed': true,
+  'web:changed': true,
+  'web:key': true,
+  'terminal:data': true,
+  'terminal:exit': true,
+} as const satisfies Record<EventChannel, true>;
+
+export const SEND_CHANNELS = {
+  'app:flushComplete': true,
+  'app:workspaceShown': true,
+  'web:overlay': true,
+  'terminal:input': true,
+  'terminal:resize': true,
+} as const satisfies Record<SendChannel, true>;
+
+/** The API the preload exposes on `window.notesApi`. */
+export interface NotesApi {
+  invoke<C extends InvokeChannel>(channel: C, ...args: InvokeArgs<C>): Promise<InvokeResult<C>>;
+  on<C extends EventChannel>(channel: C, listener: (...payload: EventMap[C]) => void): () => void;
+  send<C extends SendChannel>(channel: C, ...payload: SendMap[C]): void;
+}

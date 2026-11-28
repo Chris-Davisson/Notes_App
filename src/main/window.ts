@@ -1,0 +1,51 @@
+import { BrowserWindow, shell } from 'electron';
+import * as path from 'node:path';
+import { externalUrl } from './external';
+
+const DEV_SERVER_URL = 'http://localhost:5173';
+
+
+/** The one app window, hardened as in StrataCanvas (VISION §2, §5 process rule 1). */
+export function createMainWindow(options: { isDev: boolean; backgroundColor: string }): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 900,
+    minWidth: 960,
+    minHeight: 600,
+    show: false,
+    backgroundColor: options.backgroundColor,
+    title: 'Notes App',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+    },
+  });
+
+  const contents = win.webContents;
+  // A single page: nothing navigates the app window or opens a child window.
+  // http(s) and mailto links open in the user's browser or mail client (`externalUrl`).
+  contents.setWindowOpenHandler(({ url }) => {
+    const external = externalUrl(url);
+    if (external) void shell.openExternal(external);
+    return { action: 'deny' };
+  });
+  contents.on('will-navigate', (event, url) => {
+    if (options.isDev && url.startsWith(DEV_SERVER_URL)) return;
+    event.preventDefault();
+    const external = externalUrl(url);
+    if (external) void shell.openExternal(external);
+  });
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  win.once('ready-to-show', () => win.show());
+
+  if (options.isDev) {
+    void win.loadURL(DEV_SERVER_URL);
+  } else {
+    void win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  }
+  return win;
+}

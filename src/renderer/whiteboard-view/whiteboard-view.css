@@ -1,0 +1,650 @@
+/* Block: whiteboard-view. Every size, color and layer comes from config/tokens.json. */
+
+.whiteboard {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--color-canvas-bg);
+  background-image: radial-gradient(var(--color-canvas-grid) 1px, transparent 1px);
+  outline: none;
+  cursor: default;
+  user-select: none;
+  touch-action: none;
+}
+
+.whiteboard.is-panning {
+  cursor: grabbing;
+}
+
+.whiteboard--message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+.whiteboard__detail {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+/* ---------------------------------------------------------------- the world */
+
+.wb-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+
+.wb-groups {
+  position: absolute;
+  z-index: var(--z-canvas-groups);
+}
+
+.wb-cards {
+  position: absolute;
+  z-index: var(--z-canvas-cards);
+}
+
+/* ---------------------------------------------------------------- cards */
+
+.wb-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  pointer-events: auto;
+  color: var(--color-text);
+  background-color: var(--color-card-bg);
+  border: var(--size-hairline) solid var(--color-card-border);
+  border-radius: var(--radius-lg);
+}
+
+.wb-card.has-color {
+  border-color: var(--node-color);
+  border-top: var(--size-card-border) solid var(--node-color);
+}
+
+.wb-card.is-selected {
+  outline: var(--size-card-border) solid var(--color-card-selected);
+  outline-offset: var(--size-hairline);
+}
+
+/* Only the entered card casts a shadow: blurred shadows on hundreds of cards cost raster time on every zoom step. */
+.wb-card.is-entered {
+  outline: var(--size-card-border) solid var(--color-accent-strong);
+  box-shadow: var(--shadow-md);
+  user-select: text;
+}
+
+.wb-card.is-placeholder {
+  background-color: var(--color-card-placeholder);
+}
+
+.wb-card.is-placeholder.has-color {
+  background-color: color-mix(in srgb, var(--node-color) 30%, var(--color-card-placeholder));
+}
+
+.wb-text {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  border-radius: inherit;
+}
+
+.wb-text--editing {
+  display: block;
+  padding: 0;
+  resize: none;
+  background: transparent;
+  border: none;
+  outline: none;
+  overflow: auto;
+}
+
+.is-entered .wb-text,
+.is-entered .wb-file__body:not(.wb-file__live) {
+  overflow: auto;
+}
+
+/* ---------------------------------------------------------------- file and link cards */
+
+.wb-file {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.wb-file__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-card-header);
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  background-color: var(--color-card-header);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  cursor: grab;
+}
+
+.wb-file__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-file__action {
+  flex: none;
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.wb-file__body {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-3);
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  line-height: var(--font-line-height);
+}
+
+.wb-file__body--center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.wb-file__placeholder {
+  color: var(--color-text-faint);
+}
+
+.wb-file__missing {
+  color: var(--color-danger);
+  background-color: var(--color-danger-bg);
+}
+
+.wb-file__url {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+  word-break: break-all;
+}
+
+.wb-file__code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  white-space: pre;
+  background-color: var(--color-bg);
+}
+
+.wb-file__editor {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.wb-file__media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  background-color: var(--color-bg);
+}
+
+.wb-file__media img,
+.wb-file__media video {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.wb-card:not(.is-entered) video,
+.wb-card:not(.is-entered) iframe {
+  pointer-events: none;
+}
+
+/* Live content (a page, a PDF, a YouTube player) fills the body edge to edge. */
+.wb-file__live {
+  display: flex;
+  padding: 0;
+  background-color: var(--color-bg);
+}
+
+.wb-file__frame {
+  flex: 1;
+  min-width: 0;
+  border: none;
+}
+
+/* ---------------------------------------------------------------- groups */
+
+.wb-group {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  background-color: var(--color-group-bg);
+  border: var(--size-card-border) solid var(--color-group-border);
+  border-radius: var(--radius-xl);
+}
+
+.wb-group.has-color {
+  background-color: color-mix(in srgb, var(--node-color) 8%, transparent);
+  border-color: var(--node-color);
+}
+
+.wb-group.is-selected {
+  outline: var(--size-card-border) solid var(--color-card-selected);
+  outline-offset: var(--size-hairline);
+}
+
+.wb-group__label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  height: var(--size-card-header);
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.wb-group.has-color .wb-group__label {
+  color: var(--node-color);
+}
+
+.wb-group__input {
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.wb-chrome {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------------------------------------------------------------- ports and handles */
+
+.wb-port,
+.wb-handle {
+  position: absolute;
+  z-index: var(--z-canvas-handles);
+  box-sizing: border-box;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+}
+
+.wb-port {
+  width: var(--size-card-port);
+  height: var(--size-card-port);
+  background-color: var(--color-accent);
+  border: var(--size-card-border) solid var(--color-canvas-bg);
+  border-radius: 50%;
+  cursor: crosshair;
+}
+
+.wb-port--top {
+  top: 0;
+  left: 50%;
+}
+
+.wb-port--right {
+  top: 50%;
+  left: 100%;
+}
+
+.wb-port--bottom {
+  top: 100%;
+  left: 50%;
+}
+
+.wb-port--left {
+  top: 50%;
+  left: 0;
+}
+
+.wb-handle {
+  width: var(--size-card-handle);
+  height: var(--size-card-handle);
+  background-color: var(--color-surface);
+  border: var(--size-card-border) solid var(--color-card-selected);
+  border-radius: var(--radius-sm);
+}
+
+/* Corner handles sit on the corners; side handles a quarter along, clear of the ports. */
+.wb-handle--nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.wb-handle--ne {
+  top: 0;
+  left: 100%;
+  cursor: nesw-resize;
+}
+
+.wb-handle--se {
+  top: 100%;
+  left: 100%;
+  cursor: nwse-resize;
+}
+
+.wb-handle--sw {
+  top: 100%;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+.wb-handle--n {
+  top: 0;
+  left: 25%;
+  cursor: ns-resize;
+}
+
+.wb-handle--s {
+  top: 100%;
+  left: 75%;
+  cursor: ns-resize;
+}
+
+.wb-handle--e {
+  top: 25%;
+  left: 100%;
+  cursor: ew-resize;
+}
+
+.wb-handle--w {
+  top: 75%;
+  left: 0;
+  cursor: ew-resize;
+}
+
+/* ---------------------------------------------------------------- edges */
+
+.wb-edges {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-canvas-edges);
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wb-edge__line {
+  fill: none;
+  stroke: var(--edge-color, var(--color-edge));
+  stroke-width: var(--size-edge-width);
+}
+
+.wb-edge__arrow {
+  fill: var(--edge-color, var(--color-edge));
+  stroke: none;
+}
+
+.wb-edge.is-selected .wb-edge__line {
+  stroke: var(--color-edge-selected);
+  stroke-width: var(--size-edge-width-selected);
+}
+
+.wb-edge.is-selected .wb-edge__arrow {
+  fill: var(--color-edge-selected);
+}
+
+.wb-edge__hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: var(--size-edge-hit);
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.wb-edge__draft {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: var(--size-edge-width);
+  stroke-dasharray: var(--size-edge-dash);
+}
+
+.wb-edge-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-canvas-labels);
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  white-space: nowrap;
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.wb-edge-label.is-selected,
+.wb-edge-label.is-editing {
+  border-color: var(--color-edge-selected);
+}
+
+.wb-edge-label__input {
+  width: calc(var(--space-8) * 4);
+  font: inherit;
+  color: var(--color-text);
+  text-align: center;
+  background: transparent;
+  border: none;
+  outline: none;
+}
+
+.wb-marquee {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-canvas-handles);
+  background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  border: var(--size-hairline) solid var(--color-accent);
+}
+
+/* ---------------------------------------------------------------- chrome over the board */
+
+.wb-toolbar {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: var(--z-canvas-chrome);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--size-toolbar-height);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.wb-toolbar button {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wb-toolbar button:hover:not(:disabled) {
+  background-color: var(--color-surface-hover);
+}
+
+.wb-toolbar button:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+}
+
+.wb-toolbar__input {
+  width: var(--size-toolbar-input);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.wb-toolbar__gap {
+  width: var(--space-2);
+}
+
+.wb-toolbar__zoom {
+  min-width: var(--space-8);
+  color: var(--color-text-muted);
+  text-align: center;
+}
+
+.wb-toolbar__note {
+  padding: 0 var(--space-2);
+  color: var(--color-warning);
+}
+
+.wb-notice {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  z-index: var(--z-canvas-chrome);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-danger);
+  background-color: var(--color-danger-bg);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.wb-dialog {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: var(--z-canvas-chrome);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: var(--size-locate-width);
+  max-height: 70%;
+  padding: var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  transform: translate(-50%, -50%);
+  user-select: text;
+}
+
+.wb-dialog__title {
+  font-weight: var(--font-weight-medium);
+  word-break: break-all;
+}
+
+.wb-dialog__input {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.wb-dialog__list {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.wb-dialog__list button {
+  display: block;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+  text-align: left;
+  word-break: break-all;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.wb-dialog__list button:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.wb-dialog__empty {
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-faint);
+}
+
+.wb-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.wb-dialog__actions button {
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}

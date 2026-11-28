@@ -1,0 +1,50 @@
+// Bundles the main process and the preload script. The preload must be a single
+// file: sandboxed preloads cannot require local modules.
+//
+// md-bridge (remark) goes in its own file, md.cjs, loaded on first use. esbuild
+// cannot split a CJS bundle, so a dynamic import() of it from main would still
+// put all of remark into main.cjs, which every start reads and compiles.
+import { build } from 'esbuild';
+
+const LAZY_MARKDOWN = /(^|\/)(references\/rewrite|md-bridge\/links)$/;
+
+const lazyMarkdown = {
+  name: 'lazy-markdown',
+  setup(b) {
+    b.onResolve({ filter: LAZY_MARKDOWN }, (args) =>
+      args.kind === 'dynamic-import' ? { path: './md.cjs', external: true } : undefined,
+    );
+  },
+};
+
+const common = {
+  bundle: true,
+  platform: 'node',
+  format: 'cjs',
+  target: 'node22',
+  sourcemap: true,
+  external: ['electron', '@parcel/watcher', 'node-pty'],
+  logLevel: 'info',
+};
+
+await Promise.all([
+  build({
+    ...common,
+    entryPoints: ['src/main/index.ts'],
+    outfile: 'dist-electron/main.cjs',
+    plugins: [lazyMarkdown],
+    // Keep import() of md.cjs a plain require, which works inside the asar archive.
+    supported: { 'dynamic-import': false },
+  }),
+  build({
+    ...common,
+    stdin: {
+      contents: "export * from './src/shared/references/rewrite';\nexport * from './src/shared/md-bridge/links';\n",
+      resolveDir: process.cwd(),
+      sourcefile: 'md-entry.ts',
+      loader: 'ts',
+    },
+    outfile: 'dist-electron/md.cjs',
+  }),
+  build({ ...common, entryPoints: ['src/preload/index.ts'], outfile: 'dist-electron/preload.cjs' }),
+]);

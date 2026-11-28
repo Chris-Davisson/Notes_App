@@ -1,0 +1,132 @@
+import { existsSync } from 'node:fs';
+import { TERMINAL_ID, type TerminalStart } from '../../contracts/terminal';
+
+/**
+ * Block: terminal-host (main). Shells for terminal tabs (Phase 7), on node-pty.
+ * Main alone decides what runs: the configured shell, no arguments from the
+ * renderer, the app's environment, the workspace root (decision 5). Nothing
+ * starts until the renderer asks for an id, and every shell dies when its tab
+ * closes, the workspace closes or the app quits (decision 4).
+ */
+
+/** The part of node-pty's `IPty` this block uses. */
+export interface Pty {
+  onData(listener: (data: string) => void): unknown;
+  onExit(listener: (event: { exitCode: number }) => void): unknown;
+  write(data: string): void;
+  resize(cols: number, rows: number): void;
+  kill(): void;
+}
+
+export type SpawnPty = (file: string, args: string[], options: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => Pty;
+
+export interface ShellChoice {
+  file: string;
+  args: string[];
+}
+
+/** Login-shell fallbacks, in order, when `$SHELL` names nothing usable. */
+const UNIX_SHELLS = ['/bin/zsh', '/bin/bash', '/bin/sh'];
+/** A terminal's size is a window's, never more. */
+const MAX_CELLS = 2000;
+
+/**
+ * The shell for a platform (decision 3): `configured` when set; else Windows
+ * PowerShell on Windows, and the login shell (`$SHELL`, then zsh, bash, sh)
+ * elsewhere. On macOS the shell starts as a login shell, as Terminal does.
+ */
+export function chooseShell(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, configured: string, exists: (path: string) => boolean = existsSync): ShellChoice {
+  const login = platform === 'darwin' ? ['-l'] : [];
+  if (configured) return { file: configured, args: platform === 'win32' ? [] : login };
+  if (platform === 'win32') return { file: 'powershell.exe', args: ['-NoLogo'] };
+  const own = env.SHELL;
+  const file = own && exists(own) ? own : (UNIX_SHELLS.find(exists) ?? '/bin/sh');
+  return { file, args: login };
+}
+
+/** The app's environment for a shell, minus Electron's own switches, with a terminal type xterm.js speaks. */
+export function shellEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !k.startsWith('ELECTRON_')) out[k] = v;
+  out.TERM = 'xterm-256color';
+  out.COLORTERM = 'truecolor';
+  return out;
+}
+
+const validSize = (n: number) => Number.isInteger(n) && n > 0 && n <= MAX_CELLS;
+
+export interface TerminalHostOptions {
+  spawn: SpawnPty;
+  shell(): ShellChoice;
+  env(): Record<string, string>;
+  /** The open workspace's root on disk, or null. */
+  cwd(): string | null;
+  maxSessions: number;
+  onData(id: string, data: string): void;
+  onExit(id: string, exitCode: number): void;
+}
+
+export interface TerminalHost {
+  start(id: string, cols: number, rows: number): TerminalStart;
+  input(id: string, data: string): void;
+  resize(id: string, cols: number, rows: number): void;
+  kill(id: string): void;
+  /** The workspace closed, the window reloaded, or the app is quitting. */
+  killAll(): void;
+  readonly size: number;
+}
+
+export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
+  const sessions = new Map<string, Pty>();
+
+  const forget = (id: string, pty: Pty) => {
+    if (sessions.get(id) === pty) sessions.delete(id);
+  };
+
+  return {
+    start(id, cols, rows) {
+      if (typeof id !== 'string' || !TERMINAL_ID.test(id) || !validSize(cols) || !validSize(rows)) return { ok: false, reason: 'invalid' };
+      const shell = options.shell();
+      if (sessions.has(id)) return { ok: true, shell: shell.file };
+      const cwd = options.cwd();
+      if (!cwd) return { ok: false, reason: 'noWorkspace' };
+      if (sessions.size >= options.maxSessions) return { ok: false, reason: 'limit' };
+      let pty: Pty;
+      try {
+        pty = options.spawn(shell.file, shell.args, { name: 'xterm-256color', cols, rows, cwd, env: options.env() });
+      } catch (error) {
+        return { ok: false, reason: 'failed', message: error instanceof Error ? error.message : String(error) };
+      }
+      sessions.set(id, pty);
+      pty.onData((data) => sessions.get(id) === pty && options.onData(id, data));
+      pty.onExit(({ exitCode }) => {
+        if (sessions.get(id) !== pty) return;
+        forget(id, pty);
+        options.onExit(id, exitCode);
+      });
+      return { ok: true, shell: shell.file };
+    },
+    input(id, data) {
+      if (typeof data === 'string') sessions.get(id)?.write(data);
+    },
+    resize(id, cols, rows) {
+      if (validSize(cols) && validSize(rows)) sessions.get(id)?.resize(cols, rows);
+    },
+    kill(id) {
+      const pty = sessions.get(id);
+      if (!pty) return;
+      forget(id, pty);
+      pty.kill();
+      options.onExit(id, 0);
+    },
+    killAll() {
+      for (const [id, pty] of [...sessions]) {
+        forget(id, pty);
+        pty.kill();
+      }
+    },
+    get size() {
+      return sessions.size;
+    },
+  };
+}

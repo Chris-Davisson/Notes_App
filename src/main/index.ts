@@ -1,0 +1,268 @@
+import { app, BrowserWindow, Menu, protocol, session } from 'electron';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import type { AppInfo } from '../contracts/app';
+import { MEDIA_SCHEME } from '../contracts/media-protocol';
+import type { WsPath } from '../contracts/paths';
+import type { FileChange } from '../contracts/watcher';
+import { WEB_SCHEME } from '../contracts/web-sandbox';
+import { behavior, getConfig } from '../shared/config';
+import { createKeymapMatcher } from '../shared/keymap';
+import { isYoutubeOrigin, YOUTUBE_EMBED_ORIGIN } from '../shared/youtube';
+import { Access } from './access';
+import { AppState } from './app-state';
+import { registerPrivilegedSchemes } from './schemes';
+import { emit, handle, onSend, setIpcWindow } from './ipc';
+import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
+import { SettingsStore } from './settings';
+import { chooseShell, createTerminalHost, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
+import { createWebSandbox, guardWebFrames, type WebSandbox } from './web-sandbox';
+import { createMainWindow } from './window';
+import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
+
+// Fails loudly on bad config before anything else runs.
+const config = getConfig();
+
+registerPrivilegedSchemes();
+
+const isDev = process.env.NODE_ENV === 'development';
+const isSmokeTest = process.argv.includes('--smoke-test');
+const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+
+/** `--bench-workspace <path>`: the bench runner opens this folder instead of the last workspace. */
+function benchWorkspaceArg(): string | null {
+  const i = process.argv.indexOf('--bench-workspace');
+  return i >= 0 ? (process.argv[i + 1] ?? null) : null;
+}
+
+let workspaceHost: WorkspaceHost | null = null;
+let webSandbox: WebSandbox | null = null;
+let workspaceIdNow: () => string | null = () => null;
+let terminals: TerminalHost | null = null;
+
+/** node-pty loads with the first terminal, never on the start path (Phase 7 decision 7). */
+let spawnPty: SpawnPty | null = null;
+const loadPty = (): SpawnPty => (spawnPty ??= (createRequire(__filename)('node-pty') as { spawn: SpawnPty }).spawn);
+
+/** The app needs no camera, microphone, location, or notifications. Page frames get nothing (Phase 5 decision 8). */
+const ALLOWED_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
+const fromPage = (url: string | undefined) => url === 'null' || (url?.startsWith(`${WEB_SCHEME}:`) ?? false);
+/** A YouTube card's frames get fullscreen and nothing else (Phase 5 decision 35). */
+const permitted = (permission: string, url: string | undefined) =>
+  ALLOWED_PERMISSIONS.has(permission) && !fromPage(url) && (!isYoutubeOrigin(url ?? '') || permission === 'fullscreen');
+/**
+ * YouTube refuses an embed whose request carries no Referer (error 153), and a
+ * `file:` app sends none; the embed document gets the app's id as an https
+ * origin, as YouTube asks of apps (Phase 5 decision 36).
+ */
+const YOUTUBE_REFERER = 'https://dev.davisson.notesapp/';
+const pathsOf = (changes: FileChange[]): WsPath[] => changes.map((c) => (c.type === 'delete' ? c.path : c.stat.path));
+
+function registerAppHandlers(): void {
+  handle('app:getInfo', () => ({
+    name: app.getName(),
+    version: app.getVersion(),
+    platform: (process.platform === 'win32' || process.platform === 'darwin' ? process.platform : 'linux') as AppInfo['platform'],
+    caseInsensitivePaths: caseInsensitive,
+  }));
+  const userData = app.getPath('userData');
+  const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'));
+  handle('settings:get', () => settings.get());
+  handle('settings:set', async (patch) => {
+    const next = await settings.set(patch);
+    emit('settings:changed', next);
+    return next;
+  });
+  handle('settings:listThemes', () => settings.listThemes());
+}
+
+/**
+ * The app's hotkeys belong to the renderer (command-palette), so the default
+ * menu's accelerators (Ctrl+W closing the window, Ctrl+R reloading) go. macOS
+ * keeps its app and Edit menus, which copy and paste need there.
+ */
+function setMenu(): void {
+  const template: Electron.MenuItemConstructorOptions[] = process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }] : [];
+  if (isDev) template.push({ label: 'Develop', submenu: [{ role: 'toggleDevTools' }, { role: 'reload' }] });
+  Menu.setApplicationMenu(template.length ? Menu.buildFromTemplate(template) : null);
+}
+
+async function registerWorkspace(): Promise<void> {
+  const userData = app.getPath('userData');
+  const access = await Access.create({ registryFile: join(userData, 'workspaces.json'), caseInsensitive });
+  workspaceIdNow = () => access.workspace?.id ?? null;
+  protocol.handle(MEDIA_SCHEME, createMediaHandler({ workspaceId: () => access.workspace?.id ?? null, resolve: (path) => access.resolve(path) }));
+  const sandbox = createWebSandbox({
+    workspaceId: () => access.workspace?.id ?? null,
+    resolve: (path) => access.resolve(path),
+    caseInsensitive,
+    textSizeLimitBytes: behavior('textSizeLimitBytes'),
+    reloadDebounceMs: behavior('webReloadDebounceMs'),
+    onChanged: (tokens) => emit('web:changed', tokens),
+  });
+  webSandbox = sandbox;
+  protocol.handle(WEB_SCHEME, (request) => sandbox.handle(request));
+  handle('web:mount', (path) => sandbox.mount(path));
+  handle('web:unmount', (token) => sandbox.unmount(token));
+  onSend('web:overlay', (path, text) => sandbox.setOverlay(path, text));
+  const shells = createTerminalHost({
+    spawn: (file, args, options) => loadPty()(file, args, options),
+    shell: () => chooseShell(process.platform, process.env, behavior('terminalShell')),
+    env: () => shellEnv(process.env),
+    cwd: () => access.root,
+    maxSessions: behavior('terminalMaxSessions'),
+    onData: (id, data) => emit('terminal:data', id, data),
+    onExit: (id, code) => emit('terminal:exit', id, code),
+  });
+  terminals = shells;
+  handle('terminal:start', (id, cols, rows) => shells.start(id, cols, rows));
+  handle('terminal:kill', (id) => shells.kill(id));
+  onSend('terminal:input', (id, data) => shells.input(id, data));
+  onSend('terminal:resize', (id, cols, rows) => shells.resize(id, cols, rows));
+  const historyRoot = join(userData, 'history');
+  const host = createWorkspaceHost(access, caseInsensitive, {
+    historyRoot,
+    deferBackground: true,
+    onFilesChanged: (changes) => sandbox.filesChanged(pathsOf(changes)),
+    onClosed: () => {
+      sandbox.clear();
+      shells.killAll();
+    },
+  });
+  workspaceHost = host;
+  onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));
+  registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), historyRoot);
+}
+
+/** Asks the renderer to flush pending edits and autosaves, up to `closeFlushTimeoutMs`. Once per window. */
+const flushes = new WeakMap<BrowserWindow, Promise<void>>();
+function flushRenderer(win: BrowserWindow): Promise<void> {
+  let done = flushes.get(win);
+  if (!done) {
+    done = new Promise<void>((resolve) => {
+      const finish = () => {
+        off();
+        clearTimeout(timer);
+        resolve();
+      };
+      const off = onSend('app:flushComplete', finish);
+      const timer = setTimeout(finish, behavior('closeFlushTimeoutMs'));
+      emit('app:flushBeforeClose');
+    });
+    flushes.set(win, done);
+  }
+  return done;
+}
+
+/** Lets the renderer flush before the window closes. */
+function flushBeforeClose(win: BrowserWindow): void {
+  let flushed = false;
+  win.on('close', (event) => {
+    if (flushed || isSmokeTest) return;
+    event.preventDefault();
+    void flushRenderer(win).then(() => {
+      flushed = true;
+      win.close();
+    });
+  });
+}
+
+function openWindow(): void {
+  const defaultTheme = config.tokens.themes[config.tokens.defaultTheme];
+  const win = createMainWindow({ isDev, backgroundColor: String(defaultTheme?.color?.bg ?? 'black') });
+  setIpcWindow(win);
+  const sandbox = webSandbox;
+  if (sandbox) {
+    guardWebFrames(win.webContents, {
+      isLive: (token) => sandbox.isLive(token),
+      isWorkspacePdf: (url) => isWorkspacePdfUrl(url, workspaceIdNow()),
+      isHotkey: createKeymapMatcher(behavior('keymap'), process.platform === 'darwin'),
+      onHotkey: (input) => emit('web:key', input),
+    });
+  }
+  flushBeforeClose(win);
+  // A reloaded or crashed renderer has lost its terminal tabs' screens: their shells go (Phase 7 decision 4).
+  win.webContents.on('did-start-navigation', (details) => details.isMainFrame && !details.isSameDocument && terminals?.killAll());
+  win.webContents.on('render-process-gone', () => terminals?.killAll());
+  win.on('closed', () => {
+    terminals?.killAll();
+    setIpcWindow(null);
+  });
+
+  if (isSmokeTest) {
+    win.webContents.once('did-finish-load', () => void runSmokeChecks(win));
+    win.webContents.once('did-fail-load', (_e, code, desc) => {
+      console.error(`smoke: FAIL page did not load (${code} ${desc})`);
+      app.exit(1);
+    });
+  }
+}
+
+/**
+ * `--smoke-test`: the page loads, the preload bridge is exposed, and the
+ * @parcel/watcher native module loads from this build (packaged or not).
+ * Exit code 0 when every check passes.
+ */
+async function runSmokeChecks(win: BrowserWindow): Promise<void> {
+  const failures: string[] = [];
+  const bridge = await win.webContents.executeJavaScript('typeof window.notesApi?.invoke').catch(() => 'error');
+  if (bridge !== 'function') {
+    failures.push(`preload bridge missing (window.notesApi.invoke is ${bridge})`);
+  } else {
+    // A real round trip through the sender check. IPC replies arrive in order, so the
+    // page's own startup calls have also settled before the app exits.
+    const name = await win.webContents
+      .executeJavaScript('window.notesApi.invoke("app:getInfo").then((i) => i.name)')
+      .catch((error: Error) => `error: ${error.message}`);
+    if (name !== app.getName()) failures.push(`IPC round trip failed (${name})`);
+  }
+  try {
+    const watcher = createRequire(__filename)('@parcel/watcher') as { subscribe?: unknown };
+    if (typeof watcher.subscribe !== 'function') failures.push('@parcel/watcher loaded without subscribe()');
+  } catch (error) {
+    failures.push(`@parcel/watcher failed to load: ${(error as Error).message}`);
+  }
+  console.log(failures.length === 0 ? 'smoke: ok' : `smoke: FAIL\n  ${failures.join('\n  ')}`);
+  app.exit(failures.length === 0 ? 0 : 1);
+}
+
+void app.whenReady().then(async () => {
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => callback(permitted(permission, details.requestingUrl)));
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(permission, details.requestingUrl ?? origin));
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${YOUTUBE_EMBED_ORIGIN}/embed/*`] }, (details, callback) =>
+    callback({ requestHeaders: { ...details.requestHeaders, Referer: YOUTUBE_REFERER } }),
+  );
+
+  setMenu();
+  registerAppHandlers();
+  await registerWorkspace();
+  openWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) openWindow();
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') app.quit();
+});
+
+// Quit only after the watcher has unsubscribed: tearing down with a live
+// @parcel/watcher subscription aborts the process from native code.
+let workspaceClosed = false;
+let quitting = false;
+app.on('before-quit', (event) => {
+  if (workspaceClosed || !workspaceHost) return;
+  event.preventDefault();
+  if (quitting) return;
+  quitting = true;
+  const host = workspaceHost;
+  // Quitting (Cmd+Q, the app menu) reaches here before any window closes: flush the renderer's pending edits first, while the workspace can still take writes.
+  void Promise.all(isSmokeTest ? [] : BrowserWindow.getAllWindows().map(flushRenderer))
+    .then(() => host.close())
+    .catch((error: unknown) => console.error('closing workspace failed', error))
+    .finally(() => {
+      workspaceClosed = true;
+      app.quit();
+    });
+});

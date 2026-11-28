@@ -1,0 +1,41 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { getConfig } from '../shared/config';
+import { SettingsStore, validTheme } from './settings';
+
+let dir: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'settings-'));
+  await mkdir(join(dir, 'themes'));
+});
+afterEach(() => rm(dir, { recursive: true, force: true }));
+
+describe('app settings', () => {
+  it('defaults, merges, clamps and persists', async () => {
+    const store = new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    expect(await store.get()).toEqual({ theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null });
+    const [, max] = getConfig().behavior.fontScaleRange;
+    const next = await store.set({ theme: 'light', typography: { uiFont: 'Inter', monoFont: null, scale: 99 } });
+    expect(next).toEqual({ theme: 'light', typography: { uiFont: 'Inter', monoFont: null, scale: max }, sidebarWidth: null });
+    expect(await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).toEqual(next);
+    expect((await store.set({ theme: 'nope' })).theme).toBe(getConfig().tokens.defaultTheme);
+    const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
+    expect((await store.set({ sidebarWidth: widest * 2 })).sidebarWidth).toBe(widest);
+    expect((await store.set({ sidebarWidth: 0 })).sidebarWidth).toBe(narrowest);
+    expect((await store.set({ sidebarWidth: null })).sidebarWidth).toBeNull();
+    expect((await store.set({ typography: { uiFont: 'x; } body { color: red', monoFont: null, scale: 1 } })).typography.uiFont).toBeNull();
+  });
+
+  it('lists custom themes, keeping only overrides of existing tokens with plain values', async () => {
+    await writeFile(join(dir, 'themes', 'dusk.json'), JSON.stringify({ name: 'Dusk', base: 'dark', tokens: { color: { accent: '#ff8800', bg: 'x}y', nope: 'red' }, radius: { md: '10px' }, bogus: { a: 'b' } } }));
+    await writeFile(join(dir, 'themes', 'broken.json'), '{ not json');
+    const store = new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    const { themes, folder } = await store.listThemes();
+    expect(folder).toBe(join(dir, 'themes'));
+    expect(themes).toEqual([{ id: 'dusk', name: 'Dusk', base: 'dark', tokens: { color: { accent: '#ff8800' }, radius: { md: '10px' } } }]);
+    expect((await store.set({ theme: 'dusk' })).theme).toBe('dusk');
+    expect(validTheme('x', null)).toBeNull();
+  });
+});

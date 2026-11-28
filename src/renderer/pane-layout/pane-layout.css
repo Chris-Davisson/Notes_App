@@ -1,0 +1,192 @@
+/* Block: pane-layout. Every size and color comes from config/tokens.json. */
+
+.pane-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-split--row {
+  flex-direction: row;
+}
+
+.pane-split--column {
+  flex-direction: column;
+}
+
+.pane-split__cell {
+  position: relative;
+  display: flex;
+  flex-basis: 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-split__divider {
+  position: absolute;
+  z-index: var(--z-pane-header);
+  background-color: var(--color-border);
+}
+
+.pane-split--row > .pane-split__cell > .pane-split__divider {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--size-divider);
+  cursor: col-resize;
+  transform: translateX(50%);
+}
+
+.pane-split--column > .pane-split__cell > .pane-split__divider {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: var(--size-divider);
+  cursor: row-resize;
+  transform: translateY(50%);
+}
+
+.pane-split__divider:hover {
+  background-color: var(--color-accent);
+}
+
+.pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: var(--size-hairline) solid var(--color-border);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.pane__tabs {
+  display: flex;
+  flex: none;
+  height: var(--size-header-height);
+  overflow-x: auto;
+  overflow-y: hidden;
+  background-color: var(--color-surface);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  scrollbar-width: none;
+}
+
+.pane__tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  max-width: var(--size-tab-width);
+  padding: 0 var(--space-1) 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  border-right: var(--size-hairline) solid var(--color-border);
+  cursor: default;
+  user-select: none;
+}
+
+.pane__tab:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.pane__tab.is-active {
+  color: var(--color-text);
+  background-color: var(--color-bg);
+}
+
+.pane.is-active .pane__tab.is-active {
+  box-shadow: inset 0 var(--size-card-border) 0 var(--color-accent);
+}
+
+.pane__tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pane__tab-marker {
+  flex: none;
+  width: var(--space-2);
+  height: var(--space-2);
+  border-radius: 50%;
+}
+
+.pane__tab-marker.is-dirty {
+  background-color: var(--color-text-muted);
+}
+
+.pane__tab-marker.is-conflict {
+  background-color: var(--color-warning);
+}
+
+.pane__tab-close {
+  flex: none;
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--color-text-faint);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.pane__tab-close:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+.pane__body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pane__drop {
+  position: absolute;
+  z-index: var(--z-overlay);
+  background-color: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border: var(--size-card-border) solid var(--color-accent);
+  pointer-events: none;
+}
+
+.pane__drop--center {
+  inset: 0;
+}
+
+.pane__drop--left {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 50%;
+}
+
+.pane__drop--right {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.pane__drop--top {
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 50%;
+}
+
+.pane__drop--bottom {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 50%;
+}

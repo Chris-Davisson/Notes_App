@@ -1,0 +1,240 @@
+/*
+ * Block: rich-editor. How a rich document looks, in the editor and in a
+ * board's inert note and text cards (Phase 4 decision 12), so entering a card
+ * does not change it. Sizes are relative to --rich-size; cards set it smaller.
+ */
+.rich-doc {
+  font-family: var(--font-ui);
+  font-size: var(--rich-size, var(--font-size-lg));
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  overflow-wrap: break-word;
+}
+
+.rich-doc--card {
+  --rich-size: var(--font-size-sm);
+}
+
+.rich-doc > :first-child {
+  margin-top: 0;
+}
+
+.rich-doc p,
+.rich-doc ul,
+.rich-doc ol,
+.rich-doc pre,
+.rich-doc blockquote,
+.rich-doc table,
+.rich-doc .rich-callout {
+  margin: 0 0 0.75em;
+}
+
+.rich-doc h1,
+.rich-doc h2,
+.rich-doc h3,
+.rich-doc h4,
+.rich-doc h5,
+.rich-doc h6 {
+  margin: 1.2em 0 0.5em;
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+}
+
+.rich-doc h1 {
+  font-size: 1.75em;
+}
+
+.rich-doc h2 {
+  font-size: 1.45em;
+}
+
+.rich-doc h3 {
+  font-size: 1.2em;
+}
+
+.rich-doc h4,
+.rich-doc h5,
+.rich-doc h6 {
+  font-size: 1em;
+}
+
+.rich-doc h6 {
+  color: var(--color-text-muted);
+}
+
+.rich-doc ul,
+.rich-doc ol {
+  padding-left: 1.6em;
+}
+
+.rich-doc li > p,
+.rich-doc li > .rich-task__body > p {
+  margin: 0;
+}
+
+.rich-doc li.rich-task {
+  display: flex;
+  gap: 0.4em;
+  align-items: baseline;
+  list-style: none;
+  margin-left: -1.4em;
+}
+
+.rich-doc .rich-task__box {
+  margin: 0;
+  cursor: pointer;
+}
+
+.rich-doc .rich-task__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.rich-doc li.rich-task[data-checked="true"] > .rich-task__body {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.rich-doc code,
+.rich-doc pre {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+.rich-doc code {
+  padding: 0.1em 0.3em;
+  background-color: var(--color-surface-raised);
+  border-radius: var(--radius-sm);
+}
+
+.rich-doc pre {
+  padding: 0.75em 1em;
+  overflow-x: auto;
+  white-space: pre;
+  background-color: var(--color-bg);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.rich-doc pre code {
+  padding: 0;
+  font-size: 1em;
+  background: none;
+}
+
+.rich-doc pre.rich-code[data-language]:not([data-language=""])::before {
+  content: attr(data-language);
+  float: right;
+  font-size: 0.8em;
+  color: var(--color-text-faint);
+}
+
+.rich-doc blockquote {
+  padding-left: 1em;
+  color: var(--color-text-muted);
+  border-left: var(--size-card-border) solid var(--color-border-strong);
+}
+
+.rich-doc table {
+  border-collapse: collapse;
+}
+
+.rich-doc th,
+.rich-doc td {
+  min-width: 3em;
+  padding: 0.3em 0.6em;
+  vertical-align: top;
+  border: var(--size-hairline) solid var(--color-border-strong);
+}
+
+.rich-doc th {
+  font-weight: var(--font-weight-bold);
+  background-color: var(--color-surface-raised);
+}
+
+.rich-doc hr {
+  margin: 1.2em 0;
+  border: none;
+  border-top: var(--size-hairline) solid var(--color-border-strong);
+}
+
+.rich-doc .rich-link,
+.rich-doc .rich-wikilink {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 0.15em;
+}
+
+.rich-doc .rich-wikilink.is-ambiguous {
+  color: var(--color-warning);
+}
+
+.rich-doc .rich-wikilink.is-broken {
+  color: var(--color-danger);
+  text-decoration-style: dashed;
+}
+
+.rich-doc .rich-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--radius-md);
+}
+
+.rich-doc .rich-image.is-missing,
+.rich-doc .rich-image-alt {
+  padding: 0 0.3em;
+  font-size: 0.875em;
+  color: var(--color-text-faint);
+  border: var(--size-hairline) dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.rich-doc .rich-callout {
+  padding: 0.6em 1em;
+  background-color: var(--color-surface-raised);
+  border-left: var(--size-card-border) solid var(--color-accent);
+  border-radius: var(--radius-md);
+}
+
+.rich-doc .rich-callout--warning,
+.rich-doc .rich-callout--caution,
+.rich-doc .rich-callout--attention {
+  border-left-color: var(--color-warning);
+}
+
+.rich-doc .rich-callout--danger,
+.rich-doc .rich-callout--error,
+.rich-doc .rich-callout--bug,
+.rich-doc .rich-callout--failure {
+  border-left-color: var(--color-danger);
+}
+
+.rich-doc .rich-callout--tip,
+.rich-doc .rich-callout--success,
+.rich-doc .rich-callout--check,
+.rich-doc .rich-callout--done {
+  border-left-color: var(--color-success);
+}
+
+.rich-doc .rich-callout__title {
+  font-weight: var(--font-weight-bold);
+}
+
+.rich-doc .rich-callout > :last-child {
+  margin-bottom: 0;
+}
+
+.rich-doc .rich-raw,
+.rich-doc .rich-raw-inline {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-text-faint);
+}
+
+.rich-doc .rich-raw {
+  white-space: pre-wrap;
+  background: none;
+  border-style: dashed;
+}

@@ -1,0 +1,65 @@
+/* Block: theme-engine (Settings tab). Every size and color comes from config/tokens.json. */
+
+.settings {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-4) var(--space-6);
+  overflow-y: auto;
+  font-size: var(--font-size-sm);
+}
+
+.settings__section {
+  max-width: var(--size-palette-width);
+  margin-bottom: var(--space-6);
+}
+
+.settings__heading {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+}
+
+.settings__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.settings__row > span:first-child {
+  min-width: calc(var(--space-8) * 4);
+  color: var(--color-text-muted);
+}
+
+.settings__row input[type='text'],
+.settings__row select {
+  flex: 1;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.settings__value {
+  color: var(--color-text-muted);
+}
+
+.settings__note {
+  color: var(--color-text-faint);
+}
+
+.settings__note code {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
+.settings__link {
+  padding: 0;
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}

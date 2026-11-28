@@ -1,0 +1,58 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  background-color: var(--color-bg);
+}
+
+:focus-visible {
+  outline: var(--size-hairline) solid var(--color-focus-ring);
+}
+
+/* Scrollbars: a thin rounded thumb on a clear track, wider and brighter under the pointer. Monaco and the terminal draw their own, from the same tokens. */
+::-webkit-scrollbar {
+  width: var(--size-scrollbar);
+  height: var(--size-scrollbar);
+  background-color: transparent;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background-color: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  min-width: var(--size-scrollbar-thumb-min);
+  min-height: var(--size-scrollbar-thumb-min);
+  background-color: var(--color-scrollbar-thumb);
+  background-clip: padding-box;
+  border: var(--size-scrollbar-inset) solid transparent;
+  border-radius: var(--radius-pill);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-scrollbar-thumb-hover);
+  border-width: var(--size-scrollbar-inset-hover);
+}
+
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--color-scrollbar-thumb-active);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+}
