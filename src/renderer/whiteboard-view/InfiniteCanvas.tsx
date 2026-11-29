@@ -13,10 +13,10 @@ import { CanvasNode, Chrome, nodeStyle, type CardHandlers } from './CanvasNode';
 import { GroupCard } from './cards/GroupCard';
 import { ConnectorLayer, type DraftEdge, type EdgeHandlers } from './ConnectorLayer';
 import { BoardContext, createPreviewCache, type BoardServices, type Preview } from './context';
-import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, nearestSide, resized, scaled, visibleRect, zoomAt, type Point, type ResizeHandle, type Viewport } from './geometry';
+import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, nearestSide, resized, visibleRect, zoomAt, type Point, type ResizeHandle, type Viewport } from './geometry';
 import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
-import { pdfCardHeight, type PageSize } from './pdf-fit';
+import { pdfCardFit, type PageSize } from './pdf-fit';
 
 /**
  * The board surface, ported from StrataCanvas `InfiniteCanvas.tsx` (VISION §2)
@@ -56,7 +56,8 @@ type Interaction =
   | { mode: 'pan'; lastX: number; lastY: number }
   | { mode: 'pending'; startX: number; startY: number }
   | { mode: 'drag'; startX: number; startY: number; origins: Map<string, CanvasRect> }
-  | { mode: 'resize'; startX: number; startY: number; lastX: number; lastY: number; id: string; handle: ResizeHandle; initial: CanvasRect; current: CanvasRect | null }
+  /** `start` is the press in world space, so a board scrolled mid-resize keeps the handle under the pointer. */
+  | { mode: 'resize'; start: Point; lastX: number; lastY: number; id: string; handle: ResizeHandle; initial: CanvasRect; current: CanvasRect | null }
   | { mode: 'marquee'; start: Point }
   | { mode: 'connect'; from: string; side: CanvasSide };
 
@@ -68,8 +69,6 @@ const WHEEL_INTENSITY = 0.0015;
 const WHEEL_STEP = 50;
 const WHEEL_LINE = 16;
 const ZOOM_STEP_LIMIT = 2;
-/** How fast the wheel resizes a card while a resize handle is held: a 100px notch is about 20%. */
-const RESIZE_WHEEL_INTENSITY = 0.002;
 const GESTURE_GAP_MS = 250;
 /** Pointer slack when dropping a connection onto a card. */
 const CONNECT_SLACK = 10;
@@ -305,6 +304,16 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     return out;
   }, []);
 
+  /** The resized card with its handle at the pointer's world position (the pointer may not have moved: the board may have scrolled under it). */
+  const resizeToPointer = useCallback(
+    (s: Extract<Interaction, { mode: 'resize' }>) => {
+      const p = toWorld(s.lastX, s.lastY);
+      s.current = resized(s.initial, s.handle, p.x - s.start.x, p.y - s.start.y, config.minCard);
+      setOverrides(new Map([[s.id, s.current]]));
+    },
+    [config, toWorld],
+  );
+
   const onMove = useCallback(
     (e: PointerEvent) => {
       const s = interaction.current;
@@ -333,8 +342,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         case 'resize': {
           s.lastX = e.clientX;
           s.lastY = e.clientY;
-          s.current = resized(s.initial, s.handle, (e.clientX - s.startX) / zoom, (e.clientY - s.startY) / zoom, config.minCard);
-          setOverrides(new Map([[s.id, s.current]]));
+          resizeToPointer(s);
           return;
         }
         case 'marquee': {
@@ -349,7 +357,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
           return;
       }
     },
-    [applyViewport, config, dragSet, toWorld],
+    [applyViewport, config, dragSet, resizeToPointer, toWorld],
   );
 
   const endRef = useRef<(e: PointerEvent) => void>(() => {});
@@ -439,7 +447,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         if (e.button !== 0 || readOnlyRef.current) return;
         e.stopPropagation();
         const n = dataRef.current.nodes.find((m) => m.id === id);
-        if (n) begin({ mode: 'resize', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
+        if (n) begin({ mode: 'resize', start: toWorld(e.clientX, e.clientY), lastX: e.clientX, lastY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
       },
       onConnectStart(e, id, side) {
         if (e.button !== 0 || readOnlyRef.current) return;
@@ -511,20 +519,15 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     const el = container.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      // The wheel while a resize handle is held grows or shrinks the card from the side opposite the handle; the board stays put.
+      // The wheel while a resize handle is held scrolls the board (never zooms it) and the resize follows the pointer,
+      // so a card can be stretched past the edge of the view.
       const s = interaction.current;
       if (s.mode === 'resize') {
         e.preventDefault();
         const unit = e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? el.clientHeight : 1;
-        const factor = Math.min(Math.max(Math.exp(-e.deltaY * unit * RESIZE_WHEEL_INTENSITY), 1 / ZOOM_STEP_LIMIT), ZOOM_STEP_LIMIT);
-        const zoom = vpRef.current.zoom;
-        // Rebase on the scaled rect, so the pointer keeps resizing from here.
-        const base = resized(s.initial, s.handle, (s.lastX - s.startX) / zoom, (s.lastY - s.startY) / zoom, config.minCard);
-        s.initial = scaled(base, s.handle, factor, config.minCard);
-        s.current = s.initial;
-        s.startX = s.lastX;
-        s.startY = s.lastY;
-        setOverrides(new Map([[s.id, s.current]]));
+        const v = vpRef.current;
+        applyViewport({ x: v.x - e.deltaX * unit, y: v.y - e.deltaY * unit, zoom: v.zoom });
+        resizeToPointer(s);
         return;
       }
       const zoomKey = e.ctrlKey || e.metaKey;
@@ -554,7 +557,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, [applyViewport, config]);
+  }, [applyViewport, config, resizeToPointer]);
 
   const zoomBy = (factor: number) => {
     if (!size) return;
@@ -632,7 +635,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     doc.apply({ type: 'replace', node: { ...rest, type: 'file', file: path } as CanvasFileNode });
   };
 
-  /** Fit to PDF: a PDF card keeps its width and grows or shrinks to show every page. */
+  /** Fit to PDF: a PDF card grows or shrinks to show every page, narrowing only when the viewer would leave space beside them. */
   const pdfPages = props.pdfPages;
   const fitToContent = useCallback(
     async (id: string) => {
@@ -656,8 +659,10 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       const border = lengthToken('size', 'hairline');
       const bodyWidth = body?.clientWidth || now.width - border * 2;
       const chrome = body ? now.height - body.clientHeight : lengthToken('size', 'card-header') + border * 2;
-      const height = Math.max(config.minCard.height, pdfCardHeight(bodyWidth, pages, chrome));
-      if (height !== now.height) doc.apply({ type: 'resize', id, rect: { x: now.x, y: now.y, width: now.width, height } });
+      const fitted = pdfCardFit(bodyWidth, pages, chrome);
+      const width = Math.max(config.minCard.width, now.width - bodyWidth + fitted.bodyWidth);
+      const height = Math.max(config.minCard.height, fitted.height);
+      if (width !== now.width || height !== now.height) doc.apply({ type: 'resize', id, rect: { x: now.x, y: now.y, width, height } });
     },
     [doc, config, pdfPages],
   );

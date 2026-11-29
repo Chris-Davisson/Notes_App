@@ -71,8 +71,9 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
         </div>
       ) : kind === 'pdf' ? (
         // No `sandbox` attribute: a sandboxed frame cannot host the viewer (Phase 5 decision 17).
+        // `navpanes=0`: no thumbnail sidebar, which the viewer opens in a wide frame, so the pages always fill the width (pdf-fit.ts).
         <div className="wb-file__body wb-file__live" data-card-body>
-          <iframe className="wb-file__frame" src={mediaUrl(board.workspaceId, path, stat.mtimeMs)} title={name} referrerPolicy="no-referrer" data-testid="card-pdf" />
+          <iframe className="wb-file__frame" src={`${mediaUrl(board.workspaceId, path, stat.mtimeMs)}#navpanes=0`} title={name} referrerPolicy="no-referrer" data-testid="card-pdf" />
         </div>
       ) : entered && (kind === 'note' || kind === 'text' || kind === 'csv') ? (
         // An entered note or .txt card is the rich editor (Phase 4 decision 12), a code card Monaco (Phase 3 decision 8), on the file's buffer.

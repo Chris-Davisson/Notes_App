@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boundsOf, containsCenter, edgePath, fitViewport, intersects, nearestSide, pickSides, resized, scaled, visibleRect, zoomAt } from './geometry';
+import { boundsOf, containsCenter, edgePath, fitViewport, intersects, nearestSide, pickSides, resized, visibleRect, zoomAt } from './geometry';
 
 const r = (x: number, y: number, width = 100, height = 50) => ({ x, y, width, height });
 
@@ -27,16 +27,6 @@ describe('whiteboard geometry', () => {
     expect(resized(r(0, 0), 'se', 10, 10, min)).toEqual(r(0, 0, 110, 60));
     expect(resized(r(0, 0), 'nw', 10, 10, min)).toEqual(r(10, 10, 90, 40));
     expect(resized(r(0, 0), 'w', 500, 0, min)).toEqual(r(60, 0, 40, 50));
-  });
-
-  it('scales from the side opposite the handle, keeping a corner’s aspect, never under the minimum', () => {
-    const min = { width: 40, height: 20 };
-    expect(scaled(r(0, 0), 'se', 2, min)).toEqual(r(0, 0, 200, 100));
-    expect(scaled(r(0, 0), 'nw', 2, min)).toEqual(r(-100, -50, 200, 100));
-    expect(scaled(r(0, 0), 'e', 2, min)).toEqual(r(0, 0, 200, 50));
-    expect(scaled(r(0, 0), 'n', 0.5, min)).toEqual(r(0, 25, 100, 25));
-    // Shrinking a corner stops where one side meets the minimum, so the aspect holds.
-    expect(scaled(r(0, 0), 'se', 0.1, min)).toEqual(r(0, 0, 40, 20));
   });
 
   it('zooms around a point and fits content', () => {
