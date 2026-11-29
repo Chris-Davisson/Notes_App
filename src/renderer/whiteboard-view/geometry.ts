@@ -170,6 +170,26 @@ export function resized(r: CanvasRect, handle: ResizeHandle, dx: number, dy: num
   return { x, y, width, height };
 }
 
+/**
+ * A rect scaled by `factor` from the side or corner opposite `handle`: a corner
+ * scales both sides (keeping the aspect), a side handle only its own axis. Never smaller than `min`.
+ */
+export function scaled(r: CanvasRect, handle: ResizeHandle, factor: number, min: { width: number; height: number }): CanvasRect {
+  const horizontal = handle.includes('e') || handle.includes('w');
+  const vertical = handle.includes('n') || handle.includes('s');
+  let f = factor;
+  if (horizontal) f = Math.max(f, min.width / r.width);
+  if (vertical) f = Math.max(f, min.height / r.height);
+  const width = horizontal ? Math.max(min.width, Math.round(r.width * f)) : r.width;
+  const height = vertical ? Math.max(min.height, Math.round(r.height * f)) : r.height;
+  return {
+    x: handle.includes('w') ? r.x + r.width - width : r.x,
+    y: handle.includes('n') ? r.y + r.height - height : r.y,
+    width,
+    height,
+  };
+}
+
 export interface Viewport {
   x: number;
   y: number;

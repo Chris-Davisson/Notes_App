@@ -38,6 +38,8 @@ export const behaviorSchema = z
     minCardSize: cardSize,
     cardPreviewBytes: bytes,
     cardUpgradesPerFrame: count,
+    /** A board with fewer cards than this keeps detail further out: the detail zooms scale by cards / budget, the culling margin by its inverse. */
+    detailCardBudget: count,
     minPaneSizePx: z.number().nonnegative(),
     /** A tree double-click within this of its first click undoes that click's tab replace (Phase 3 decision 1). */
     treeDoubleClickMs: ms,

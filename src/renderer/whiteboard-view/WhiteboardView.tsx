@@ -49,6 +49,11 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
     return r.ok ? { ok: true, text: r.text, truncated: r.truncated } : { ok: false, reason: r.reason };
   }, []);
 
+  const pdfPages = useCallback(async (file: WsPath) => {
+    const r = await api.invoke('fs:pdfPages', file);
+    return r.ok ? r.pages : null;
+  }, []);
+
   // A board that cannot be drawn still counts as shown.
   useEffect(() => {
     if (snap.status === 'invalid' || snap.status === 'error') onReady();
@@ -84,6 +89,7 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
       renderPage={renderPage}
       colorizeCode={colorizeCode}
       readPreview={readPreview}
+      pdfPages={pdfPages}
       saveViewport={saveViewport}
       onReady={onReady}
     />

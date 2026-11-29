@@ -41,6 +41,7 @@ export const INVOKE_CHANNELS = {
   'scanner:getEntries': true,
   'fs:readText': true,
   'fs:readPreview': true,
+  'fs:pdfPages': true,
   'fs:writeText': true,
   'fs:createFile': true,
   'fs:createFolder': true,

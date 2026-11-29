@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import * as nodeFs from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { constants as zlibConstants, inflateSync } from 'node:zlib';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { ExpectedSelfChange, FileChange } from '../../contracts/watcher';
-import type { MoveRequest, MutationHooks, MutationResult, ReadPreviewResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
+import type { MoveRequest, MutationHooks, MutationResult, PdfPagesResult, ReadPreviewResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
 import { WRITE_TEMP_PREFIX } from '../../shared/ignore';
+import { pdfPageSizes } from '../../shared/pdf-pages';
 import { decode, encode } from '../../shared/text-codec';
 import { wsPathKey } from '../../shared/workspace-path';
 import { AccessError } from '../access';
@@ -135,6 +137,27 @@ export function createWritePath(options: WritePathOptions) {
         } finally {
           await handle.close();
         }
+      } catch (error) {
+        const f = failure(error);
+        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
+      }
+    },
+
+    /** A PDF's page sizes, read from its page dictionaries (src/shared/pdf-pages). */
+    async pdfPages(path: WsPath): Promise<PdfPagesResult> {
+      try {
+        const absolute = await options.access.resolve(path);
+        const bytes = new Uint8Array(await nodeFs.readFile(absolute));
+        // A cut-off stream still gives what it decoded so far.
+        const inflate = (data: Uint8Array) => {
+          try {
+            return new Uint8Array(inflateSync(data, { finishFlush: zlibConstants.Z_SYNC_FLUSH }));
+          } catch {
+            return null;
+          }
+        };
+        const pages = pdfPageSizes(bytes, inflate);
+        return pages ? { ok: true, pages } : { ok: false, reason: 'unreadable' };
       } catch (error) {
         const f = failure(error);
         return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };

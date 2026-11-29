@@ -7,15 +7,16 @@ import type { WhiteboardFiles } from '../../contracts/views';
 import { behavior } from '../../shared/config';
 import { fileKindOf } from '../../shared/file-kind';
 import { youtubeEmbedUrl } from '../../shared/youtube';
-import { wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
+import { toWsPath, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
 import { CanvasNode, Chrome, nodeStyle, type CardHandlers } from './CanvasNode';
 import { GroupCard } from './cards/GroupCard';
 import { ConnectorLayer, type DraftEdge, type EdgeHandlers } from './ConnectorLayer';
 import { BoardContext, createPreviewCache, type BoardServices, type Preview } from './context';
-import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, nearestSide, resized, visibleRect, zoomAt, type Point, type ResizeHandle, type Viewport } from './geometry';
+import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, nearestSide, resized, scaled, visibleRect, zoomAt, type Point, type ResizeHandle, type Viewport } from './geometry';
 import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
+import { pdfCardHeight, type PageSize } from './pdf-fit';
 
 /**
  * The board surface, ported from StrataCanvas `InfiniteCanvas.tsx` (VISION §2)
@@ -44,6 +45,8 @@ export interface InfiniteCanvasProps {
   renderPage(path: WsPath): ReactNode;
   colorizeCode(path: WsPath, text: string): Promise<string[]>;
   readPreview(path: WsPath): Promise<Preview>;
+  /** A PDF's page sizes in points, or null when they cannot be read. */
+  pdfPages(path: WsPath): Promise<PageSize[] | null>;
   saveViewport(vp: Viewport): void;
   onReady(): void;
 }
@@ -53,7 +56,7 @@ type Interaction =
   | { mode: 'pan'; lastX: number; lastY: number }
   | { mode: 'pending'; startX: number; startY: number }
   | { mode: 'drag'; startX: number; startY: number; origins: Map<string, CanvasRect> }
-  | { mode: 'resize'; startX: number; startY: number; id: string; handle: ResizeHandle; initial: CanvasRect; current: CanvasRect | null }
+  | { mode: 'resize'; startX: number; startY: number; lastX: number; lastY: number; id: string; handle: ResizeHandle; initial: CanvasRect; current: CanvasRect | null }
   | { mode: 'marquee'; start: Point }
   | { mode: 'connect'; from: string; side: CanvasSide };
 
@@ -65,6 +68,8 @@ const WHEEL_INTENSITY = 0.0015;
 const WHEEL_STEP = 50;
 const WHEEL_LINE = 16;
 const ZOOM_STEP_LIMIT = 2;
+/** How fast the wheel resizes a card while a resize handle is held: a 100px notch is about 20%. */
+const RESIZE_WHEEL_INTENSITY = 0.002;
 const GESTURE_GAP_MS = 250;
 /** Pointer slack when dropping a connection onto a card. */
 const CONNECT_SLACK = 10;
@@ -103,6 +108,16 @@ export function cullRect(vp: Viewport, size: { width: number; height: number } |
   return [left, top, right - left, bottom - top];
 }
 
+/** The fewest share of `detailCardBudget` a board counts as, so an empty board's margin stays finite. */
+const MIN_SPARSENESS = 1 / 16;
+
+/** Cards (groups not counted) as a share of `budget`, from MIN_SPARSENESS to 1: the detail zooms scale by it, the culling margin by its inverse. */
+export function sparsenessOf(nodes: readonly Node[], budget: number): number {
+  let cards = 0;
+  for (const n of nodes) if (n.type !== 'group') cards++;
+  return Math.min(Math.max(cards / budget, MIN_SPARSENESS), 1);
+}
+
 export function newId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(8));
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -122,6 +137,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       newCard: behavior('newCardSize'),
       minCard: behavior('minCardSize'),
       upgradesPerFrame: behavior('cardUpgradesPerFrame'),
+      detailCardBudget: behavior('detailCardBudget'),
       grid: lengthToken('size', 'canvas-grid'),
       groupPadding: lengthToken('size', 'group-padding'),
     }),
@@ -213,10 +229,12 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   /* ---------------------------------------------------------------- culling */
   // The culled area is the viewport plus `cullingMarginPx`, widened to a coarse grid and a coarse zoom step,
   // so it (and everything computed from it) changes every few hundred pixels of a gesture instead of every event.
-  const [cx, cy, cw, ch] = cullRect(vp, size, config.margin) ?? [];
+  // A sparse board (fewer cards than `detailCardBudget`) keeps detail further out and mounts cards further away.
+  const sparseness = sparsenessOf(data.nodes, config.detailCardBudget);
+  const [cx, cy, cw, ch] = cullRect(vp, size, config.margin / sparseness) ?? [];
   const view = useMemo<CanvasRect | null>(() => (cx === undefined ? null : { x: cx, y: cy!, width: cw!, height: ch! }), [cx, cy, cw, ch]);
-  const lowDetail = vp.zoom < config.lowDetailZoom;
-  const liveDetail = vp.zoom >= config.liveCardZoom;
+  const lowDetail = vp.zoom < config.lowDetailZoom * sparseness;
+  const liveDetail = vp.zoom >= config.liveCardZoom * sparseness;
   const visible = useMemo(() => {
     if (!view) return { groups: [] as CanvasGroupNode[], cards: [] as Node[] };
     const groups: CanvasGroupNode[] = [];
@@ -313,6 +331,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
           return;
         }
         case 'resize': {
+          s.lastX = e.clientX;
+          s.lastY = e.clientY;
           s.current = resized(s.initial, s.handle, (e.clientX - s.startX) / zoom, (e.clientY - s.startY) / zoom, config.minCard);
           setOverrides(new Map([[s.id, s.current]]));
           return;
@@ -392,6 +412,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     setSelectedEdge(null);
   }, []);
 
+  const fitToContentRef = useRef<(id: string) => Promise<void>>(async () => {});
   const cardHandlers = useMemo<CardHandlers>(
     () => ({
       onPress(e, id) {
@@ -418,7 +439,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         if (e.button !== 0 || readOnlyRef.current) return;
         e.stopPropagation();
         const n = dataRef.current.nodes.find((m) => m.id === id);
-        if (n) begin({ mode: 'resize', startX: e.clientX, startY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
+        if (n) begin({ mode: 'resize', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
       },
       onConnectStart(e, id, side) {
         if (e.button !== 0 || readOnlyRef.current) return;
@@ -434,6 +455,9 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       },
       onEditText(id, text) {
         doc.apply({ type: 'editText', id, text }, { merge: `text:${id}` });
+      },
+      onFit(id) {
+        void fitToContentRef.current(id);
       },
     }),
     [begin, doc, exit, select, toWorld],
@@ -487,6 +511,22 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     const el = container.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      // The wheel while a resize handle is held grows or shrinks the card from the side opposite the handle; the board stays put.
+      const s = interaction.current;
+      if (s.mode === 'resize') {
+        e.preventDefault();
+        const unit = e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? el.clientHeight : 1;
+        const factor = Math.min(Math.max(Math.exp(-e.deltaY * unit * RESIZE_WHEEL_INTENSITY), 1 / ZOOM_STEP_LIMIT), ZOOM_STEP_LIMIT);
+        const zoom = vpRef.current.zoom;
+        // Rebase on the scaled rect, so the pointer keeps resizing from here.
+        const base = resized(s.initial, s.handle, (s.lastX - s.startX) / zoom, (s.lastY - s.startY) / zoom, config.minCard);
+        s.initial = scaled(base, s.handle, factor, config.minCard);
+        s.current = s.initial;
+        s.startX = s.lastX;
+        s.startY = s.lastY;
+        setOverrides(new Map([[s.id, s.current]]));
+        return;
+      }
       const zoomKey = e.ctrlKey || e.metaKey;
       // The entered card scrolls itself; Ctrl/Cmd+wheel still zooms the board.
       if (!zoomKey && (e.target as Element | null)?.closest?.('.is-entered [data-card-body]')) return;
@@ -592,6 +632,38 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     doc.apply({ type: 'replace', node: { ...rest, type: 'file', file: path } as CanvasFileNode });
   };
 
+  /** Fit to PDF: a PDF card keeps its width and grows or shrinks to show every page. */
+  const pdfPages = props.pdfPages;
+  const fitToContent = useCallback(
+    async (id: string) => {
+      const n = dataRef.current.nodes.find((m) => m.id === id);
+      if (readOnlyRef.current || n?.type !== 'file' || fileKindOf(n.file) !== 'pdf') return;
+      let path: WsPath;
+      try {
+        path = toWsPath(n.file);
+      } catch {
+        return;
+      }
+      const pages = await pdfPages(path);
+      if (!pages || pages.length === 0) {
+        setNotice('Could not read the pages of this PDF');
+        return;
+      }
+      const now = dataRef.current.nodes.find((m) => m.id === id);
+      if (!now) return;
+      // The body's size as drawn, so the header and borders count whatever the tokens say.
+      const body = container.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"] .wb-file__body`);
+      const border = lengthToken('size', 'hairline');
+      const bodyWidth = body?.clientWidth || now.width - border * 2;
+      const chrome = body ? now.height - body.clientHeight : lengthToken('size', 'card-header') + border * 2;
+      const height = Math.max(config.minCard.height, pdfCardHeight(bodyWidth, pages, chrome));
+      if (height !== now.height) doc.apply({ type: 'resize', id, rect: { x: now.x, y: now.y, width: now.width, height } });
+    },
+    [doc, config, pdfPages],
+  );
+
+  fitToContentRef.current = fitToContent;
+
   const onKeyDown = (e: KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey;
     const inField = (e.target as Element).closest('input, textarea');
@@ -655,6 +727,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       previews: createPreviewCache(props.readPreview),
       onOpen: props.onOpen,
       onLocate: setLocate,
+      onFit: (id) => void fitToContentRef.current(id),
       boardPath: props.path,
       renderCardEditor: props.renderCardEditor,
       renderTextEditor: props.renderTextEditor,

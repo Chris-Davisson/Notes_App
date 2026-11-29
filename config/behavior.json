@@ -27,6 +27,7 @@
   "minCardSize": { "width": 120, "height": 60 },
   "cardPreviewBytes": 16384,
   "cardUpgradesPerFrame": 16,
+  "detailCardBudget": 100,
   "minPaneSizePx": 160,
   "treeDoubleClickMs": 600,
   "sidebarWidthRange": [180, 640],

@@ -12,6 +12,8 @@ export interface CardHandlers {
   onConnectStart(e: ReactPointerEvent, id: string, side: CanvasSide): void;
   onEnter(id: string): void;
   onEditText(id: string, text: string): void;
+  /** A resize handle double-clicked: a PDF card fits its pages (others ignore it). */
+  onFit(id: string): void;
 }
 
 const SIDES: CanvasSide[] = ['top', 'right', 'bottom', 'left'];
@@ -75,7 +77,16 @@ export function Chrome({ id, handlers }: { id: string; handlers: CardHandlers })
         <div key={side} className={`wb-port wb-port--${side}`} data-no-drag title="Drag to connect" onPointerDown={(e) => handlers.onConnectStart(e, id, side)} />
       ))}
       {HANDLES.map((h) => (
-        <div key={h} className={`wb-handle wb-handle--${h}`} data-no-drag onPointerDown={(e) => handlers.onResizeStart(e, id, h)} />
+        <div
+          key={h}
+          className={`wb-handle wb-handle--${h}`}
+          data-no-drag
+          onPointerDown={(e) => handlers.onResizeStart(e, id, h)}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            handlers.onFit(id);
+          }}
+        />
       ))}
     </>
   );

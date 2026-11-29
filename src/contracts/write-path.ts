@@ -53,10 +53,17 @@ export type ReadPreviewResult =
   | { ok: true; text: string; truncated: boolean; mtimeMs: number }
   | { ok: false; reason: 'notFound' | 'binary' | 'denied' | 'error'; message?: string };
 
+/** A PDF's page sizes in points, rotation applied, for a board's Fit to PDF (whiteboard-view). */
+export type PdfPagesResult =
+  | { ok: true; pages: { width: number; height: number }[] }
+  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+
 export interface WritePathInvoke {
   'fs:readText': { args: [path: WsPath]; result: ReadTextResult };
   /** Up to `maxBytes` of a text file, decoded. Unlike `fs:readText` it is not a buffer read, so history is not told. */
   'fs:readPreview': { args: [path: WsPath, maxBytes: number]; result: ReadPreviewResult };
+  /** The page sizes of a PDF (`unreadable` when none are found). Not a buffer read. */
+  'fs:pdfPages': { args: [path: WsPath]; result: PdfPagesResult };
   'fs:writeText': { args: [request: WriteTextRequest]; result: MutationResult };
   'fs:createFile': { args: [path: WsPath, text: string]; result: MutationResult };
   'fs:createFolder': { args: [path: WsPath]; result: MutationResult };

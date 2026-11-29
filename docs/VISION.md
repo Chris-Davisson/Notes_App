@@ -116,6 +116,7 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
 | `minCardSize` | 120 × 60 | Smallest size a card can be resized to |
 | `cardPreviewBytes` | 16 KB | How much of a file a board's file card reads for its preview |
 | `cardUpgradesPerFrame` | 16 | Cards that turn from placeholder to full detail per frame, so a zoom out never mounts hundreds in one frame |
+| `detailCardBudget` | 100 | A board with fewer cards keeps full detail and mounts cards further out: `lowDetailZoom` and `liveCardZoom` scale by cards ÷ 100, `cullingMarginPx` by its inverse |
 | `minPaneSizePx` | 160 px | Smallest a pane can be dragged to in a split |
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced (Phase 3 decision 1) |

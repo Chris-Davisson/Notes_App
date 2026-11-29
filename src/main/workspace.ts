@@ -227,6 +227,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return result;
   });
   handle('fs:readPreview', (path, maxBytes) => current().writePath.readPreview(path, maxBytes));
+  handle('fs:pdfPages', (path) => current().writePath.pdfPages(path));
   handle('fs:writeText', (request) => current().writePath.writeText(request));
   handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
   handle('fs:createFolder', (path) => current().writePath.createFolder(path));

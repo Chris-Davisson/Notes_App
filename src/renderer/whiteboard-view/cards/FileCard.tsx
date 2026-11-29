@@ -34,6 +34,11 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
     <div className="wb-file">
       <div className="wb-file__header" title={node.file}>
         <span className="wb-file__name">{name}</span>
+        {!missing && kind === 'pdf' && (
+          <button type="button" className="wb-file__action" data-no-drag data-testid="fit-pdf" title="Resize the card to show every page (or double-click a resize handle)" onClick={() => board.onFit(node.id)}>
+            Fit
+          </button>
+        )}
         {!missing && (
           <button type="button" className="wb-file__action" data-no-drag onClick={() => board.onOpen(path)}>
             Open

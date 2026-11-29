@@ -10,6 +10,8 @@ export interface BoardServices {
   previews: PreviewCache;
   onOpen(path: WsPath): void;
   onLocate(nodeId: string): void;
+  /** Fit to PDF: the card keeps its width and its height shows every page. */
+  onFit(nodeId: string): void;
   /** The board's own path: text cards' links and images resolve from its folder. */
   boardPath: WsPath;
   /** The editor an entered file card mounts: rich for notes (`enterCardRich`), Monaco for code (`enterCardMonaco`). */

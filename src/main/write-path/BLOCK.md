@@ -18,6 +18,8 @@ Written from the contract, not ported (`graph_app` was not available). The self-
 
 `fs:readPreview` (Phase 2, board file cards) reads at most the bytes asked for, cut back to a whole UTF-8 character. It is not a buffer read, so unlike `fs:readText` it does not tell history.
 
+`fs:pdfPages` (board Fit to PDF) reads a PDF and returns its page sizes from its page dictionaries, including those in Flate-compressed object streams (`src/shared/pdf-pages`); `unreadable` when it finds none. Not a buffer read either.
+
 ## Dependencies
 
 access, watcher, history and reference-index (the hooks, composed in `src/main/workspace.ts`), config
