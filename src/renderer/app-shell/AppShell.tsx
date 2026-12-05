@@ -2,6 +2,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncE
 import type { WorkspaceInfo } from '../../contracts/access';
 import { AUTO_UPDATE_LINKS_KEY, type AppInfo } from '../../contracts/app';
 import type { FileBuffer } from '../../contracts/buffer-store';
+import type { Bundle, BundleScope } from '../../contracts/context-bundler';
 import type { MoveOptions, OperationSummary } from '../../contracts/operation-stack';
 import type { Layout, LayoutCommand, PaneNode, SplitEdge, Tab, TabContent } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
@@ -17,6 +18,7 @@ import { createCommandRegistry } from '../command-palette/registry';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
 import { FileTreeView } from '../file-tree/FileTreeView';
+import { LinksPanel } from '../links-panel/LinksPanel';
 import { api } from '../ipc';
 import { activeTab, applyLayout, emptyLayout, findPane, panesOf, restoreLayout, sameContent } from '../pane-layout/model';
 import { PaneLayoutView } from '../pane-layout/PaneLayoutView';
@@ -26,6 +28,7 @@ import { ThemeContext } from '../theme-engine/context';
 import { needsBuffer, viewRuleFor } from '../view-renderers/rules';
 import { preloadView } from '../view-renderers/ViewRenderer';
 import { CardEditor, TextCardEditor } from './CardEditor';
+import { BundlePrompt } from './BundlePrompt';
 import { MovePrompt } from './MovePrompt';
 import { PaneView, titleOf } from './PaneView';
 import { ReattachPrompt, RecentOperations } from './Sidebar';
@@ -145,6 +148,7 @@ export function AppShell() {
 
 function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
+  const [bundlePrompt, setBundlePrompt] = useState<{ label: string; bundle: Bundle | null; error: string | null } | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const latest = useRef(layout);
   latest.current = layout;
@@ -246,7 +250,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     const stop = tree.connect();
     // The session, its active tabs' buffers, and their view chunks load alongside the tree instead of after it.
     const restored = Promise.all([api.invoke('appState:get', workspace.id, LAYOUT_KEY), api.invoke('appState:get', workspace.id, LAST_PATH_KEY)]).then(([saved, last]) => {
-      let l = restoreLayout(saved);
+      let l = restoreLayout(saved, (path, view) => {
+        const rule = viewRuleFor(path);
+        return rule.allowed.includes(view) ? view : rule.default;
+      });
       if (!l) {
         l = emptyLayout(newId);
         if (typeof last === 'string') l = applyLayout(l, { type: 'open', content: fileTab(last as WsPath) }, newId);
@@ -255,7 +262,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         .map(activeTab)
         .filter((t): t is Tab => t?.content.type === 'file');
       firstPaint.pending = new Set(active.filter((t) => t.content.type === 'file' && needsBuffer(t.content.path, t.content.view)).map((t) => t.id));
-      for (const t of active) if (t.content.type === 'file') void preloadView(t.content.view).then(() => t.content.type === 'file' && t.content.view !== 'board' && performance.mark(t.content.view === 'rich' ? 'rich:loaded' : 'monaco:loaded'));
+      for (const t of active) if (t.content.type === 'file') void preloadView(t.content.view).then(() => t.content.type === 'file' && t.content.view !== 'board' && performance.mark(t.content.view === 'rich' ? 'rich:loaded' : t.content.view === 'markdown' ? 'markdown:loaded' : 'monaco:loaded'));
       // A restored terminal tab waits for Start: no shell runs until asked for (Phase 7 decision 5).
       terminals.markRestored(panesOf(l.root).flatMap((p) => p.tabs.flatMap((t) => (t.content.type === 'terminal' ? [t.content.id] : []))));
       setLayout(l);
@@ -401,6 +408,24 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     [tree],
   );
 
+  /** Copy Context Bundle (Phase 6 decisions 8–11): unsaved buffer text goes in, marked, so the bundle matches the screen. */
+  const bundle = useCallback(
+    (scope: BundleScope) => {
+      const label = scope.kind === 'board' ? `${scope.nodeIds.length} ${scope.nodeIds.length === 1 ? 'card' : 'cards'} on ${wsBasename(scope.path)}` : scope.kind === 'folder' ? scope.path || workspace.label : scope.paths.map(wsBasename).join(', ');
+      setBundlePrompt({ label, bundle: null, error: null });
+      const unsaved: Record<string, string> = {};
+      for (const p of buffers.unsavedPaths()) {
+        const b = buffers.get(p);
+        if (b) unsaved[p] = b.text;
+      }
+      api.invoke('bundle:build', { scope, unsaved }).then(
+        (built) => setBundlePrompt((s) => (s && s.label === label ? { ...s, bundle: built } : s)),
+        (e: unknown) => setBundlePrompt((s) => (s && s.label === label ? { ...s, error: `Could not build the bundle: ${e instanceof Error ? e.message : String(e)}` } : s)),
+      );
+    },
+    [buffers, workspace.label],
+  );
+
   const services = useMemo<ViewServices>(() => {
     const s: ViewServices = {
       buffers,
@@ -411,12 +436,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       renderCardEditor: (path) => <CardEditor path={path} services={s} />,
       renderTextEditor: (props) => <TextCardEditor {...props} services={s} />,
       registerCommands: (commands) => registry.register(commands),
+      bundle,
       recordUnsaved: async (path, text) => {
         await api.invoke('history:recordLocalUnsaved', path, text);
       },
     };
     return s;
-  }, [buffers, workspace.id, boardFiles, openFile, createNote, registry]);
+  }, [buffers, workspace.id, boardFiles, openFile, createNote, registry, bundle]);
 
   const newBoard = useCallback(
     async (parent: WsPath) => {
@@ -556,6 +582,20 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       { id: 'newTerminal', title: 'New Terminal', run: () => openContent({ type: 'terminal', id: newId() }) },
       { id: 'switchTheme', title: 'Switch Theme', run: cycleTheme },
       { id: 'openSettings', title: 'Open Settings', run: () => openContent({ type: 'settings' }) },
+      { id: 'searchWorkspace', title: 'Search Workspace', run: () => openContent({ type: 'search' }) },
+      {
+        id: 'copyContextBundle',
+        title: 'Copy Context Bundle',
+        // A board is bundled from its selection (the board's Bundle button), not as JSON.
+        enabled: () => {
+          const c = active().tab?.content;
+          return c?.type === 'file' && !c.path.endsWith('.canvas');
+        },
+        run: () => {
+          const c = active().tab?.content;
+          if (c?.type === 'file') bundle({ kind: 'files', paths: [c.path] });
+        },
+      },
       { id: 'openDeletedFiles', title: 'Open Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
       { id: 'openBrokenReferences', title: 'Open Broken References', run: () => openContent({ type: 'brokenReferences' }) },
       {
@@ -569,7 +609,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -645,6 +685,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
               onOpenInNewTab={openInNewTab}
               extraItems={(row) => [
                 ...(row?.kind === 'file' ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
+                { label: 'Copy Context Bundle', run: () => bundle(row?.kind === 'file' ? { kind: 'files', paths: [row.path] } : { kind: 'folder', path: row ? row.path : ('' as WsPath) }) },
                 { label: 'New Board', run: () => void newBoard(row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath)) },
                 { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
                 { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
@@ -653,6 +694,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             />
           </div>
           <RecentOperations onUndone={(op) => void undone(op)} onShowHistory={(path) => openContent({ type: 'history', path })} />
+          <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
         </aside>
       )}
       <main className="app-shell__main">
@@ -685,6 +727,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         )}
       </main>
       {palette && <CommandPalette mode={palette} registry={registry} files={() => tree.files()} onOpenFile={(p) => openFile(p)} onClose={() => setPalette(null)} />}
+      {bundlePrompt && <BundlePrompt {...bundlePrompt} onClose={() => setBundlePrompt(null)} />}
       {movePrompt && (
         <MovePrompt
           from={movePrompt.from}

@@ -259,7 +259,7 @@ export function applyLayout(layout: Layout, command: LayoutCommand, newId: NewId
 
 /* --------------------------------------------------------- session restore */
 
-const VIEWS = new Set<ViewMode>(['rich', 'web', 'code', 'media', 'board']);
+const VIEWS = new Set<ViewMode>(['markdown', 'rich', 'web', 'code', 'media', 'board']);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function validContent(v: unknown): TabContent | null {
@@ -272,6 +272,7 @@ function validContent(v: unknown): TabContent | null {
     case 'deletedFiles':
     case 'brokenReferences':
     case 'settings':
+    case 'search':
       return { type: v.type };
     case 'terminal':
       return typeof v.id === 'string' && v.id ? { type: 'terminal', id: v.id } : null;
@@ -302,11 +303,25 @@ function validNode(v: unknown): LayoutNode | null {
   return null;
 }
 
-/** A saved layout, checked and repaired; null when nothing usable is left. */
-export function restoreLayout(value: unknown): Layout | null {
+/**
+ * A saved layout, checked and repaired; null when nothing usable is left.
+ * `viewFor` repairs a file tab's view the file can no longer show (a `.txt`
+ * saved in Rich before Phase 8 decision 6), keeping the tab.
+ */
+export function restoreLayout(value: unknown, viewFor?: (path: WsPath, view: ViewMode) => ViewMode): Layout | null {
   if (!isRecord(value)) return null;
-  const root = validNode(value.root);
-  if (!root) return null;
+  const valid = validNode(value.root);
+  if (!valid) return null;
+  const root = viewFor
+    ? mapPanes(valid, (p) => {
+        const tabs = p.tabs.map((t) => {
+          if (t.content.type !== 'file') return t;
+          const view = viewFor(t.content.path, t.content.view);
+          return view === t.content.view ? t : { ...t, content: { ...t.content, view } };
+        });
+        return tabs.some((t, i) => t !== p.tabs[i]) ? { ...p, tabs } : p;
+      })
+    : valid;
   const panes = panesOf(root);
   const activePane = panes.some((p) => p.id === value.activePane) ? (value.activePane as string) : panes[0]!.id;
   return { root, activePane, zen: value.zen === true };

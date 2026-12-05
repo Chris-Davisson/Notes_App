@@ -8,7 +8,7 @@ const LARGE_FROM_BYTES = 90 * 1024;
 
 /**
  * openNote: click a note under 100 KB in the tree to its editor painted (the
- * rich view since Phase 4). Median of several notes, after one warm-up open.
+ * Markdown view since Phase 8). Median of several notes, after one warm-up open.
  * Also reports, ungated, one note just under the limit (Phase 4 decision 13).
  */
 export const openNote: Probe = {
@@ -21,7 +21,7 @@ export const openNote: Probe = {
     for (const [i, note] of notes.entries()) {
       await revealInTree(page, note);
       const ms = await timeOpen(page, note);
-      if (i > 0) times.push(ms); // The first open also loads Monaco.
+      if (i > 0) times.push(ms); // The first open also loads the editor's chunk.
     }
     times.sort((a, b) => a - b);
     const [large] = await pickNotesSized(page, LARGE_FROM_BYTES, UNDER_BYTES, 1);

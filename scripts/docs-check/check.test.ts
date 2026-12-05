@@ -70,7 +70,7 @@ describe('docs:check', () => {
   });
 
   it('catches a phase whose status disagrees with the README table', () => {
-    edit('docs/phases/phase-6-graph-search-llm-context.md', (t) => t.replace('**Status: STAGED.**', '**Status: DONE.**'));
+    edit('docs/phases/phase-7-terminal.md', (t) => t.replace('**Status: READY.**', '**Status: DONE.**'));
     expect(messages()).toEqual(expect.arrayContaining([expect.stringContaining('says DONE, so its row should start "Done"')]));
   });
 });

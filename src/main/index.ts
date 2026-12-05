@@ -16,6 +16,7 @@ import { emit, handle, onSend, setIpcWindow } from './ipc';
 import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
 import { SettingsStore } from './settings';
 import { chooseShell, createTerminalHost, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
+import { workerChannel } from './text-index';
 import { createWebSandbox, guardWebFrames, type WebSandbox } from './web-sandbox';
 import { createMainWindow } from './window';
 import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
@@ -128,6 +129,8 @@ async function registerWorkspace(): Promise<void> {
       sandbox.clear();
       shells.killAll();
     },
+    // Built beside main.cjs; unpacked from the asar archive, where a worker thread cannot load it.
+    textIndexChannel: () => workerChannel(join(__dirname, 'text-index-worker.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')),
   });
   workspaceHost = host;
   onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));
@@ -154,11 +157,17 @@ function flushRenderer(win: BrowserWindow): Promise<void> {
   return done;
 }
 
-/** Lets the renderer flush before the window closes. */
+/**
+ * Lets the renderer flush before the window closes. Not while quitting:
+ * `before-quit` has already flushed, and a close prevented during a quit
+ * cancels the quit. Windows and Linux quit anyway when the last window goes;
+ * macOS does not, so the app stayed running with no window (a second Cmd+Q,
+ * and `npm run bench` waiting on every launch forever).
+ */
 function flushBeforeClose(win: BrowserWindow): void {
   let flushed = false;
   win.on('close', (event) => {
-    if (flushed || isSmokeTest) return;
+    if (flushed || isSmokeTest || quitRequested) return;
     event.preventDefault();
     void flushRenderer(win).then(() => {
       flushed = true;
@@ -251,7 +260,10 @@ app.on('window-all-closed', () => {
 // @parcel/watcher subscription aborts the process from native code.
 let workspaceClosed = false;
 let quitting = false;
+/** Set by the first `before-quit`; windows then close without their own flush (`flushBeforeClose`). */
+let quitRequested = false;
 app.on('before-quit', (event) => {
+  quitRequested = true;
   if (workspaceClosed || !workspaceHost) return;
   event.preventDefault();
   if (quitting) return;

@@ -24,7 +24,7 @@ const isViewport = (v: unknown): v is Viewport =>
  * Block: whiteboard-view (renderer). A `.canvas` file as a board: the
  * canvas-document over its buffer, and the ported infinite canvas drawing it.
  */
-export const WhiteboardView = memo(function WhiteboardView({ path, buffers, workspaceId, files, autoFocus, onOpen, createNote, renderCardEditor, renderTextEditor, renderPage, colorizeCode, onReady }: WhiteboardViewProps) {
+export const WhiteboardView = memo(function WhiteboardView({ path, buffers, workspaceId, files, autoFocus, onOpen, onBundle, createNote, renderCardEditor, renderTextEditor, renderPage, colorizeCode, onReady }: WhiteboardViewProps) {
   // The effect owns the document, so StrictMode's double mount disposes the first one.
   const [doc, setDoc] = useState<CanvasDocument | null>(null);
   useEffect(() => {
@@ -83,6 +83,7 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
       initialViewport={saved}
       autoFocus={autoFocus}
       onOpen={onOpen}
+      onBundle={onBundle}
       createNote={createNote}
       renderCardEditor={renderCardEditor}
       renderTextEditor={renderTextEditor}

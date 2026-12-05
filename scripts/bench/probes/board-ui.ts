@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { revealInTree, waitForWorkspace } from './workspace-ui';
 
@@ -70,4 +72,37 @@ export async function recordFrames(page: Page): Promise<() => Promise<number[]>>
     requestAnimationFrame(tick);
   })()`);
   return async () => (await page.evaluate('(window.__benchFrames.stop(), window.__benchFrames.frames)')) as number[];
+}
+
+/** Files a board card shows live (whiteboard-view's `isLiveCard`): pages, PDFs, video. The bench board has no YouTube links. */
+const LIVE_FILE = /\.(html?|pdf|mp4|webm|mov|m4v)$/i;
+/** Above `lowDetailZoom`, so every card in view is at full detail and the live ones run. */
+const LIVE_ZOOM = 0.5;
+/** A board area every window shows, in page pixels, from the viewport's top-left offset (as `enterCardRich`). */
+const SCREEN = { width: 800, height: 500 };
+const OFFSET = { x: 40, y: 80 };
+
+/**
+ * The viewport over the most live cards the bench board fits in one screen
+ * area (Phase 5 decision 37): `boardMemory` and `panZoom` measure the board
+ * with its pages, PDFs and video running. Read from the board, so the bench
+ * board does not change.
+ */
+export function liveCardsViewport(workspace: string): Viewport & { cards: number } {
+  const board = JSON.parse(readFileSync(join(workspace, BOARD), 'utf8')) as { nodes: { file?: string; x: number; y: number; width: number; height: number }[] };
+  const live = board.nodes.filter((n) => LIVE_FILE.test(n.file ?? ''));
+  if (live.length === 0) throw new Error('the bench board has no live cards');
+  const w = SCREEN.width / LIVE_ZOOM;
+  const h = SCREEN.height / LIVE_ZOOM;
+  let best = { x: live[0]!.x, y: live[0]!.y, cards: 0 };
+  for (const origin of live) {
+    const cards = live.filter((n) => n.x >= origin.x && n.y >= origin.y && n.x + n.width <= origin.x + w && n.y + n.height <= origin.y + h).length;
+    if (cards > best.cards) best = { x: origin.x, y: origin.y, cards };
+  }
+  return { x: -best.x * LIVE_ZOOM + OFFSET.x, y: -best.y * LIVE_ZOOM + OFFSET.y, zoom: LIVE_ZOOM, cards: best.cards };
+}
+
+/** Live cards mounted and running on the open board: page and PDF frames, and videos. */
+export async function liveCardsMounted(page: Page): Promise<number> {
+  return (await page.evaluate(`document.querySelectorAll('[data-testid="whiteboard"] iframe, [data-testid="whiteboard"] video').length`)) as number;
 }

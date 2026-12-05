@@ -2,6 +2,8 @@
 
 > **Status: DONE 2026-11-25.** Owned rows pass on the reference machine. Decisions settled 2026-11-25. See `../README.md` for read order, precedence, and the cite-never-copy rule.
 
+> **Since Phase 8 (2026-12-04):** notes and note cards open in the Markdown view; Rich stays switchable for `.md` and still edits board text cards, and `.txt` no longer opens in it (Phase 8 decisions 1, 5, 6). Its rows moved to Phase 8.
+
 ## Goal
 
 The seamless WYSIWYG document surface over `.md` and `.txt`: clean headings, lists, checklists, tables, callouts, code blocks, inline images, links — with raw source only behind the pane-header toggle to Code/Raw.
@@ -62,7 +64,7 @@ Settled 2026-11-25. Sizing came from `bench/scratch/parse-cost.ts` on the refere
 
 ## Performance budget rows owned
 
-`keystrokeToPaint`, `enterCardRich`. `openNote` and `coldStart` are re-verified with notes opening in the rich view.
+`keystrokeToPaint`, `enterCardRich` until Phase 8, which owns them now. `openNote` and `coldStart` were re-verified with notes opening in the rich view.
 
 ## Tests
 

@@ -17,9 +17,11 @@ import type { ReferenceIndexEvents, ReferenceIndexInvoke } from './reference-ind
 import type { SettingsEvents, SettingsInvoke } from './theme-engine';
 import type { TerminalEvents, TerminalInvoke, TerminalSends } from './terminal';
 import type { WebSandboxEvents, WebSandboxInvoke, WebSandboxSends } from './web-sandbox';
+import type { TextIndexEvents, TextIndexInvoke } from './text-index';
+import type { ContextBundlerInvoke } from './context-bundler';
 
-export type InvokeMap = AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke;
-export type EventMap = AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents;
+export type InvokeMap = AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke;
+export type EventMap = AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
 export type SendMap = AppSends & WebSandboxSends & TerminalSends;
 
 export type InvokeChannel = keyof InvokeMap;
@@ -57,7 +59,13 @@ export const INVOKE_CHANNELS = {
   'ops:list': true,
   'ops:undo': true,
   'ops:repairReference': true,
+  'search:query': true,
+  'search:snippets': true,
+  'bundle:build': true,
+  'bundle:copy': true,
   'refs:incoming': true,
+  'refs:outgoing': true,
+  'refs:boardNeighbours': true,
   'refs:planMove': true,
   'refs:broken': true,
   'settings:get': true,
@@ -76,6 +84,7 @@ export const EVENT_CHANNELS = {
   'watcher:externalChanges': true,
   'history:changed': true,
   'ops:changed': true,
+  'search:ready': true,
   'refs:changed': true,
   'refs:movedOutside': true,
   'settings:changed': true,

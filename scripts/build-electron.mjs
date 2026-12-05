@@ -47,4 +47,6 @@ await Promise.all([
     outfile: 'dist-electron/md.cjs',
   }),
   build({ ...common, entryPoints: ['src/preload/index.ts'], outfile: 'dist-electron/preload.cjs' }),
+  // The text index's worker thread (Phase 6 decision 1).
+  build({ ...common, entryPoints: ['src/main/text-index/worker.ts'], outfile: 'dist-electron/text-index-worker.cjs' }),
 ]);

@@ -6,6 +6,20 @@ Budgets are local gates on the reference machine below, not CI gates.
 
 ## Reference machine
 
+Chris's MacBook Pro since 2026-12-04. On macOS `boardMemory` counts each process's physical footprint (`footprint`, what Activity Monitor's Memory column shows); on Windows it counted private bytes.
+
+| Part | Value |
+| :--- | :--- |
+| Machine | MacBook Pro |
+| OS | macOS |
+| Chip | Apple M5 Pro (arm64) |
+| Memory | 24 GB |
+| Displays | 2560 × 1440 external; 3024 × 1964 Retina built in |
+
+## Earlier reference machine (to 2026-12-04)
+
+Results recorded in the phase docs before 2026-12-04 are from this machine.
+
 | Part | Value |
 | :--- | :--- |
 | OS | Windows 11 (build 26200) |

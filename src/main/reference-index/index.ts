@@ -452,6 +452,30 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
       return out;
     },
 
+    /** Every reference `path` makes, resolved. */
+    async outgoing(path: WsPath): Promise<Reference[]> {
+      await settled();
+      return (sources.get(key(path))?.refs ?? []).map(resolveRef);
+    },
+
+    /**
+     * Boards whose file nodes show `path`, as the index knows them: each board
+     * and the ids of those nodes. The board's edges are read from its text by
+     * the caller, so the index keeps no second copy of every board.
+     */
+    async boardsShowing(path: WsPath): Promise<{ board: WsPath; nodeIds: string[] }[]> {
+      await settled();
+      const byBoard = new Map<WsPathKey, { board: WsPath; nodeIds: string[] }>();
+      for (const ref of byTarget.get(key(path)) ?? []) {
+        if (ref.kind !== 'canvasFile' || !ref.nodeId) continue;
+        const k = key(ref.source);
+        const entry = byBoard.get(k) ?? { board: ref.source, nodeIds: [] };
+        entry.nodeIds.push(ref.nodeId);
+        byBoard.set(k, entry);
+      }
+      return [...byBoard.values()];
+    },
+
     /** Broken and ambiguous references in `.md` and `.canvas` files, confirmed by md-bridge, with name-matched suggestions. */
     async broken(read: (path: WsPath) => Promise<string | null>): Promise<BrokenReference[]> {
       await settled();

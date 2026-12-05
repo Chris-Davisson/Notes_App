@@ -1,0 +1,99 @@
+/* Block: links-panel. The active file's links, at the bottom of the sidebar. */
+.links-panel {
+  flex-shrink: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  font-size: var(--font-size-sm);
+  border-top: var(--size-hairline) solid var(--color-border);
+}
+
+.links-panel__header {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.links-panel__count,
+.links-panel__folder,
+.links-panel__empty,
+.links-panel__label {
+  color: var(--color-text-faint);
+}
+
+.links-panel__body {
+  padding: 0 0 var(--space-2);
+}
+
+.links-panel__title {
+  padding: var(--space-1) var(--space-3) 0;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+
+.links-panel__empty {
+  padding: 0 var(--space-4);
+}
+
+.links-panel__row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--space-4);
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.links-panel__row:hover,
+.links-panel__board:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.links-panel__row.is-broken {
+  color: var(--color-danger);
+  cursor: default;
+}
+
+.links-panel__folder,
+.links-panel__card {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.links-panel__edge {
+  display: flex;
+  gap: var(--space-1);
+  align-items: baseline;
+  min-width: 0;
+  padding-left: var(--space-4);
+}
+
+.links-panel__edge .links-panel__row {
+  flex: 1;
+  padding: 0;
+}
+
+.links-panel__arrow {
+  color: var(--color-text-faint);
+}
+
+.links-panel__board {
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: var(--color-text-faint);
+  cursor: pointer;
+  background: none;
+  border: none;
+}

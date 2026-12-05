@@ -1,0 +1,193 @@
+import { acceptCompletion } from '@codemirror/autocomplete';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline } from '@codemirror/commands';
+import { indentUnit } from '@codemirror/language';
+import { EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
+import { drawSelection, EditorView, keymap } from '@codemirror/view';
+import type { LineEnding } from '../../contracts/paths';
+import type { RichContext } from '../rich-editor/context';
+import { imageUrl, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
+import { setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
+import { livePreview, refreshLinks } from './live-preview';
+import type { PreviewLinks } from './preview';
+import { textDiff } from './reload';
+import { frontmatterEnd, markdownSyntax } from './syntax';
+import { moveCell } from './tables';
+import { wikiCompletion } from './wiki-complete';
+
+/**
+ * Block: markdown-view. One CodeMirror editor over one file's text (Phase 8
+ * decisions 1, 2, 4): Markdown with the live preview for `.md`, plain
+ * wrapped lines for `.txt`. Every local edit goes to `onText` at once, as
+ * Code/Raw's does; outside text arrives through `setText` as one minimal
+ * change outside undo history, so the caret and undo survive a reload.
+ */
+export interface MarkdownSurfaceOptions {
+  parent: HTMLElement;
+  text: string;
+  eol: LineEnding;
+  kind: 'md' | 'txt';
+  readOnly: boolean;
+  autoFocus: boolean;
+  ctx: RichContext;
+  onText(text: string): void;
+  onFocus?(): void;
+}
+
+const LIST_LINE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+
+/** Tab and Shift+Tab nest list items; elsewhere they do nothing, rather than turn prose into an indented code block. */
+const onListLine =
+  (command: (view: EditorView) => boolean) =>
+  (view: EditorView): boolean => {
+    const { state } = view;
+    if (state.selection.ranges.every((r) => LIST_LINE.test(state.doc.lineAt(r.from).text))) return command(view);
+    return true;
+  };
+
+/** Marks a transaction that applies outside text, so it is not echoed back to the buffer. */
+const External = Transaction.userEvent.of('external');
+
+let last: MarkdownSurface | null = null;
+/** The surface that last had focus (the palette's commands act on it). */
+export const focusedSurface = () => (last && !last.destroyed ? last : null);
+const markFocused = (surface: MarkdownSurface | null) => {
+  last = surface;
+};
+
+export class MarkdownSurface {
+  readonly view: EditorView;
+  destroyed = false;
+  private readonly unsubscribeFiles: () => void;
+
+  constructor(private readonly opts: MarkdownSurfaceOptions) {
+    const { ctx } = opts;
+    const links: PreviewLinks = {
+      link(href) {
+        const t = linkTarget(ctx, href);
+        if (t.type === 'external') return 'external';
+        if (t.type === 'file') return ctx.files.stat(t.path) ? 'file' : 'broken';
+        return 'none';
+      },
+      wiki: (value) => resolveWiki(ctx.files, value).status,
+      image: (src) => imageUrl(ctx, src),
+    };
+    const extensions: Extension[] = [
+      history(),
+      drawSelection(),
+      EditorView.lineWrapping,
+      indentUnit.of('  '),
+      EditorView.contentAttributes.of({ 'data-testid': 'md-content', spellcheck: 'true', autocorrect: 'off', autocapitalize: 'off' }),
+      EditorState.readOnly.of(opts.readOnly),
+      EditorView.editable.of(!opts.readOnly),
+      EditorView.updateListener.of((u) => {
+        if (u.focusChanged && u.view.hasFocus) {
+          markFocused(this);
+          opts.onFocus?.();
+        }
+        if (u.docChanged && u.transactions.some((t) => t.docChanged && !t.isUserEvent('external'))) opts.onText(u.state.sliceDoc());
+      }),
+      EditorView.domEventHandlers({ mousedown: (e, view) => this.clickLink(e, view) }),
+    ];
+    if (opts.eol === 'crlf') extensions.push(EditorState.lineSeparator.of('\r\n'));
+    if (opts.kind === 'md') {
+      extensions.push(
+        keymap.of([
+          { key: 'Mod-b', run: toggleWrap('**') },
+          { key: 'Mod-i', run: toggleWrap('*') },
+          { key: 'Mod-Shift-x', run: toggleWrap('~~') },
+          { key: 'Mod-`', run: toggleWrap('`') },
+          { key: 'Mod-Enter', run: toggleChecked },
+          { key: 'Shift-Enter', run: insertNewline },
+          { key: 'Mod-Shift-.', run: toggleQuote },
+          ...[0, 1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-Alt-${level}`, run: setHeading(level) })),
+          { key: 'Tab', run: acceptCompletion },
+          { key: 'Tab', run: moveCell(true), shift: moveCell(false) },
+          { key: 'Tab', run: onListLine(indentMore), shift: onListLine(indentLess) },
+        ]),
+        markdownSyntax(),
+        livePreview(links),
+        wikiCompletion({ basePath: ctx.basePath, files: () => ctx.files.files() }),
+      );
+    }
+    extensions.push(keymap.of([...historyKeymap, ...defaultKeymap]));
+    const state = EditorState.create({ doc: opts.text, extensions });
+    // A note opened fresh starts below its frontmatter, so the Properties strip stays folded.
+    const fm = opts.kind === 'md' ? frontmatterEnd(state.doc) : -1;
+    const start = fm >= 0 ? Math.min(state.doc.length, fm + 1) : 0;
+    this.view = new EditorView({ parent: opts.parent, state: start ? state.update({ selection: EditorSelection.cursor(start) }).state : state });
+    // A file that appears or goes changes how links show.
+    this.unsubscribeFiles = ctx.files.subscribe(() => {
+      if (!this.destroyed) this.view.dispatch({ effects: refreshLinks.of(null) });
+    });
+    if (opts.autoFocus) this.focus();
+  }
+
+  focus() {
+    this.view.focus();
+    markFocused(this);
+  }
+
+  /** The text as it would be written (the file's line endings). */
+  text(): string {
+    return this.view.state.sliceDoc();
+  }
+
+  /** Applies outside text (a reload, another view's edit) as one change, outside undo history. */
+  setText(text: string): void {
+    const { state } = this.view;
+    const change = textDiff(state.doc.toString(), text.replace(/\r\n?/g, '\n'));
+    if (!change) return;
+    this.view.dispatch({
+      changes: { from: change.from, to: change.to, insert: change.insert.split('\n').join(state.lineBreak) },
+      annotations: [External, Transaction.addToHistory.of(false)],
+    });
+  }
+
+  /** Puts the caret at the start of a 1-based line and scrolls it to the middle. */
+  revealLine(line: number): void {
+    const { doc } = this.view.state;
+    const at = doc.line(Math.max(1, Math.min(line, doc.lines))).from;
+    this.view.dispatch({ selection: EditorSelection.cursor(at), effects: EditorView.scrollIntoView(at, { y: 'center' }) });
+    this.focus();
+  }
+
+  place(): { anchor: number; head: number; scrollTop: number } {
+    const { anchor, head } = this.view.state.selection.main;
+    return { anchor, head, scrollTop: this.view.scrollDOM.scrollTop };
+  }
+
+  restorePlace(place: { anchor: number; head: number; scrollTop: number }) {
+    const max = this.view.state.doc.length;
+    this.view.dispatch({ selection: EditorSelection.range(Math.min(place.anchor, max), Math.min(place.head, max)) });
+    this.view.scrollDOM.scrollTop = place.scrollTop;
+  }
+
+  /** Runs a command on this editor (the palette's). */
+  run(command: (target: EditorView) => boolean): boolean {
+    return command(this.view);
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.unsubscribeFiles();
+    this.view.destroy();
+    if (last === this) markFocused(null);
+  }
+
+  /** Mod+click on a link or wikilink opens its target: a workspace file in the active pane, a web or mail link outside the app. */
+  private clickLink(e: MouseEvent, view: EditorView): boolean {
+    if (!(e.metaKey || e.ctrlKey) || e.button !== 0) return false;
+    const el = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-href], [data-wiki]');
+    if (!el || !view.contentDOM.contains(el)) return false;
+    const { ctx } = this.opts;
+    if (el.dataset.href !== undefined) {
+      if (!openLink(ctx, el.dataset.href)) return false;
+    } else {
+      const r = resolveWiki(ctx.files, el.dataset.wiki ?? '');
+      if (r.status !== 'resolved') return false;
+      ctx.open(r.path);
+    }
+    e.preventDefault();
+    return true;
+  }
+}

@@ -5,8 +5,9 @@ import type { LineEnding, WsPath } from './paths';
  * Block: rich-editor (renderer). ProseMirror over md-bridge's schema, with
  * md-bridge in a Web Worker (VISION Clarification 1, Phase 4 decisions 1–8).
  *
- * The rich note view (`view: 'rich'`) takes `ViewRendererProps`; a board's
- * note file card mounts the same view on the file's buffer.
+ * The rich note view (`view: 'rich'`) takes `ViewRendererProps`. Since
+ * Phase 8 a board's note file card mounts the Markdown view instead
+ * (Phase 8 decision 5); text cards keep `RichTextEditorProps`.
  */
 
 /** A board text card's rich editor (Phase 4 decision 12). Not a buffer: the text lives in the board. */

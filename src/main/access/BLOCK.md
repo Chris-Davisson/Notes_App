@@ -12,7 +12,7 @@ Granted folders and files, and workspace identity. Every path-taking IPC handler
 
 ## Notes
 
-Written from the contract and VISION Clarification 6, not ported: `graph_app` was not available to this session. Compare with StrataCanvas `electron/access.ts` before Phase 1 is marked done.
+Written from the contract and VISION Clarification 6, not ported: `graph_app` was not available to that session. Compared with StrataCanvas `electron/access.ts` on 2026-12-04 (Phase 1 doc, StrataCanvas comparison): its single-file grants stay out, its traversal tests were added, and a dangling link is refused in `new` mode instead of passing as a free name.
 
 ## Dependencies
 
@@ -24,4 +24,4 @@ none
 
 ## Tests
 
-`access.test.ts`: root containment, symlink escape (existing and new paths), stable id across restarts, Reattach History.
+`access.test.ts`: root containment, `..` traversal and a look-alike sibling folder, symlink escape (existing and new paths), a dangling link, stable id across restarts, Reattach History.

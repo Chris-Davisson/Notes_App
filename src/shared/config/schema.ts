@@ -36,6 +36,7 @@ export const behaviorSchema = z
     dragThresholdPx: z.number().nonnegative(),
     newCardSize: cardSize,
     minCardSize: cardSize,
+    bundleMaxBytes: bytes,
     cardPreviewBytes: bytes,
     cardUpgradesPerFrame: count,
     /** A board with fewer cards than this keeps detail further out: the detail zooms scale by cards / budget, the culling margin by its inverse. */

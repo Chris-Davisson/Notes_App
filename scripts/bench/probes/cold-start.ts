@@ -19,7 +19,7 @@ export const coldStart: Probe = {
     const [note] = await pickNotes(page, NOTE_BYTES, 1);
     if (!note) throw new Error('coldStart: the bench workspace has no note to restore');
     const { id } = (await page.evaluate('window.notesApi.invoke("access:getWorkspace")')) as { id: string };
-    const layout: Layout = { root: { type: 'pane', id: PANE, tabs: [{ id: TAB, content: { type: 'file', path: note as WsPath, view: 'rich' } }], active: TAB }, activePane: PANE, zen: false };
+    const layout: Layout = { root: { type: 'pane', id: PANE, tabs: [{ id: TAB, content: { type: 'file', path: note as WsPath, view: 'markdown' } }], active: TAB }, activePane: PANE, zen: false };
     await page.evaluate(`window.notesApi.invoke('appState:set', ${JSON.stringify(id)}, ${JSON.stringify(LAYOUT_KEY)}, ${JSON.stringify(layout)})`);
   },
   async run({ app, page }) {

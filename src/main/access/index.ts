@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { realpath, stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import type { ReattachCandidate, WorkspaceInfo } from '../../contracts/access';
 import type { WsPath } from '../../contracts/paths';
@@ -125,6 +125,9 @@ export class Access {
   /**
    * Absolute path for a workspace path. `existing` follows symlinks and rejects a
    * target outside the root; `new` checks the nearest existing ancestor instead.
+   * A link counts as existing even when its target is gone, so a dangling link
+   * is never taken for a free name: writing through it could create a file
+   * outside the root (StrataCanvas's `realpathLenient` allowed that).
    */
   async resolve(path: WsPath, mode: 'existing' | 'new' = 'existing'): Promise<string> {
     const root = this.root;
@@ -132,12 +135,13 @@ export class Access {
     const absolute = path === '' ? root : join(root, ...path.split('/'));
     let probe = absolute;
     if (mode === 'new') {
-      while (!(await exists(probe)) && this.within(probe, root) && !this.same(probe, root)) probe = dirname(probe);
+      while (!(await lexists(probe)) && this.within(probe, root) && !this.same(probe, root)) probe = dirname(probe);
     }
     let real: string;
     try {
       real = await realpath(probe);
     } catch {
+      if (mode === 'new' && (await lexists(probe))) throw new AccessError(`Broken link: ${path}`);
       throw new AccessError(`Not found: ${path}`);
     }
     if (!this.within(real, root)) throw new AccessError(`Outside the workspace: ${path}`);
@@ -146,6 +150,16 @@ export class Access {
 
   private save(): Promise<void> {
     return writeJsonAtomic(this.options.registryFile, this.registry);
+  }
+}
+
+/** Exists as an entry, a dangling link included. */
+async function lexists(p: string): Promise<boolean> {
+  try {
+    await lstat(p);
+    return true;
+  } catch {
+    return false;
   }
 }
 

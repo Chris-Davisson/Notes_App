@@ -340,3 +340,24 @@
 .is-resizing-sidebar webview {
   pointer-events: none;
 }
+
+.bundle-prompt__files {
+  padding-left: 0;
+  list-style: none;
+}
+
+.bundle-prompt__files li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bundle-prompt__files li > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bundle-prompt__error {
+  color: var(--color-danger);
+}

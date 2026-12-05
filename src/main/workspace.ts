@@ -1,8 +1,9 @@
-import { BrowserWindow, dialog, shell } from 'electron';
+import { BrowserWindow, clipboard, dialog, shell } from 'electron';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkspaceInfo } from '../contracts/access';
 import type { WsPath } from '../contracts/paths';
+import type { BoardNeighbour } from '../contracts/reference-index';
 import type { FileChange } from '../contracts/watcher';
 import type { ScanSummary } from '../contracts/workspace-scanner';
 import type { MutationHooks } from '../contracts/write-path';
@@ -14,6 +15,9 @@ import { createHistory, type History } from './history';
 import { emit, handle } from './ipc';
 import { createOperationStack, type OperationStack } from './operation-stack';
 import { createReferenceIndex, type ReferenceIndex } from './reference-index';
+import { createTextIndex, type TextIndex, type TextIndexChannel } from './text-index';
+import { buildBundle } from './context-bundler';
+import { boardNeighbours } from './reference-index/boards';
 import { createWatcher, type WatcherHandle } from './watcher';
 import { Scanner } from './workspace-scanner';
 import { createWritePath, type WritePath } from './write-path';
@@ -30,6 +34,8 @@ interface Session {
   writePath: WritePath;
   history: History;
   refs: ReferenceIndex;
+  /** Null when the host was made without a text-index channel (tests that do not search). */
+  text: TextIndex | null;
   ops: OperationStack;
   scan: Promise<ScanSummary>;
   /** Releases the open-time background pass; idempotent. */
@@ -58,6 +64,8 @@ export interface WorkspaceHostOptions {
   onFilesChanged?(changes: FileChange[]): void;
   /** The open workspace is closing or being replaced (web-sandbox revokes its tokens). */
   onClosed?(): void;
+  /** The text index's worker thread (Phase 6 decision 1); without it, nothing is searchable. */
+  textIndexChannel?(): TextIndexChannel;
 }
 
 export function createWorkspaceHost(access: Access, caseInsensitive: boolean, hostOptions: WorkspaceHostOptions): WorkspaceHost {
@@ -71,6 +79,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     if (!s) return;
     await (await s.watcher)?.close();
     s.refs.close();
+    await s.text?.close();
     await s.ops.close();
     await s.history.close();
   };
@@ -124,6 +133,10 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
           .catch((error: unknown) => console.error('rewriting references after an outside move failed', error)),
     });
     scanner.register(refs.consumer);
+    const text = hostOptions.textIndexChannel
+      ? createTextIndex({ root, caseInsensitive, textSizeLimitBytes, ignoreGlobs, channel: hostOptions.textIndexChannel(), onReady: () => emit('search:ready') })
+      : null;
+    if (text) scanner.register(text.consumer);
     // History records first; the reference index re-reads after.
     const hooks: MutationHooks = {
       beforeOverwrite: (path) => history.hooks.beforeOverwrite(path),
@@ -150,6 +163,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       onMutated: (changes) => {
         scanner.apply(changes);
         refs.applyChanges(changes, 'self');
+        text?.applyChanges(changes);
         hostOptions.onFilesChanged?.(changes);
       },
     });
@@ -177,6 +191,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
           emit('watcher:externalChanges', changes);
           void history.recordExternal(changes);
           refs.applyChanges(changes, 'external');
+          text?.applyChanges(changes);
           hostOptions.onFilesChanged?.(changes);
         });
         void background
@@ -187,6 +202,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
               emit('watcher:externalChanges', missed);
               void history.recordExternal(missed);
               refs.applyChanges(missed, 'external');
+              text?.applyChanges(missed);
               hostOptions.onFilesChanged?.(missed);
             }
           })
@@ -200,9 +216,9 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         return null;
       },
     );
-    session = { watcher, scanner, writePath, history, refs, ops, scan, startBackground };
-    // The idleCpu probe waits for this: idle starts once the open-time pass is done.
-    void Promise.all([scan, history.ready, reconcileDone])
+    session = { watcher, scanner, writePath, history, refs, text, ops, scan, startBackground };
+    // The idleCpu probe waits for this: idle starts once the open-time pass is done, the text index included.
+    void Promise.all([scan, history.ready, reconcileDone, text?.ready])
       .then(() => refs.settled())
       .then(() => performance.mark('workspace:background'));
     emit('access:workspaceChanged', info);
@@ -260,6 +276,20 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     current().startBackground();
     return current().refs.incoming(path);
   });
+  handle('refs:outgoing', (path) => {
+    current().startBackground();
+    return current().refs.outgoing(path);
+  });
+  handle('refs:boardNeighbours', async (path) => {
+    const s = current();
+    s.startBackground();
+    const out: BoardNeighbour[] = [];
+    for (const { board, nodeIds } of await s.refs.boardsShowing(path)) {
+      const text = await readOrNull(s)(board);
+      if (text !== null) out.push(...boardNeighbours(board, text, nodeIds));
+    }
+    return out;
+  });
   handle('refs:planMove', (from, to, skip) => {
     const s = current();
     s.startBackground();
@@ -270,6 +300,26 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     s.startBackground();
     return s.refs.broken(readOrNull(s));
   });
+  handle('search:query', (query, limit) => {
+    const s = current();
+    s.startBackground();
+    return s.text ? s.text.search(query, limit) : Promise.resolve({ hits: [], total: 0, ready: false });
+  });
+  handle('search:snippets', (query, paths) => current().text?.snippets(query, paths) ?? Promise.resolve({}));
+  handle('bundle:build', async (request) => {
+    const s = current();
+    s.startBackground();
+    return buildBundle(request, {
+      read: readOrNull(s),
+      incoming: (path) => s.refs.incoming(path),
+      outgoing: (path) => s.refs.outgoing(path),
+      files: () => s.scanner.list().flatMap((f) => (f.kind === 'file' ? [f.path] : [])),
+      workspaceLabel: access.workspace?.label ?? '',
+      caseInsensitive,
+      maxBytes: behavior('bundleMaxBytes'),
+    });
+  });
+  handle('bundle:copy', (text) => clipboard.writeText(text));
   handle('ops:restore', (path, hash) => current().ops.restore(path, hash));
   handle('ops:list', () => current().ops.list());
   handle('ops:undo', (id, force) => current().ops.undo(id, force));

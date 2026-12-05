@@ -18,7 +18,7 @@ import { toFileStat } from '../fs-stat';
  * The expectation is set before the final rename (a rename keeps the temp
  * file's mtime), so the watcher can never see the app's own write first.
  */
-export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'unlink' | 'mkdir' | 'copyFile' | 'cp'>;
+export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
 
 export interface WritePathOptions {
   access: { resolve(path: WsPath, mode?: 'existing' | 'new'): Promise<string> };
@@ -86,13 +86,30 @@ export function createWritePath(options: WritePathOptions) {
 
   const tempBeside = (absolute: string) => join(dirname(absolute), `${WRITE_TEMP_PREFIX}${randomUUID()}`);
 
-  /** Temp file, expectation, rename. Returns the final stat. */
-  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array): Promise<FileStat> {
+  /**
+   * A file reached through a symlink is read and written at its target, so a
+   * save keeps the link a link (a rename onto the link would replace it with a
+   * copy) and the mtime check sees the target's changes. `access` has already
+   * checked the target is inside the workspace. The watcher reports the
+   * target's change as external, which it is to that path.
+   */
+  async function throughLink(absolute: string): Promise<{ absolute: string; linked: boolean }> {
+    const s = await stat(absolute);
+    return s?.isSymbolicLink() ? { absolute: await fs.realpath(absolute), linked: true } : { absolute, linked: false };
+  }
+
+  /**
+   * Temp file, expectation, rename. Returns the final stat. `mode` carries the
+   * replaced file's permission bits over (a script keeps its execute bit, a
+   * read-only file stays read-only); `expect` is false for a write through a link.
+   */
+  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array, mode?: number, expect = true): Promise<FileStat> {
     const tmp = tempBeside(absolute);
     await fs.writeFile(tmp, bytes);
     try {
+      if (mode !== undefined) await fs.chmod(tmp, mode & 0o7777);
       const s = await fs.lstat(tmp);
-      options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
+      if (expect) options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
       await renameWithRetry(tmp, absolute);
       return toFileStat(path, s);
     } catch (error) {
@@ -166,7 +183,7 @@ export function createWritePath(options: WritePathOptions) {
 
     async readText(path: WsPath): Promise<ReadTextResult> {
       try {
-        const absolute = await options.access.resolve(path);
+        const { absolute } = await throughLink(await options.access.resolve(path));
         // Re-read if the file changed between stat and read, so mtime always matches the text.
         for (let attempt = 0; ; attempt++) {
           const before = await fs.lstat(absolute);
@@ -199,7 +216,7 @@ export function createWritePath(options: WritePathOptions) {
       const { path } = request;
       return locked([path], () =>
         guard(async () => {
-          const absolute = await options.access.resolve(path, 'new');
+          const { absolute, linked } = await throughLink(await options.access.resolve(path, 'new'));
           const current = await stat(absolute);
           const conflict =
             request.expectedMtimeMs === null ? current !== null : current === null || current.mtimeMs !== request.expectedMtimeMs;
@@ -207,7 +224,7 @@ export function createWritePath(options: WritePathOptions) {
           if (current?.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
           if (current) await hooks.beforeOverwrite(path);
           else await fs.mkdir(dirname(absolute), { recursive: true });
-          const s = await atomicWrite(path, absolute, encode(request.text, request.bom));
+          const s = await atomicWrite(path, absolute, encode(request.text, request.bom), current?.mode, !linked);
           await hooks.afterWrite(path, request.text, request.source ?? 'app');
           changed([{ type: current ? 'update' : 'create', stat: s }]);
           return { ok: true, stat: s };

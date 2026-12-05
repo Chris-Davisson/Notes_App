@@ -1,5 +1,5 @@
 import type { Probe } from '../probe';
-import { boardCentre, openBoard, recordFrames, settled } from './board-ui';
+import { boardCentre, liveCardsMounted, liveCardsViewport, openBoard, recordFrames, settled } from './board-ui';
 
 /** Input pacing: one event per display frame, like a trackpad or a fast wheel. */
 const EVENT_GAP_MS = 16;
@@ -10,16 +10,21 @@ const PAN_STEP_PX = 24;
 const TRACKPAD = { dx: 18.5, dy: 7.25 };
 
 /**
- * panZoom: frame times on the 1,000-card bench board while it is zoomed out
- * past `lowDetailZoom` and back in with the wheel, dragged across with the
- * middle button, and panned with trackpad-style scrolls. fps is whole frames
- * per second at the median frame time; frameMs is the longest frame.
+ * panZoom: frame times on the 1,000-card bench board, starting over its live
+ * cards (Phase 5 decision 37), while it is zoomed out past `lowDetailZoom` and
+ * back in with the wheel, dragged across with the middle button, and panned
+ * with trackpad-style scrolls. fps is whole frames per second at the median
+ * frame time; frameMs is the longest frame. Prints how many live cards were
+ * mounted at the start.
  */
 export const panZoom: Probe = {
   row: 'panZoom',
-  async run({ page }) {
-    const restore = await openBoard(page, { x: 0, y: 0, zoom: 1 });
+  async run({ page, workspace }) {
+    const view = liveCardsViewport(workspace);
+    const restore = await openBoard(page, view);
     try {
+      const mounted = await liveCardsMounted(page);
+      if (mounted === 0) throw new Error('panZoom: no live card mounted over the live-card viewport');
       const c = await boardCentre(page);
       await page.mouse.move(c.x, c.y);
       const stop = await recordFrames(page);
@@ -48,7 +53,7 @@ export const panZoom: Probe = {
       const median = sorted[Math.floor(sorted.length / 2)]!;
       const longest = sorted[sorted.length - 1]!;
       const slow = deltas.filter((d) => d > median * 1.5).length;
-      console.log(`panZoom: ${deltas.length} frames, median ${median.toFixed(1)} ms, ${slow} over 1.5× the median, longest ${longest.toFixed(1)} ms`);
+      console.log(`panZoom (${mounted} live cards mounted at the start): ${deltas.length} frames, median ${median.toFixed(1)} ms, ${slow} over 1.5× the median, longest ${longest.toFixed(1)} ms`);
       return { fps: Math.round(1000 / median), frameMs: longest };
     } finally {
       await restore();

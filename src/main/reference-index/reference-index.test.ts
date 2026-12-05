@@ -9,6 +9,7 @@ import { createOperationStack } from '../operation-stack';
 import { tempWorkspace } from '../test-fixtures';
 import { Scanner } from '../workspace-scanner';
 import { createWritePath } from '../write-path';
+import { boardNeighbours } from './boards';
 import { createReferenceIndex, type ReferenceIndexOptions } from '.';
 
 const p = (s: string) => s as WsPath;
@@ -91,6 +92,50 @@ describe('reference-index', () => {
     // From a note at the workspace root.
     expect((await refs.incoming(p('notes/b.md'))).map((r) => r.source).sort()).toEqual(['notes/a.md', 'top.md']);
     expect((await refs.incoming(p('notes/c.md'))).map((r) => r.kind)).toEqual(['wikiLink']);
+  });
+
+  it('lists a file\'s own links resolved, and the boards and cards that show it (Phase 6 decision 7)', async () => {
+    const { refs } = await setup();
+    const out = await refs.outgoing(p('notes/a.md'));
+    // The fast scanner's results: it can find more than md-bridge (the indented-code link here).
+    expect(out.map((r) => [r.raw, r.target, r.status]).sort()).toEqual(
+      [
+        ['./b.md', 'notes/b.md', 'ok'],
+        ['sub/deep.md#top', 'notes/sub/deep.md', 'ok'],
+        ['../media/my pic.png', 'media/my pic.png', 'ok'],
+        ['c', 'notes/c.md', 'ok'],
+        ['dup', null, 'ambiguous'],
+        ['missing.md', null, 'broken'],
+        ['code-not-link.md', null, 'broken'],
+      ].sort(),
+    );
+    expect(await refs.outgoing(p('notes/c.md'))).toEqual([]);
+    expect(await refs.boardsShowing(p('notes/a.md'))).toEqual([{ board: 'board.canvas', nodeIds: ['n1'] }]);
+    expect(await refs.boardsShowing(p('notes/b.md'))).toEqual([]);
+  });
+
+  it('names the cards at the other end of edges touching a card', () => {
+    const board = JSON.stringify({
+      nodes: [
+        { id: 'a', type: 'file', file: 'notes/a.md', x: 0, y: 0, width: 1, height: 1 },
+        { id: 'b', type: 'file', file: 'notes/b.md', x: 0, y: 0, width: 1, height: 1 },
+        { id: 't', type: 'text', text: '\n  Idea one  \nmore', x: 0, y: 0, width: 1, height: 1 },
+        { id: 'g', type: 'group', x: 0, y: 0, width: 1, height: 1 },
+      ],
+      edges: [
+        { id: 'e1', fromNode: 'a', toNode: 'b', label: 'cites' },
+        { id: 'e2', fromNode: 't', toNode: 'a' },
+        { id: 'e3', fromNode: 'a', toNode: 'g' },
+        { id: 'e4', fromNode: 'b', toNode: 't' },
+        { id: 'e5', fromNode: 'a', toNode: 'a' },
+      ],
+    });
+    expect(boardNeighbours(p('b.canvas'), board, ['a'])).toEqual([
+      { board: 'b.canvas', edgeId: 'e1', direction: 'out', label: 'cites', other: { kind: 'file', path: 'notes/b.md' } },
+      { board: 'b.canvas', edgeId: 'e2', direction: 'in', label: null, other: { kind: 'text', text: 'Idea one' } },
+      { board: 'b.canvas', edgeId: 'e3', direction: 'out', label: null, other: { kind: 'other', nodeId: 'g' } },
+    ]);
+    expect(boardNeighbours(p('b.canvas'), '{not json', ['a'])).toEqual([]);
   });
 
   it('lists broken and ambiguous references in notes and boards, confirmed by md-bridge, with suggestions by name', async () => {

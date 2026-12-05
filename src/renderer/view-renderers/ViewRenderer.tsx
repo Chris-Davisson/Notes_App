@@ -5,8 +5,9 @@ import { LiveWebView } from '../web-view/LiveWebView';
 import { MediaView } from './MediaView';
 import './view-renderers.css';
 
-/** Monaco, the rich editor and the board load on first use, each its own chunk (`coldStart`). */
+/** Monaco, the Markdown editor, the rich editor and the board load on first use, each its own chunk (`coldStart`). */
 const loaders = {
+  markdown: () => import('../markdown-view/MarkdownView'),
   code: () => import('../code-view/CodeView'),
   rich: () => import('../rich-editor/RichNoteView'),
   board: () => import('../whiteboard-view/WhiteboardView'),
@@ -15,12 +16,14 @@ const loaders = {
 /** Board code cards colour through Monaco, loaded with the first one (Phase 5 decision 32). */
 const colorizeCode = (path: WsPath, text: string) => loaders.monaco().then((m) => m.colorizeLines(text, path));
 const CodeView = lazy(() => loaders.code().then((m) => ({ default: m.CodeView })));
+const MarkdownView = lazy(() => loaders.markdown().then((m) => ({ default: m.MarkdownView })));
 const RichNoteView = lazy(() => loaders.rich().then((m) => ({ default: m.RichNoteView })));
 const WhiteboardView = lazy(() => loaders.board().then((m) => ({ default: m.WhiteboardView })));
 
 /** Starts loading a view's chunk early (the restored session's views, while the tree lists); the rich view also starts its worker. */
 export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'rich') return Promise.all([loaders.rich(), import('../rich-editor/worker-client').then((m) => m.warmWorker())]);
+  if (view === 'markdown') return loaders.markdown();
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();
 }
 
@@ -30,12 +33,20 @@ export function preloadView(view: ViewMode): Promise<unknown> {
  */
 export function ViewRenderer(props: ViewRendererProps) {
   const { path, view, services, viewKey, autoFocus, onReady } = props;
-  const binary = (view === 'code' || view === 'rich') && services.buffers.get(path)?.readOnlyReason === 'binary';
+  const binary = (view === 'code' || view === 'markdown' || view === 'rich') && services.buffers.get(path)?.readOnlyReason === 'binary';
   // A board's live HTML card (Phase 5 decision 30): the same Live Web frame, unfocused; nothing waits on it.
   const { buffers } = services;
   const renderPage = useCallback((page: WsPath) => <LiveWebView path={page} buffers={buffers} autoFocus={false} onReady={noop} />, [buffers]);
 
   switch (view) {
+    case 'markdown':
+      return binary ? (
+        <Message text="Binary file: no view for it." onReady={onReady} />
+      ) : (
+        <Suspense fallback={null}>
+          <MarkdownView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
+        </Suspense>
+      );
     case 'rich':
       return binary ? (
         <Message text="Binary file: no view for it." onReady={onReady} />
@@ -63,6 +74,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             files={services.files}
             autoFocus={autoFocus}
             onOpen={(p) => services.open(p)}
+            onBundle={(nodeIds) => services.bundle({ kind: 'board', path, nodeIds })}
             createNote={services.createNote}
             renderCardEditor={services.renderCardEditor}
             renderTextEditor={services.renderTextEditor}

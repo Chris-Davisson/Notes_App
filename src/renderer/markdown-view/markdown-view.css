@@ -1,0 +1,303 @@
+/*
+ * Block: markdown-view. The live preview's look (Phase 8 decision 10): the
+ * rich document's type scale and colours (rich-editor's rich-doc.css) over
+ * the file's own text. Sizes are relative to --md-size; cards set it smaller.
+ */
+.md-view {
+  --md-size: var(--font-size-lg);
+  height: 100%;
+  min-height: 0;
+}
+
+.md-view--card {
+  --md-size: var(--font-size-sm);
+}
+
+.md-view__host {
+  height: 100%;
+}
+
+.md-view .cm-editor {
+  height: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--md-size);
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  background: none;
+}
+
+.md-view .cm-editor.cm-focused {
+  outline: none;
+}
+
+.md-view .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+}
+
+.md-view .cm-content {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: calc(var(--size-dialog-width) * 1.75);
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-8);
+  caret-color: var(--color-text);
+}
+
+.md-view--card .cm-content {
+  max-width: none;
+  padding: var(--space-2);
+}
+
+.md-view .cm-line {
+  padding: 0;
+}
+
+.md-view .cm-cursor,
+.md-view .cm-dropCursor {
+  border-left-color: var(--color-text);
+}
+
+.md-view .cm-selectionBackground,
+.md-view .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background-color: var(--color-surface-hover);
+}
+
+.md-view .cm-content ::selection {
+  background-color: var(--color-surface-hover);
+}
+
+/* Headings. */
+.md-view .md-h {
+  font-weight: var(--font-weight-bold);
+  line-height: 1.25;
+  padding-top: 0.6em;
+  padding-bottom: 0.15em;
+}
+
+.md-view .md-h1 {
+  font-size: 1.75em;
+}
+
+.md-view .md-h2 {
+  font-size: 1.45em;
+}
+
+.md-view .md-h3 {
+  font-size: 1.2em;
+}
+
+.md-view .md-h6 {
+  color: var(--color-text-muted);
+}
+
+/* Inline marks. */
+.md-view .md-strong {
+  font-weight: var(--font-weight-bold);
+}
+
+.md-view .md-em {
+  font-style: italic;
+}
+
+.md-view .md-strike {
+  text-decoration: line-through;
+}
+
+.md-view .md-code {
+  padding: 0.1em 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background-color: var(--color-surface-raised);
+  border-radius: var(--radius-sm);
+}
+
+.md-view .md-link {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 0.15em;
+}
+
+.md-view .md-link--broken,
+.md-view .md-wikilink--broken {
+  color: var(--color-danger);
+  text-decoration-style: dashed;
+}
+
+.md-view .md-wikilink--ambiguous {
+  color: var(--color-warning);
+}
+
+.md-view .md-link-source,
+.md-view .md-image-source,
+.md-view .md-html {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-text-faint);
+}
+
+.md-view .md-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: var(--space-1) 0;
+  border-radius: var(--radius-md);
+}
+
+/* Blocks. */
+.md-view .md-quote {
+  padding-left: 1em;
+  color: var(--color-text-muted);
+  border-left: var(--size-card-border) solid var(--color-border-strong);
+}
+
+.md-view .md-callout {
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-left-color: var(--color-accent);
+}
+
+.md-view .md-callout--warning,
+.md-view .md-callout--caution,
+.md-view .md-callout--attention {
+  border-left-color: var(--color-warning);
+}
+
+.md-view .md-callout--danger,
+.md-view .md-callout--error,
+.md-view .md-callout--bug,
+.md-view .md-callout--failure {
+  border-left-color: var(--color-danger);
+}
+
+.md-view .md-callout--tip,
+.md-view .md-callout--success,
+.md-view .md-callout--check,
+.md-view .md-callout--done {
+  border-left-color: var(--color-success);
+}
+
+.md-view .md-callout__marker {
+  font-size: 0.8em;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+}
+
+.md-view .md-bullet {
+  color: var(--color-text-muted);
+}
+
+.md-view .md-list-number {
+  color: var(--color-text-muted);
+}
+
+.md-view .md-task-box {
+  margin: 0 0.4em 0 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.md-view .md-task-done {
+  color: var(--color-text-muted);
+  text-decoration: line-through;
+}
+
+.md-view .md-hr {
+  background-image: linear-gradient(var(--color-border-strong), var(--color-border-strong));
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 100% var(--size-hairline);
+}
+
+.md-view .md-codeblock {
+  padding: 0 1em;
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  background-color: var(--color-bg);
+  border-right: var(--size-hairline) solid var(--color-border);
+  border-left: var(--size-hairline) solid var(--color-border);
+}
+
+.md-view .md-codeblock--first {
+  border-top: var(--size-hairline) solid var(--color-border);
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+
+.md-view .md-codeblock--last {
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.md-view .md-codeblock__lang {
+  float: right;
+  font-size: 0.8em;
+  color: var(--color-text-faint);
+}
+
+.md-view .md-table {
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+}
+
+.md-view .md-table--head {
+  font-weight: var(--font-weight-bold);
+}
+
+.md-view .md-table--delimiter,
+.md-view .md-table__pipe {
+  color: var(--color-text-faint);
+}
+
+.md-view .md-html-block,
+.md-view .md-frontmatter {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  color: var(--color-text-faint);
+}
+
+.md-view .md-frontmatter-strip {
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-faint);
+  cursor: pointer;
+}
+
+.md-view .md-frontmatter-strip::before {
+  content: "▸ ";
+}
+
+/* The `[[` list (CodeMirror's completion tooltip). */
+.md-view .cm-tooltip.cm-tooltip-autocomplete {
+  padding: var(--space-1) 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.md-view .cm-tooltip-autocomplete > ul {
+  max-width: var(--size-palette-width);
+  font-family: inherit;
+}
+
+.md-view .cm-tooltip-autocomplete > ul > li {
+  padding: var(--space-1) var(--space-3);
+  color: var(--color-text);
+}
+
+.md-view .cm-tooltip-autocomplete > ul > li[aria-selected] {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+.md-view .cm-completionDetail {
+  margin-left: var(--space-2);
+  font-style: normal;
+  color: var(--color-text-faint);
+}

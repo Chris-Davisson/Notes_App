@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { CodeViewProps } from '../../contracts/views';
 import { languageFor, monaco, editorOptions } from './monaco';
+import { onReveal } from '../view-renderers/reveal';
 import { applyReload } from './reload';
 import './code-view.css';
 
@@ -41,8 +42,14 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const saved = viewKey ? viewStates.get(viewKey) : undefined;
     if (saved) editor.restoreViewState(saved);
     if (autoFocus) editor.focus();
+    const stopReveal = onReveal(path, (line) => {
+      editor.setPosition({ lineNumber: line, column: 1 });
+      editor.revealLineInCenter(line);
+      editor.focus();
+    });
     onReady?.();
     return () => {
+      stopReveal();
       const state = editor.saveViewState();
       if (viewKey && state) viewStates.set(viewKey, state);
       unsubscribe();

@@ -1,6 +1,6 @@
 # Phase 1 — Core Workspace, Live File Tree & Buffer Layer
 
-> **Status: READY.** Task list and progress below. See `../README.md` for read order, precedence, and the cite-never-copy rule.
+> **Status: DONE 2026-12-04.** Owned rows passed on the reference machine 2026-11-25; StrataCanvas comparison and Chris's manual `npm run dev` check done 2026-12-04. Task list and progress below. See `../README.md` for read order, precedence, and the cite-never-copy rule.
 
 ## Goal
 
@@ -72,14 +72,14 @@ All owned budget rows pass on `bench/`, tests above pass, the `bench/` tree scro
 | :--- | :--- |
 | 0 Contract amendments | Done |
 | 1a.1 `text-codec` | Done |
-| 1a.2 `access` | Done; written from the contract, not yet compared with StrataCanvas |
+| 1a.2 `access` | Done; written from the contract, compared with StrataCanvas 2026-12-04 (below): a dangling link no longer passes as a free name, and its traversal tests were added |
 | 1a.3 App state | Done |
 | 1a.4 `workspace-scanner` | Done |
 | 1a.5 `watcher` | Done |
-| 1a.6 `write-path` | Done; written from the contract, not yet compared with StrataCanvas |
+| 1a.6 `write-path` | Done; written from the contract, compared with StrataCanvas 2026-12-04 (below): a save keeps the file's permission bits and writes a symlinked file through to its target |
 | 1a.7 `buffer-store` | Done |
 | 1a.8 `file-tree` | Done |
-| 1a.9 `code-view` | Done; `monacoSetup.ts` written fresh (no `graph_app`) |
+| 1a.9 `code-view` | Done; `monaco.ts` written fresh, compared with StrataCanvas `src/monacoSetup.ts` 2026-12-04 (below): nothing to port |
 | 1a.10 `app-shell` | Done, plus the basic `conflict-bar` |
 | 1a.11 Probes | Done. Reference machine, 2026-11-24: all four owned rows pass (`coldStart`, `openNote`, `externalChangeVisible`, `idleCpu`) |
 | 1b.1 `history` | Done |
@@ -91,3 +91,22 @@ All owned budget rows pass on `bench/`, tests above pass, the `bench/` tree scro
 | 1b.7 Docs | Done |
 | 1b bench follow-up | The restored file opens in parallel with the tree listing instead of after it. The open-time background pass (scanner contents, history index, watcher `reconcile`) waits for the new `app:workspaceShown` send (`src/contracts/app.ts`), so it no longer competes with `coldStart`. History's index loads from one snapshot file. The `idleCpu` probe now samples after the pass (main's `workspace:background` mark) and prints how long it took; `indexOnOpen` covers the pass itself. |
 | `coldStart` | Passes. Reference machine, 2026-11-25 after 2a: 1,414 ms (`openNote` 65 ms, `externalChangeVisible` 66 ms, `idleCpu` 0.38%). Earlier runs failed at 2,566 ms and 1,507 ms; the row swings with time before any workspace work (`workspace:open` at 1,345, 567, then 458 ms) and with the size of `main.cjs`, which 2a had grown to 1.3 MB until remark moved to `md.cjs`. Phase 3 re-verifies it with the pane shell |
+| Manual check | Done 2026-12-04: Chris ran `npm run dev` on his Mac (the app's first macOS run): the workspace opened and edits saved |
+
+## StrataCanvas comparison (2026-12-04)
+
+`access` and `write-path` were written from the contracts because `graph_app` was not reachable then, and `monaco.ts` was written fresh. Compared against `graph_app` `electron/access.ts`, `src/__tests__/access.test.ts`, `writeFileAtomic` and the `fs:*` handlers in `electron/main.ts`, and `src/monacoSetup.ts`. Notes App's versions keep, with three fixes:
+
+| Area | graph_app | Notes App | Outcome |
+| :--- | :--- | :--- | :--- |
+| Containment | `path.relative` with a `..` prefix check; lower-cased on Windows only | Root plus separator prefix; case-folded on Windows and macOS | Kept. The traversal and look-alike-sibling cases from its tests were added to `access.test.ts` |
+| New paths | `realpathLenient` walks to the nearest existing ancestor; a dangling link counts as missing, so a write through it lands outside the root | Walked with `stat`, the same gap, though every mutation's own `lstat` stopped the write | Fixed: the walk uses `lstat`, and a dangling link is refused (`Broken link`) |
+| Grants | Roots plus single files picked or dropped from anywhere, persisted | The workspace root only, plus workspace identity and Reattach | Kept: the app works on one workspace folder and reads nothing outside it |
+| Atomic write | Temp plus rename; on failure, writes the target in place | Temp plus rename with `renameRetryCount` retries, then a reported failure | Kept: an in-place fallback can leave a torn file |
+| Conflict check | mtime within 100 ms counts as unchanged | Exact mtime | Kept: a tolerance hides an agent's write that lands within it |
+| Permissions | Lost on save (a new temp file) | Lost on save | Fixed: the temp file takes the replaced file's mode, so a script keeps its execute bit |
+| Symlinked files | The rename replaced the link with a copy | The same | Fixed: reads and writes go through to the target inside the workspace; the link stays, and the mtime check is the target's |
+| New files | `wx` flag, so a file appearing meanwhile is not overwritten | Existence check, then temp plus rename, under the per-path lock | Kept: the gap is only an outside create between check and rename, and a `wx` write could not set the watcher expectation before the file appears |
+| Monaco | All language workers (TypeScript, JSON, CSS, HTML), `@monaco-editor/react`, a hard-coded theme | Editor core, syntax colouring and the diff editor, one editor worker, a theme built from tokens | Nothing to port: language services are out of scope (`../VISION.md` §1 Non-Goals) and colours come from tokens |
+
+Not changed, noted: a clean buffer open on a symlink does not reload when the target changes outside the app (the watcher reports the target's path), so the change shows as a conflict at the next save; and nothing is `fsync`ed before the rename.

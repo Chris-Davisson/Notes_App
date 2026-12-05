@@ -13,7 +13,7 @@ Per-phase work lives in `docs/phases/` (one doc per phase — together they are 
 ## 1. Core Goals & Non-Negotiables
 
 1. **Notes First, AI-Ready Always:** One place for all project and work notes, editable inside this app or any external editor/CLI, designed from day one to feed cleanly into LLMs and let AI agents co-edit the folder.
-2. **Never Force Raw Markdown on the Reader:** Plain files on disk, rich formatted presentation on screen. Keep `.md` compatibility because tools and LLMs speak it, **but never force raw `#` / `**` syntax or clunky Source/Preview split-brains during normal reading and writing** (inspired by *Zim Wiki*).
+2. **Never Force Raw Markdown on the Reader:** Plain files on disk, formatted presentation on screen. Keep `.md` compatibility because tools and LLMs speak it, **but never show raw `#` / `**` syntax away from where you are typing, and no clunky Source/Preview split-brains** (inspired by *Zim Wiki*). The editor holds the file's own text and hides its syntax except under the caret (Phase 8 decision 3), so what you see is never a converted copy of the file.
 3. **First-Class Live HTML, CSS, and JS:** Render real interactive web pages, mini-tools, and visualizations natively. In whiteboard mode, web pages, PDFs and videos run live in their cards down to a far zoom-out (`liveCardZoom`), taking input only when entered (Phase 5 decisions 26–29). Boards hold a handful of live cards, not hundreds. Every page runs sandboxed to its own folder, with no network access (Phase 5 decision 7).
 4. **Feels Like a Tool, Not a Web Page:** The app answers the moment you touch it and never makes you wait to start thinking. Typing, panning, and opening files are sacred: nothing (autosave, indexing, watching, live cards) is allowed to get between your hand and the screen. A feature that makes the app feel heavier is not finished, however complete it is. When two designs work, pick the one that keeps the main thread free. "Feel" is judged against the Performance Budget below, and a missed budget is a bug.
 5. **Modular Viewports & Deep Customization:** Decouple the *display pane* from the *underlying file* so multiple panes and splits in the app window can show different files—or different views of the same file—at once, paired with real theming and layout control (inspired by *Doom Emacs* & *QOwnNotes*).
@@ -48,7 +48,7 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
   1. An existing contract in `src/contracts/`.
   2. An established standard (JSON Canvas, CommonMark, mdast, CSS custom properties, the Electron API).
   3. Existing code in this repo, then StrataCanvas (`graph_app`), which already solves several of these problems (Section 2 lists what to port).
-  4. A maintained library.
+  4. A maintained library. Take the part that works, or one that does only what is needed: a dependency that mostly covers features the app will not use is bloat. If the needed part is small, write it (Phase 6 decision 2).
   5. Only then, design a new one, add it to `src/contracts/`, and note in one line what was searched and why nothing fit.
 - **Nothing visual or tunable is hardcoded.** Sizes, spacing, colors, fonts, radii, shadows, z-order, animation timing, zoom thresholds, culling margins, debounce intervals, size limits, retention windows, and budget targets all come from config:
   - `config/tokens.json` holds visual design tokens. It compiles to CSS custom properties, and every style references a token. Themes are token overrides.
@@ -64,7 +64,7 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
 - **[Zim Wiki](https://zim-wiki.org/):** Plain files on disk rendered and edited directly as clean, formatted documents with effortless wiki linking—no raw markup clutter.
 - **[Doom Emacs](https://github.com/doomemacs/core):** Buffers vs. windows/panes model, keyboard-first speed, zero bloat, and deep theme/UI customizability.
 
-**Performance Budget:** Measured by `npm run bench` on the reference machine (the primary Windows dev machine; its CPU, RAM, and GPU are recorded in `bench/README.md`) against `bench/`, a generated workspace described in the Bench Workspace table below. Budgets are local gates, not CI gates; CI runs correctness tests only. Every phase is checked against these numbers before it counts as done. Each phase doc names the rows it owns, and the phase that owns a row adds the probe that measures it. The budgets below are the initial values and the optimization target; since Phase 4, `config/budgets.json` holds relaxed current values until an optimization phase is planned (Phase 4 decision 14).
+**Performance Budget:** Measured by `npm run bench` on the reference machine (Chris's main dev machine, a MacBook Pro since 2026-12-04; its hardware is recorded in `bench/README.md`) against `bench/`, a generated workspace described in the Bench Workspace table below. Budgets are local gates, not CI gates; CI runs correctness tests only. Every phase is checked against these numbers before it counts as done. Each phase doc names the rows it owns, and the phase that owns a row adds the probe that measures it. The budgets below are the initial values and the optimization target; since Phase 4, `config/budgets.json` holds relaxed current values until an optimization phase is planned (Phase 4 decision 14).
 
 | Row | Interaction | Budget |
 | :--- | :--- | :--- |
@@ -121,13 +121,14 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced (Phase 3 decision 1) |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search | Default hotkey per command id |
 | `terminalShell` | empty | The terminal's shell; empty: PowerShell on Windows, the login shell elsewhere (Phase 7 decision 3) |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once (Phase 7 decision 5) |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |
+| `bundleMaxBytes` | 400,000 bytes | Size past which a context bundle cuts its linked files to excerpts; the starting files stay whole (Phase 6 decision 10) |
 | `webReloadDebounceMs` | 100 ms | Quiet time after a Live Web page's files change before it reloads, and before unsaved buffer text is pushed to it (Phase 5 decisions 2, 6) |
 
-**Where the Effort Goes:** Obsidian already covers plain Markdown vaults, a live file tree, split panes, and JSON Canvas (Obsidian created the format). Matching it there is table stakes, not the point. Design and build time should concentrate on what Obsidian does not do: live HTML cards on boards, editing with no visible markup, and the LLM context tools.
+**Where the Effort Goes:** Obsidian already covers plain Markdown vaults, a live file tree, split panes, and JSON Canvas (Obsidian created the format). Matching it there is table stakes, not the point. Design and build time should concentrate on what Obsidian does not do: live HTML cards on boards, notes that agents and you edit safely at once, and the LLM context tools.
 
 ---
 
@@ -161,9 +162,10 @@ Measure ported canvas code against the Performance Budget before assuming it mee
 ### Clarification 1: Solving "I Hate Markdown" Without Breaking LLM Compatibility
 - **The Problem:** Markdown won because scripts, `git`, and LLMs parse it effortlessly—not because humans enjoy reading `###`, `**bold**`, and `[links](path)` in monospace text.
 - **The Proposal (Separate Storage from Presentation):**
-  - **UI Experience (Zim-Style WYSIWYG by Default):** Every note opens and edits in a **clean, typographic Rich Document Editor** (built on ProseMirror over the spike's schema, Phase 4 decision 1, with clean headings, lists, checklists, tables, callouts, code blocks, inline images, and `[[links]]`; typing `[[` searches the workspace and inserts a standard relative link, per Clarification 7). You **never** see raw Markdown syntax unless you explicitly toggle *"Raw Source"* in the pane header.
-  - **On-Disk Format:** Default *"New Note"* saves as clean, standard `.md` on disk (serialized cleanly from the rich editor). `.txt` opens in the rich editor as plain paragraphs with no formatting. `.html` is never edited in the rich editor: it opens in Live Web View, with Code/Raw View for its source (Clarification 3).
-  - **Why this wins:** You get a distraction-free rich document view with zero Markdown ugliness, while Claude/Gemini/CLI agents read and write standard, low-token files directly in your folder with zero conversion layer. Whenever a note needs custom layout, CSS, or interactive widgets beyond prose, you create an `.html` file instead.
+  - **UI Experience (Live Preview by Default):** Every note opens and edits in the **Markdown view**, a CodeMirror editor over the file's own text, styled as a document: sized headings, quotes and callouts, bullets, checkboxes, tables, code blocks, inline images, and links and `[[wikilinks]]` shown by their text (Phase 8 decisions 2, 3). Syntax marks show only where the caret is: the block marks of the lines it touches, the inline marks of the element it touches. Typing `[[` searches the workspace and inserts a standard relative link, per Clarification 7. *Code* in the pane header shows the plain source in Monaco. *Rich*, a ProseMirror document editor over md-bridge (Phase 4), stays switchable for `.md` until the Markdown view converts pasted HTML (Phase 8 decision 6).
+  - **On-Disk Format:** The file on disk is the document. An edit changes exactly the characters you typed, in the file's own style; nothing is parsed into another model and serialized back. `.txt` opens in the same view as plain wrapped lines. `.html` is never edited as a note: it opens in Live Web View, with Code/Raw View for its source (Clarification 3).
+  - **Why this wins:** Agents write notes as often as you do. A view over the text itself opens every note the same way, whatever wrote it, and can never rewrite a block you did not touch, while Claude/Gemini/CLI agents read and write standard, low-token files directly in your folder with zero conversion layer. Whenever a note needs custom layout, CSS, or interactive widgets beyond prose, you create an `.html` file instead.
+  - **The Rich editor's round trip.** The rules below (the pipeline, its gates and the write-safety rules) govern Rich, md-bridge's rewrites in main, and board text cards. The Markdown view needs none of them beyond the general rules (write only on user edits, line endings and encoding preserved, external reloads keep your place), because it edits the text itself (Phase 8 decision 4).
   - **Serialization Pipeline (Named and Prototyped First):** ProseMirror does not ship a Markdown serializer, and the stock `prosemirror-markdown` round-trip does not cover tables, task lists, or callouts. The editor is built on a `remark`/mdast-based bridge: parse `.md` to mdast, map mdast into the editor schema, and serialize back through `remark-stringify` with custom handlers for the extended nodes. This pipeline is the highest-risk dependency in this document — the entire zero-markup premise stands or falls on round-trip fidelity. Phase 4 therefore starts with a standalone round-trip prototype over a fixture corpus (tables, nested and tight/loose lists, task lists, callouts, footnotes, raw HTML blocks, setext headings, reference links, frontmatter), and editor work begins only once the prototype passes two gates on every corpus file:
     - **Semantic gate:** parse, serialize, and parse again yields a structurally equal mdast — same node tree, zero dropped or altered nodes, ignoring `position` offsets, which always shift after re-serialization. Comparing raw mdast including `position` fails trivially and is a bug in the gate, not in the serializer. Byte-identical output is not the goal; `remark-stringify` always normalizes, and block-range patching is what keeps untouched bytes intact. One equivalence is allowed: inline marks covering exactly the same text compare in any nesting order (`_**a**_` equals `**_a_**`), because the editor stores marks as a set.
     - **Patch gate:** an edit to any single block changes only that block's bytes in the saved file.
@@ -174,9 +176,9 @@ Measure ported canvas code against the Performance Budget before assuming it mee
   - **Block-range patching on save.** "Write only on user edits" protects a file you only open. It does not protect a file you edit once: re-serializing the whole document would reformat every block (bullet style, table padding, emphasis characters) and turn a one-word change into a whole-file diff. So each top-level block keeps the byte range it came from. On save, blocks you did not touch are written back as their original bytes, and only blocks you edited are re-serialized. A one-line edit produces a one-line diff.
   - **Block-range fallback rule.** Some saves cannot be expressed as replacing the bytes of the blocks you edited: edits that change block structure (merging two paragraphs, moving a list item into another list), blocks whose serialization depends on their parent (a list item's marker and indent, a list switching between tight and loose), edited blocks containing reference-style links or footnote references whose definitions live in another block (often at the end of the file), and edits to those definitions. For those, the save patches the smallest enclosing block that covers the change. Every candidate patch is re-parsed and must match the whole-file serialization before it is written, so a patch that verifies is kept even in these cases: an edit inside a list or unpadded table rewrites only the changed items or rows, a cross-block definition does not by itself force a wider patch, and a patch that would merge with a neighbour (two lists with the same bullet) re-serializes that one neighbour. If no enclosing block below the document root works, that save falls back to whole-file re-serialization, and instead of writing silently the save path shows the resulting whole-file diff in the same bar used for disk conflicts, so a normalization sweep never lands unseen.
   - **Line endings and encoding are preserved.** A CRLF file stays CRLF, and a BOM stays if one was there.
-  - **Raw fallback only for real loss.** The note opens in Raw view with a banner only when it contains constructs the rich schema cannot represent at all. Harmless syntax variation never triggers it, since untouched blocks are never re-serialized. This applies to `.md` and `.txt`, the only formats the rich editor opens.
+  - **Raw fallback only for real loss.** The note opens in Raw view with a banner only when it contains constructs the rich schema cannot represent at all. Harmless syntax variation never triggers it, since untouched blocks are never re-serialized. This applies to `.md`, the only format the rich editor opens since Phase 8 decision 6; the Markdown view has no fallback, since it shows the text itself.
   - **Preserve what the editor does not model.** Frontmatter is held aside and written back byte-for-byte. Unknown blocks (raw HTML, footnotes, anything outside the schema) become opaque raw nodes instead of being dropped.
-  - **External reloads keep your place.** When the file changes on disk and the buffer has no unsaved edits, the buffer store emits `{ oldContent, newContent }` and each open editor applies it as a minimal diff. The rich editor applies it as a ProseMirror transaction with `addToHistory: false`, so cursor position and undo history survive. Monaco cannot keep an undo stack consistent across edits it did not record, so a Code/Raw View keeps cursor and scroll position and clears its undo stack.
+  - **External reloads keep your place.** When the file changes on disk and the buffer has no unsaved edits, the buffer store emits `{ oldContent, newContent }` and each open editor applies it as a minimal diff. The Markdown view applies it as one CodeMirror change outside undo history, and the rich editor as a ProseMirror transaction with `addToHistory: false`, so cursor position and undo history survive. Monaco cannot keep an undo stack consistent across edits it did not record, so a Code/Raw View keeps cursor and scroll position and clears its undo stack.
 
 ### Clarification 2: Real HTML / CSS / JS Execution + Live Board Cards
 - **The Problem:** Web pages in your notes shouldn't be sanitized HTML fragments—they should run real CSS, ES modules, interactive charts, D3/Canvas/Three.js, and local multi-file assets (`./styles.css`, `./app.js`).
@@ -202,12 +204,13 @@ Measure ported canvas code against the Performance Budget before assuming it mee
   1. **Workspace & File Buffer Store:** Owns the folder tree, file watching, and one shared in-memory `FileBuffer` per open file path. Buffers live in the renderer; watching, writing, and history live in the main process (Section 5).
   2. **Viewport Layout Engine (The "Display Portion"):** The center of the app is a recursive split-pane layout (1 pane, side-by-side splits, stacked splits, tabs per pane, Zen mode) inside the one app window.
   3. **View Renderers:** Any Viewport simply renders `(filePath, viewMode)`:
-     - **Rich Note View** (`.md`, `.txt`)
+     - **Markdown View** (`.md`, `.txt`): the file's text with a live preview (Phase 8)
+     - **Rich Note View** (`.md`, switchable): the ProseMirror document editor (Phase 4)
      - **Live Web View** (`.html` + `.css` + `.js`)
      - **Code / Raw View** (Monaco editor for `.js`, `.css`, `.py`, `.ts`, `.json`, or raw source of `.md`/`.html`)
      - **Data / Media View** (CSV table, PDF viewer (Chromium's built-in viewer in a `canvas-file://` frame, Phase 5 decision 17), Image/SVG, Video/Audio)
      - **Whiteboard View** (`.canvas` infinite spatial board)
-  - **Default view by extension:** `.md` and `.txt` → Rich Note; `.html` → Live Web; `.canvas` → Whiteboard; media, PDF, and `.csv` → Data/Media; any other text file → Code/Raw. Any text file can be switched to Code/Raw from the pane header.
+  - **Default view by extension:** `.md` and `.txt` → Markdown; `.html` → Live Web; `.canvas` → Whiteboard; media, PDF, and `.csv` → Data/Media; any other text file → Code/Raw. Any text file can be switched to Code/Raw from the pane header, and `.md` to Rich Note.
   - **Result:** Clicking a note in the file tree opens it immediately in the active pane. Splitting a pane lets you edit `app.js` in Monaco on the left while watching `index.html` hot-reload live on the right—or keep an architecture `.canvas` open on one side while writing a note on the other.
 
 ### Clarification 4: Why We Skip CRDTs, SQLite, and Standalone Localhost Daemons
@@ -269,7 +272,7 @@ Measure ported canvas code against the Performance Budget before assuming it mee
 ### Clarification 8: Undo Across the New Model
 - **The Problem:** StrataCanvas snapshots a whole canvas per undo step, which does not scale to large boards, and this architecture has three kinds of undoable action that Clarification 7 already assumes compose ("one undo reverts the move and every rewrite together"): text editing inside a buffer, canvas geometry, and cross-file operations. Without a stated model each phase invents its own.
 - **The Proposal:** Three scoped undo stacks, one visible surface:
-  - **Per-buffer undo** for note/text editing, owned by the editor (ProseMirror history or Monaco), covering the open editing session. Closing the buffer drops it; History (Clarification 6) is the long-term safety net, not undo.
+  - **Per-buffer undo** for note/text editing, owned by the editor (CodeMirror's history, ProseMirror's, or Monaco's), covering the open editing session. Closing the buffer drops it; History (Clarification 6) is the long-term safety net, not undo.
   - **Per-canvas undo** for geometry and card operations, replacing whole-canvas snapshots with command objects (move card from A to B, add edge, resize) so undo stays cheap on large boards.
   - **A workspace-level operation stack** for cross-file operations — move-with-link-rewrites, restores from History, reference repairs from the Broken References panel — so one undo reverts the operation and every file it touched, through the normal write path.
   - **Operation undo checks before it writes.** Undoing a workspace operation checks the `mtime` of every file it touched. If any changed since the operation, the undo shows the diff and asks instead of applying blindly, so it cannot overwrite an agent's later work.
@@ -281,7 +284,7 @@ Measure ported canvas code against the Performance Budget before assuming it mee
 
 ## 4. The Phases
 
-Implementation is a **Phase 0 scaffolding pass**, a **markdown round-trip spike** that runs alongside it, and **6 modules** built on Phase 0. Each has its own doc under `docs/phases/`; together they are the Technical Specification. The spike runs first because it depends on nothing and its result decides whether the zero-markup premise (Clarification 1) holds. Whiteboard files come in Phase 2 because the pane shell in Phase 3 opens everything as a file path plus a view mode, whiteboards included.
+Implementation is a **Phase 0 scaffolding pass**, a **markdown round-trip spike** that runs alongside it, and **8 modules** built on Phase 0. Each has its own doc under `docs/phases/`; together they are the Technical Specification. The spike ran first because it depends on nothing and its result decided whether the Rich editor's round trip (Clarification 1) holds; Phase 8 later made the Markdown view, which needs no round trip, the default. Whiteboard files come in Phase 2 because the pane shell in Phase 3 opens everything as a file path plus a view mode, whiteboards included.
 
 | Phase | Doc | One-liner |
 | :--- | :--- | :--- |
@@ -290,10 +293,11 @@ Implementation is a **Phase 0 scaffolding pass**, a **markdown round-trip spike*
 | 1 | `docs/phases/phase-1-workspace-tree-buffers.md` | 1a: scanner, watcher, write path, tree, buffers, single-pane shell. 1b: history, conflict UX, operation stack |
 | 2 | `docs/phases/phase-2-canvas-files-reference-index.md` | Whiteboard ported onto `.canvas` files, reference index, link rewriting on rename/move |
 | 3 | `docs/phases/phase-3-viewport-shell-theming.md` | Split-pane/tabbed shell, view registry, command palette, theme engine on tokens |
-| 4 | `docs/phases/phase-4-rich-note-editor.md` | Zero-markup WYSIWYG editor on the spike's bridge |
+| 4 | `docs/phases/phase-4-rich-note-editor.md` | Zero-markup WYSIWYG editor on the spike's bridge; switchable for `.md` since Phase 8 |
 | 5 | `docs/phases/phase-5-web-sandbox-snapshots.md` | `workspace-web://` sandbox, hot-reload preview, PDF view, live board cards (pages, PDFs, video, YouTube) |
-| 6 | `docs/phases/phase-6-graph-search-llm-context.md` | Full-text index, backlinks, workspace search, LLM context bundler |
+| 6 | `docs/phases/phase-6-graph-search-llm-context.md` | Full-text index in a worker thread, the Search tab, the Links panel, the LLM context bundler; MCP bridge deferred |
 | 7 | `docs/phases/phase-7-terminal.md` | Terminal tabs (xterm.js, node-pty), built before Phase 6 |
+| 8 | `docs/phases/phase-8-markdown-view.md` | Markdown view: CodeMirror live preview over the file's own text, the default for notes, built before Phase 6 |
 
 ---
 
@@ -345,11 +349,14 @@ A block's `BLOCK.md` skeleton exists from Phase 0; its contract lands at the sta
 | `theme-engine` | renderer | 3 | `tokens.json` → CSS custom properties; theme overrides |
 | `command-palette` | renderer | 3 | Commands and hotkeys |
 | `rich-editor` | renderer | 4 | ProseMirror surface over `md-bridge`, with md-bridge in a worker |
+| `markdown-view` | renderer | 8 | The Markdown view: CodeMirror over a note's buffer, live preview, text commands |
 | `web-sandbox` | main | 5 | `workspace-web://` handler, token map, scope, CSP, unsaved-text overlays, frame rules |
 | `web-view` | renderer | 5 | The Live Web View pane: one sandboxed frame per mount, reload on change |
-| `text-index` | main | 6 | In-memory full-text index fed by `workspace-scanner` and the watcher |
+| `text-index` | main | 6 | In-memory full-text index in a worker thread, fed by `workspace-scanner`, the watcher and writes |
 | `context-bundler` | main | 6 | Structured LLM bundles from notes, folders, and card selections |
-| `mcp-bridge` | main | 6 | Optional local MCP endpoint over the reference index and canvas graph |
+| `search-view` | renderer | 6 | The Search tab: results grouped by file with matching lines |
+| `links-panel` | renderer | 6 | The sidebar's Links section: links in, links out, board edges |
+| `mcp-bridge` | main | 6 | Optional local MCP endpoint over the reference index and canvas graph; deferred to a phase of its own |
 | `terminal-host` | main | 7 | Shells for terminal tabs on node-pty: shell choice, start, input, resize, kill |
 | `terminal-view` | renderer | 7 | Terminal tabs: the session registry and the xterm.js view |
 

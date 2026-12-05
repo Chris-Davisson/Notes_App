@@ -27,6 +27,14 @@
     "package:win": "npm run build && electron-builder --win dir"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/markdown": "^1.8.3",
     "@parcel/watcher": "^2.6.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -83,7 +91,7 @@
     "productName": "Notes App",
     "directories": { "output": "release" },
     "files": ["dist/**", "dist-electron/**", "package.json"],
-    "asarUnpack": ["node_modules/@parcel/watcher*/**"],
+    "asarUnpack": ["node_modules/@parcel/watcher*/**", "dist-electron/text-index-worker.cjs"],
     "win": { "target": "dir" }
   }
 }

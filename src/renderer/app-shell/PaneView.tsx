@@ -9,12 +9,14 @@ import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
 import { needsBuffer, VIEW_LABELS, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
+import { requestReveal } from '../view-renderers/reveal';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
 
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
 const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
 const SettingsView = lazy(() => import('../theme-engine/SettingsView').then((m) => ({ default: m.SettingsView })));
+const SearchView = lazy(() => import('../search-view/SearchView').then((m) => ({ default: m.SearchView })));
 const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 export interface PaneViewProps {
@@ -163,6 +165,17 @@ export function PaneView(props: PaneViewProps) {
             <SettingsView workspaceId={props.workspaceId} />
           </Suspense>
         )}
+        {tab && content?.type === 'search' && (
+          <Suspense fallback={null}>
+            <SearchView
+              autoFocus={props.focusTab === tab.id}
+              onOpen={(p, line) => {
+                if (line) requestReveal(p, line);
+                services.open(p);
+              }}
+            />
+          </Suspense>
+        )}
         {tab && content?.type === 'terminal' && (
           <Suspense fallback={null}>
             <TerminalView key={content.id} session={props.terminals.session(content.id)} autoFocus={props.focusTab === tab.id} />
@@ -185,6 +198,8 @@ export function titleOf(content: Tab['content']): string {
       return 'Broken References';
     case 'settings':
       return 'Settings';
+    case 'search':
+      return 'Search';
     case 'terminal':
       return 'Terminal';
   }

@@ -25,7 +25,7 @@ export const externalChangeVisible: Probe = {
     try {
       const paneStart = Date.now();
       await writeFile(absolute, `${marker}\n${original.toString('utf8')}`);
-      const paneMs = (await visibleAt(page, `document.querySelector('[data-testid="pane-ready"] .code-view .view-lines, [data-testid="pane-ready"] .rich-doc')?.textContent?.includes(${JSON.stringify(marker)})`)) - paneStart;
+      const paneMs = (await visibleAt(page, `document.querySelector('[data-testid="pane-ready"] .md-view .cm-content, [data-testid="pane-ready"] .code-view .view-lines, [data-testid="pane-ready"] .rich-doc')?.textContent?.includes(${JSON.stringify(marker)})`)) - paneStart;
 
       const treeStart = Date.now();
       await writeFile(join(workspace, NEW_FILE), '# external\n');

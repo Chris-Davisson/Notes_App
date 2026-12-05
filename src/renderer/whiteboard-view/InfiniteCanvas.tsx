@@ -39,6 +39,8 @@ export interface InfiniteCanvasProps {
   initialViewport: Viewport | null;
   autoFocus: boolean;
   onOpen(path: WsPath): void;
+  /** A context bundle of these cards (Phase 6 decision 8). */
+  onBundle(nodeIds: string[]): void;
   createNote(path: WsPath, text: string): Promise<boolean>;
   renderCardEditor(path: WsPath): ReactNode;
   renderTextEditor(props: RichTextEditorProps): ReactNode;
@@ -839,6 +841,9 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
               Group
             </button>
           )}
+          <button type="button" data-testid="bundle-selection" disabled={selected.size === 0} onClick={() => props.onBundle([...selected])} title="Copy the selected cards, their files and the edges between them as context for an LLM">
+            Bundle
+          </button>
           {!readOnly && selectedText && (
             <button type="button" data-testid="extract-note" onClick={() => void extract(selectedText)} title="Move this card's text into a note file beside the board">
               Extract to Note

@@ -1,0 +1,91 @@
+import { lazy, Suspense, useEffect, useRef } from 'react';
+import type { WsPath } from '../../contracts/paths';
+import type { ViewServices } from '../../contracts/view-renderers';
+import { openExternal, type RichContext } from '../rich-editor/context';
+import { onReveal } from '../view-renderers/reveal';
+import { holdMarkdownCommands } from './palette';
+import { MarkdownSurface } from './surface';
+import './markdown-view.css';
+
+const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ default: m.CodeView })));
+
+/** Per tab: caret and scroll, restored when the tab is shown again. Dropped with the window. */
+const places = new Map<string, { anchor: number; head: number; scrollTop: number }>();
+
+export interface MarkdownViewProps {
+  path: WsPath;
+  services: ViewServices;
+  viewKey?: string;
+  autoFocus: boolean;
+  onReady?(): void;
+  /** A board's entered card: the card's own size and type. */
+  card?: boolean;
+}
+
+/**
+ * Block: markdown-view. The Markdown view (`view: 'markdown'`) of `.md` and
+ * `.txt` on the file's buffer, and a board's entered note card (Phase 8
+ * decisions 1, 5). The pane holds the buffer before this mounts. A read-only
+ * buffer (over the text size limit) shows Code/Raw, as before.
+ */
+export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card = false }: MarkdownViewProps) {
+  const { buffers } = services;
+  const host = useRef<HTMLDivElement>(null);
+  const readOnly = buffers.get(path)?.state === 'readOnly';
+
+  useEffect(() => {
+    const buffer = buffers.get(path);
+    if (readOnly || !host.current || !buffer) return;
+    const ctx: RichContext = {
+      basePath: path,
+      workspaceId: services.workspaceId,
+      files: services.files,
+      definitions: () => ({}),
+      open: (p) => services.open(p),
+      openExternal,
+    };
+    const surface = new MarkdownSurface({
+      parent: host.current,
+      text: buffer.text,
+      eol: buffer.eol,
+      kind: /\.txt$/i.test(path) ? 'txt' : 'md',
+      readOnly: false,
+      autoFocus: false,
+      ctx,
+      onText: (text) => buffers.edit(path, text, 'user'),
+    });
+    performance.mark('markdown:mounted');
+    if (autoFocus) surface.focus();
+    const place = viewKey ? places.get(viewKey) : undefined;
+    if (place) surface.restorePlace(place);
+    const releaseCommands = holdMarkdownCommands(services);
+    const stopReveal = onReveal(path, (line) => surface.revealLine(line));
+    const unsubscribe = buffers.subscribe(path, (event) => {
+      if (event.type === 'reloaded') surface.setText(event.newContent);
+      // Another view of the same buffer edited it (a second pane, a board): this one follows, keeping its place.
+      else if (event.type === 'changed' && event.buffer.text !== surface.text()) surface.setText(event.buffer.text);
+    });
+    onReady?.();
+    return () => {
+      if (viewKey) places.set(viewKey, surface.place());
+      unsubscribe();
+      stopReveal();
+      releaseCommands();
+      surface.destroy();
+    };
+    // One editor per path and tab; the props it reads are stable for a tab.
+  }, [path, readOnly]);
+
+  if (readOnly) {
+    return (
+      <Suspense fallback={null}>
+        <CodeView path={path} buffers={buffers} {...(viewKey ? { viewKey } : {})} autoFocus={autoFocus} {...(onReady ? { onReady } : {})} />
+      </Suspense>
+    );
+  }
+  return (
+    <div className={`md-view${card ? ' md-view--card' : ''}`} data-testid="markdown-view">
+      <div ref={host} className="md-view__host" />
+    </div>
+  );
+}

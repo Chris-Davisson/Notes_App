@@ -85,7 +85,9 @@ export interface WhiteboardViewProps {
   onOpen(path: WsPath): void;
   /** Creates a text file for Extract to Note File; false when it could not (it exists, no access). */
   createNote(path: WsPath, text: string): Promise<boolean>;
-  /** The editor an entered file card mounts: rich for notes and `.txt` (`enterCardRich`), Monaco for code (`enterCardMonaco`); app-shell supplies it. */
+  /** A context bundle of the selected cards (Phase 6 decision 8); app-shell shows it for copying. */
+  onBundle(nodeIds: string[]): void;
+  /** The editor an entered file card mounts: Markdown for notes and `.txt` (`enterCardRich`, Phase 8 decision 5), Monaco for code (`enterCardMonaco`); app-shell supplies it. */
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor an entered text card mounts (Phase 4 decision 12). */
   renderTextEditor(props: RichTextEditorProps): ReactNode;

@@ -61,9 +61,24 @@ export interface MovedOutside {
   operation: OperationSummary;
 }
 
+/** An edge on a board between a card showing the file and another card (Phase 6 decision 7). */
+export interface BoardNeighbour {
+  board: WsPath;
+  edgeId: string;
+  /** Out: the edge starts at the file's card. */
+  direction: 'out' | 'in';
+  label: string | null;
+  /** The other card: a file node's file, or a text node's first line. */
+  other: { kind: 'file'; path: WsPath } | { kind: 'text'; text: string } | { kind: 'other'; nodeId: string };
+}
+
 export interface ReferenceIndexInvoke {
   /** Every reference whose target is `path`. */
   'refs:incoming': { args: [path: WsPath]; result: Reference[] };
+  /** Every reference `path` makes, resolved (Phase 6 decision 7). */
+  'refs:outgoing': { args: [path: WsPath]; result: Reference[] };
+  /** Edges on boards that touch a card showing `path`, read from the boards that show it (Phase 6 decision 7). */
+  'refs:boardNeighbours': { args: [path: WsPath]; result: BoardNeighbour[] };
   /** `skip`: files with unsaved edits, left out of the rewrite. */
   'refs:planMove': { args: [from: WsPath, to: WsPath, skip: WsPath[]]; result: MovePlan };
   /** Broken and ambiguous links in `.md` and file nodes in `.canvas`, for the Broken References panel. */

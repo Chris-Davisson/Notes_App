@@ -48,10 +48,12 @@
     "toggleZen": "Mod+Alt+Z",
     "switchTheme": "Mod+Alt+T",
     "openSettings": "Mod+,",
-    "newTerminal": "Ctrl+`"
+    "newTerminal": "Ctrl+`",
+    "searchWorkspace": "Mod+Shift+F"
   },
   "webReloadDebounceMs": 100,
   "terminalShell": "",
   "terminalMaxSessions": 8,
-  "terminalScrollback": 5000
+  "terminalScrollback": 5000,
+  "bundleMaxBytes": 400000
 }

@@ -26,6 +26,9 @@ describe('pane-layout model', () => {
     expect(findPane(l, l.activePane)!.tabs.map((t) => (t.content as { view: string }).view)).toEqual(['rich', 'code', 'rich']);
     l = run(l, newId, { type: 'open', content: { type: 'settings' } }, { type: 'open', content: { type: 'settings' } });
     expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'a.md', 'settings', 'b.md']);
+    l = run(l, newId, { type: 'open', content: { type: 'search' } }, { type: 'open', content: { type: 'search' } });
+    expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'a.md', 'settings', 'search', 'b.md']);
+    expect(restoreLayout(JSON.parse(JSON.stringify(l)))).toEqual(l);
   });
 
   it('splits right and down, nesting only across directions, and focuses the new pane with a copy of the tab', () => {
@@ -119,6 +122,14 @@ describe('pane-layout model', () => {
     const fixed = restoreLayout(broken)!;
     expect(fixed.root).toEqual({ type: 'pane', id: 'p', tabs: [{ id: 'u', content: { type: 'settings' } }], active: 'u' });
     expect(fixed.activePane).toBe('p');
+  });
+
+  it('repairs a restored tab whose view its file no longer offers, keeping the tab', () => {
+    const newId = ids();
+    const l = run(emptyLayout(newId), newId, { type: 'open', content: file('a.txt') }, { type: 'open', content: file('b.md') });
+    const fixed = restoreLayout(JSON.parse(JSON.stringify(l)), (path, view) => (path.endsWith('.txt') && view === 'rich' ? 'markdown' : view))!;
+    expect(panesOf(fixed.root)[0]!.tabs.map((t) => (t.content as { view: string }).view)).toEqual(['markdown', 'rich']);
+    expect(panesOf(fixed.root)[0]!.tabs.map((t) => t.id)).toEqual(panesOf(l.root)[0]!.tabs.map((t) => t.id));
   });
 
   it('maps a drop position to the edge it splits', () => {

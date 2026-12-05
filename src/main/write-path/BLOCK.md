@@ -12,7 +12,7 @@ The only mutation funnel: mtime check, history record, atomic write/rename/delet
 
 ## Notes
 
-Written from the contract, not ported (`graph_app` was not available). The self-change expectation is set before the final rename: a rename keeps the temp file's mtime, so the watcher cannot see the app's own write first.
+Written from the contract, not ported (`graph_app` was not available then); compared with StrataCanvas `electron/main.ts` on 2026-12-04 (Phase 1 doc, StrataCanvas comparison). A save keeps the replaced file's permission bits. A file reached through a symlink is read and written at its target, inside the workspace, so the link stays a link and the mtime check is the target's; no self-change expectation is set for that write, so the watcher reports the target's change. The self-change expectation is set before the final rename: a rename keeps the temp file's mtime, so the watcher cannot see the app's own write first.
 
 `WriteTextRequest.source` is `app`, `restore`, or `rewrite` (an operation's link rewrite, Phase 2), for history.
 
@@ -30,4 +30,4 @@ none
 
 ## Tests
 
-`write-path.test.ts`: BOM/EOL byte for byte, read-only large files, binary, previews cut at a whole character, mtime conflict, EPERM/EBUSY retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied. `src/main/workspace.test.ts` covers the IPC wiring.
+`write-path.test.ts`: BOM/EOL byte for byte, read-only large files, binary, previews cut at a whole character, mtime conflict, EPERM/EBUSY retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied, permission bits kept, a symlinked file written through to its target. `src/main/workspace.test.ts` covers the IPC wiring.

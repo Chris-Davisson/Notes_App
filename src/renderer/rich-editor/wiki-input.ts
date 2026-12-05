@@ -1,10 +1,9 @@
 import { Plugin, PluginKey, type EditorState } from 'prosemirror-state';
 import type { EditorView } from 'prosemirror-view';
-import type { WsPath } from '../../contracts/paths';
-import { linkText } from '../../shared/references/resolve';
-import { wsBasename, wsDirname } from '../../shared/workspace-path';
-import { fuzzyScore } from '../command-palette/registry';
 import type { RichContext } from './context';
+import { type Candidate, candidates, linkFor } from './link-candidates';
+
+export { candidates, linkFor };
 
 /**
  * Block: rich-editor. `[[` input (Phase 4 decision 11): typing `[[` opens a
@@ -12,7 +11,6 @@ import type { RichContext } from './context';
  * surface's own folder first. Choosing one writes a standard relative link
  * (`[name](./relative/path.md)`, VISION Clarification 7), never a wikilink.
  */
-const MAX_SHOWN = 8;
 const TRIGGER = /\[\[([^\]\n]*)$/;
 
 interface Query {
@@ -29,32 +27,6 @@ function queryAt(state: EditorState): Query | null {
   const before = $from.parent.textBetween(0, $from.parentOffset, undefined, '￼');
   const m = TRIGGER.exec(before);
   return m ? { from: $from.pos - m[0].length, to: $from.pos, text: m[1]! } : null;
-}
-
-export interface Candidate {
-  path: WsPath;
-  name: string;
-  folder: string;
-}
-
-/** Ranked targets for a query: fuzzy score, then the surface's own folder, then shorter paths. */
-export function candidates(files: readonly WsPath[], basePath: WsPath, query: string): Candidate[] {
-  const home = wsDirname(basePath);
-  const scored: { c: Candidate; score: number }[] = [];
-  for (const path of files) {
-    if (path === basePath) continue;
-    const score = fuzzyScore(query, path);
-    if (score === null) continue;
-    const folder = wsDirname(path);
-    scored.push({ c: { path, name: wsBasename(path), folder }, score: score + (folder === home ? 1 : 0) });
-  }
-  scored.sort((a, b) => b.score - a.score || a.c.path.length - b.c.path.length || a.c.path.localeCompare(b.c.path));
-  return scored.slice(0, MAX_SHOWN).map((s) => s.c);
-}
-
-/** The link a choice writes: label is the file name without `.md`, destination relative to the surface's folder. */
-export function linkFor(basePath: WsPath, target: WsPath): { label: string; href: string } {
-  return { label: wsBasename(target).replace(/\.md$/i, ''), href: linkText(basePath, target, './', false) };
 }
 
 class Popup {

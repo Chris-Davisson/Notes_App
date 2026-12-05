@@ -97,8 +97,8 @@ export async function timeOpen(page: Page, path: string): Promise<number> {
     await new Promise((resolve) => {
       const check = () => {
         const pane = document.querySelector('[data-testid="pane-ready"]');
-        // The note's editor: the rich view (Phase 4), or Code/Raw for a note that opens as source.
-        if (pane && pane.getAttribute('data-path') === ${target} && pane.getAttribute('data-ready') === 'true' && pane.querySelector('.code-view .view-lines, .rich-doc.ProseMirror')) resolve();
+        // The note's editor: the Markdown view (Phase 8), the rich view, or Code/Raw.
+        if (pane && pane.getAttribute('data-path') === ${target} && pane.getAttribute('data-ready') === 'true' && pane.querySelector('.md-view .cm-content, .code-view .view-lines, .rich-doc.ProseMirror')) resolve();
         else requestAnimationFrame(check);
       };
       check();

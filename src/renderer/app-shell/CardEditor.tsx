@@ -5,15 +5,15 @@ import type { ViewServices } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
 
 const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ default: m.CodeView })));
-const RichNoteView = lazy(() => import('../rich-editor/RichNoteView').then((m) => ({ default: m.RichNoteView })));
+const MarkdownView = lazy(() => import('../markdown-view/MarkdownView').then((m) => ({ default: m.MarkdownView })));
 const RichTextEditor = lazy(() => import('../rich-editor/RichTextEditor').then((m) => ({ default: m.RichTextEditor })));
 
-const isRich = (path: WsPath) => fileKindOf(path) === 'note' || /\.txt$/i.test(path);
+const isNote = (path: WsPath) => fileKindOf(path) === 'note' || /\.txt$/i.test(path);
 
 /**
  * The editor an entered file card mounts on a board, on the file's shared
  * buffer, held while the card is entered and released when it is left: the
- * rich editor for notes and `.txt` (Phase 4 decision 12, `enterCardRich`),
+ * Markdown editor for notes and `.txt` (Phase 8 decision 5, `enterCardRich`),
  * Monaco for code (Phase 3 decision 8, `enterCardMonaco`).
  */
 export function CardEditor({ path, services }: { path: WsPath; services: ViewServices }) {
@@ -34,7 +34,7 @@ export function CardEditor({ path, services }: { path: WsPath; services: ViewSer
   if (!ready) return null;
   return (
     <Suspense fallback={null}>
-      {isRich(path) ? <RichNoteView path={path} services={services} autoFocus /> : <CodeView path={path} buffers={buffers} autoFocus />}
+      {isNote(path) ? <MarkdownView path={path} services={services} autoFocus card /> : <CodeView path={path} buffers={buffers} autoFocus />}
     </Suspense>
   );
 }

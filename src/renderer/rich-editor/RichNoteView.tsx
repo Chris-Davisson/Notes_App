@@ -28,9 +28,9 @@ export interface RichNoteViewProps {
 }
 
 /**
- * Block: rich-editor. The Rich Note View (`view: 'rich'`) for `.md` and
- * `.txt`, and a board's entered note card, on the file's buffer (VISION
- * Clarification 1). The pane holds the buffer before this mounts.
+ * Block: rich-editor. The Rich Note View (`view: 'rich'`) for `.md`, on the
+ * file's buffer (VISION Clarification 1); switchable since Phase 8. The pane
+ * holds the buffer before this mounts.
  */
 export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: RichNoteViewProps) {
   const { buffers } = services;

@@ -77,6 +77,38 @@ describe('write-path', () => {
     expect((await fs.readdir(ws.root)).filter((n) => n.startsWith('.notesapp-tmp-'))).toEqual([]);
   });
 
+  it('keeps the replaced file\'s permission bits', async () => {
+    if (process.platform === 'win32') return; // Only the read-only bit exists there.
+    const { wp } = await setup({ 'run.sh': 'echo a' });
+    await fs.chmod(ws.abs('run.sh'), 0o755);
+    const read = await wp.readText(p('run.sh'));
+    if (!read.ok) throw new Error('read failed');
+    expect((await wp.writeText({ path: p('run.sh'), text: 'echo b', bom: false, expectedMtimeMs: read.content.mtimeMs })).ok).toBe(true);
+    expect((await fs.stat(ws.abs('run.sh'))).mode & 0o777).toBe(0o755);
+  });
+
+  it('writes a symlinked file through to its target, keeping the link and its target\'s mtime check', async () => {
+    const { wp, expected } = await setup({ 'real.md': 'old' });
+    try {
+      await fs.symlink(ws.abs('real.md'), ws.abs('link.md'));
+    } catch {
+      return; // File symlinks need privileges on some Windows setups.
+    }
+    const read = await wp.readText(p('link.md'));
+    if (!read.ok) throw new Error('read failed');
+    expect(read.content.mtimeMs).toBe((await fs.stat(ws.abs('real.md'))).mtimeMs);
+    const written = await wp.writeText({ path: p('link.md'), text: 'new', bom: false, expectedMtimeMs: read.content.mtimeMs });
+    if (!written.ok) throw new Error('write failed');
+    expect((await fs.lstat(ws.abs('link.md'))).isSymbolicLink()).toBe(true);
+    expect(await fs.readFile(ws.abs('real.md'), 'utf8')).toBe('new');
+    expect(expected).toEqual([]);
+    // An outside edit to the target is a conflict for the link's buffer.
+    await new Promise((r) => setTimeout(r, 20));
+    await fs.writeFile(ws.abs('real.md'), 'agent');
+    expect(await wp.writeText({ path: p('link.md'), text: 'mine', bom: false, expectedMtimeMs: written.stat.mtimeMs })).toMatchObject({ ok: false, reason: 'conflict' });
+    expect(await fs.readFile(ws.abs('real.md'), 'utf8')).toBe('agent');
+  });
+
   it('holds the write on an mtime mismatch', async () => {
     const { wp, calls } = await setup({ 'a.md': 'old' });
     const result = await wp.writeText({ path: p('a.md'), text: 'x', bom: false, expectedMtimeMs: 1 });

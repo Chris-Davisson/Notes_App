@@ -28,6 +28,30 @@ describe('access', () => {
     expect(await access.resolve('notes/new/deep.md' as WsPath, 'new')).toBe(join(access.root!, 'notes', 'new', 'deep.md'));
   });
 
+  it('denies parents, siblings and a sibling whose name starts with the root (from StrataCanvas)', async () => {
+    await mkdir(join(dir, 'ws-other'));
+    await writeFile(join(dir, 'ws-other', 'x.md'), 'x');
+    const access = await make();
+    await access.open(join(dir, 'ws'));
+    for (const mode of ['existing', 'new'] as const) {
+      await expect(access.resolve('../outside/secret.md' as WsPath, mode)).rejects.toThrow(AccessError);
+      await expect(access.resolve('../ws-other/x.md' as WsPath, mode)).rejects.toThrow(AccessError);
+      await expect(access.resolve('notes/../../outside/new.md' as WsPath, mode)).rejects.toThrow(AccessError);
+    }
+  });
+
+  it('never takes a dangling link for a free name', async () => {
+    try {
+      await symlink(join(dir, 'outside', 'not-yet.md'), join(dir, 'ws', 'dangling.md'));
+    } catch {
+      return; // File symlinks need privileges on some Windows setups.
+    }
+    const access = await make();
+    await access.open(join(dir, 'ws'));
+    await expect(access.resolve('dangling.md' as WsPath, 'new')).rejects.toThrow(/Broken link/);
+    await expect(access.resolve('dangling.md' as WsPath)).rejects.toThrow(AccessError);
+  });
+
   it('rejects symlinks that escape the root', async () => {
     try {
       await symlink(join(dir, 'outside'), join(dir, 'ws', 'link'), 'junction');

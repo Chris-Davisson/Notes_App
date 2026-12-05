@@ -8,6 +8,7 @@ import { enterCardMonaco } from './enter-card-monaco';
 import { panZoom } from './pan-zoom';
 import { enterCardRich } from './enter-card-rich';
 import { keystrokeToPaint } from './keystroke-to-paint';
+import { indexOnOpen, searchFirstResults } from './search';
 
 /** Registered probes. Rows without one report "not yet measured". */
-export const PROBES: Probe[] = [coldStart, openNote, keystrokeToPaint, externalChangeVisible, idleCpu, panZoom, enterCardRich, boardMemory, enterCardMonaco];
+export const PROBES: Probe[] = [coldStart, openNote, keystrokeToPaint, externalChangeVisible, idleCpu, panZoom, enterCardRich, boardMemory, enterCardMonaco, searchFirstResults, indexOnOpen];

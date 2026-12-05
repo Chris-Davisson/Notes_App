@@ -1,0 +1,110 @@
+/* Block: search-view. The Search tab. */
+.search-view {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: var(--font-size-md);
+}
+
+.search-view__bar {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.search-view__input {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  outline: none;
+}
+
+.search-view__input:focus {
+  border-color: var(--color-focus-ring);
+}
+
+.search-view__count {
+  font-size: var(--font-size-sm);
+  color: var(--color-text-faint);
+  white-space: nowrap;
+}
+
+.search-view__results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-2) 0;
+}
+
+.search-view__file {
+  margin-bottom: var(--space-2);
+}
+
+.search-view__path,
+.search-view__line {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  width: 100%;
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  background: none;
+  border: none;
+}
+
+.search-view__path:hover,
+.search-view__line:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.search-view__name {
+  font-weight: var(--font-weight-medium);
+}
+
+.search-view__folder {
+  overflow: hidden;
+  font-size: var(--font-size-sm);
+  color: var(--color-text-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-view__line {
+  padding-left: var(--space-6);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+}
+
+.search-view__lineno {
+  min-width: 3ch;
+  color: var(--color-text-faint);
+  text-align: right;
+}
+
+.search-view__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-view__text mark {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+  border-radius: var(--radius-sm);
+}
+
+.search-view__empty {
+  padding: var(--space-3);
+  color: var(--color-text-faint);
+}

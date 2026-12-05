@@ -7,7 +7,7 @@ The plan for **Notes App** (working name), a new local-first, AI-native **Note-T
 | File | Role |
 | :--- | :--- |
 | `VISION.md` | **The god doc.** Goals, non-goals, Building Blocks, Performance Budget, bench and initial config values, what to port from StrataCanvas, Clarifications 1–8, and the repository/process layout (§5) that `ARCHITECTURE.md` is created from. |
-| `phases/spike-md-round-trip.md`, `phases/phase-0-*.md` … `phases/phase-6-*.md` | One doc per phase. Together they are **the Technical Specification**. A **Staged** doc is a scope card; it is expanded into a task list and marked **Ready** before its phase starts. |
+| `phases/spike-md-round-trip.md`, `phases/phase-0-*.md` … `phases/phase-8-*.md` | One doc per phase. Together they are **the Technical Specification**. A **Staged** doc is a scope card; it is expanded into a task list and marked **Ready** before its phase starts. |
 
 ## Rules for anyone (human or agent) working from these docs
 
@@ -25,13 +25,14 @@ The plan for **Notes App** (working name), a new local-first, AI-native **Note-T
 | :--- | :--- | :--- |
 | S — Markdown Round-Trip Spike | `phases/spike-md-round-trip.md` | **Done** — both gates pass; findings in `fixtures/md-corpus/REPORT.md` |
 | 0 — Repo, Contracts & Config Scaffolding | `phases/phase-0-contracts-config-scaffolding.md` | **Done** |
-| 1 — Core Workspace, Live File Tree & Buffer Layer | `phases/phase-1-workspace-tree-buffers.md` | **In progress** — 1a and 1b built, all four owned bench rows pass; StrataCanvas comparison and manual checks remain |
+| 1 — Core Workspace, Live File Tree & Buffer Layer | `phases/phase-1-workspace-tree-buffers.md` | **Done** 2026-12-04 — all four owned bench rows pass; StrataCanvas comparison and the manual `npm run dev` check done (first run on macOS) |
 | 2 — `.canvas` Whiteboard Files & Reference Index | `phases/phase-2-canvas-files-reference-index.md` | **Done** — both owned rows pass on the reference machine within the relaxed budgets |
 | 3 — Multi-Pane Viewport Shell & Theming | `phases/phase-3-viewport-shell-theming.md` | **Done** |
 | 4 — Zim-Style Rich Note Editor | `phases/phase-4-rich-note-editor.md` | **Done** — owned rows pass on the reference machine |
-| 5 — Live HTML/CSS/JS Sandbox, PDF View & Live Board Cards | `phases/phase-5-web-sandbox-snapshots.md` | **In progress** — 5a, 5c (PDFs in Chromium's viewer) and 5d (live board cards, coloured code cards, YouTube) built; 5b (snapshots) dropped. Every row passed on the reference machine after 5d; `boardMemory` and `panZoom` do not yet measure live cards (Phase 5 progress) |
-| 6 — Relationship Graph, Search & LLM Context | `phases/phase-6-graph-search-llm-context.md` | Staged |
+| 5 — Live HTML/CSS/JS Sandbox, PDF View & Live Board Cards | `phases/phase-5-web-sandbox-snapshots.md` | **Done** 2026-12-04 — 5a, 5c (PDFs in Chromium's viewer) and 5d (live board cards, coloured code cards, YouTube) built; 5b (snapshots) dropped. `boardMemory` and `panZoom` pass on the reference machine with the bench board's live cards running |
+| 6 — Relationship Graph, Search & LLM Context | `phases/phase-6-graph-search-llm-context.md` | **In progress** — built 2026-12-04 (text index in a worker thread, Search tab, Links panel, context bundler; MCP bridge deferred); its rows are not yet run on the reference machine |
 | 7 — Terminal Tabs | `phases/phase-7-terminal.md` | **In progress** — built before Phase 6 (xterm.js and node-pty); the reference-machine check is open |
+| 8 — Markdown View | `phases/phase-8-markdown-view.md` | **In progress** — built before Phase 6 (CodeMirror live preview, the default for `.md` and `.txt`); its rows pass on the reference machine; Chris's verdict from his own notes is open |
 
 ## Settled decisions
 
@@ -39,7 +40,8 @@ Recorded in `VISION.md`; listed here so nobody reopens them by accident.
 
 - Notes App is a separate app. No StrataCanvas migration or import (`VISION.md` §1 Non-Goals).
 - One app window; buffers in the renderer, disk in main (`VISION.md` §1 Non-Goals, §5).
-- `.html` opens in Live Web or Code/Raw, never the rich editor (Clarifications 1, 3).
+- Notes open in the Markdown view, over the file's own text; Rich stays switchable for `.md` (Clarification 1, Phase 8 decisions 1, 6).
+- `.html` opens in Live Web or Code/Raw, never as a note (Clarifications 1, 3).
 - Root-level `.html` pages are scoped to their own file (Clarification 2).
 - Board HTML, PDF, video and YouTube cards render live down to `liveCardZoom`; no snapshots (Clarification 2, Phase 5 decision 26).
 - PDFs open in Chromium's built-in viewer, not pdf.js (Phase 5 decision 17).

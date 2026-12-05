@@ -9,10 +9,10 @@ const ZOOM = 0.5;
 const SCREEN = { width: 800, height: 500 };
 
 /**
- * enterCardRich: double-click a note card on the bench board to its rich
- * editor mounted, past its gate, and focused (Phase 4 decisions 12, 13).
- * Median of several cards, after one warm-up entry that also loads the rich
- * editor and its worker.
+ * enterCardRich: double-click a note card on the bench board to its editor
+ * mounted and focused: the Markdown editor since Phase 8 decision 5 (the rich
+ * editor past its gate before it, Phase 4 decisions 12, 13). Median of several
+ * cards, after one warm-up entry that also loads the editor's chunk.
  */
 export const enterCardRich: Probe = {
   row: 'enterCardRich',
@@ -36,7 +36,7 @@ export const enterCardRich: Probe = {
           await new Promise((resolve) => {
             const check = () => {
               const active = document.activeElement;
-              const editor = document.querySelector('[data-testid="card-editor"] .rich-doc.ProseMirror, [data-testid="card-editor"] .code-view .view-lines');
+              const editor = document.querySelector('[data-testid="card-editor"] .md-view .cm-content, [data-testid="card-editor"] .rich-doc.ProseMirror, [data-testid="card-editor"] .code-view .view-lines');
               const ready = editor && (editor.classList.contains('view-lines') || editor.getAttribute('contenteditable') === 'true');
               if (ready && active && active.closest('[data-testid="card-editor"]')) resolve();
               else requestAnimationFrame(check);
