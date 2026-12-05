@@ -19,6 +19,8 @@ import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { LinksPanel } from '../links-panel/LinksPanel';
+import { SearchView } from '../search-view/SearchView';
+import { requestReveal } from '../view-renderers/reveal';
 import { api } from '../ipc';
 import { activeTab, applyLayout, emptyLayout, findPane, panesOf, restoreLayout, sameContent } from '../pane-layout/model';
 import { PaneLayoutView } from '../pane-layout/PaneLayoutView';
@@ -148,6 +150,9 @@ export function AppShell() {
 
 function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
+  /** The sidebar shows the tree or Search (Phase 6 decision 6, revised): Search stays while files open. */
+  const [sidebarMode, setSidebarMode] = useState<'files' | 'search'>('files');
+  const [searchFocus, setSearchFocus] = useState(0);
   const [bundlePrompt, setBundlePrompt] = useState<{ label: string; bundle: Bundle | null; error: string | null } | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const latest = useRef(layout);
@@ -582,7 +587,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       { id: 'newTerminal', title: 'New Terminal', run: () => openContent({ type: 'terminal', id: newId() }) },
       { id: 'switchTheme', title: 'Switch Theme', run: cycleTheme },
       { id: 'openSettings', title: 'Open Settings', run: () => openContent({ type: 'settings' }) },
-      { id: 'searchWorkspace', title: 'Search Workspace', run: () => openContent({ type: 'search' }) },
+      {
+        id: 'searchWorkspace',
+        title: 'Search Workspace',
+        run: () => {
+          if (latest.current?.zen) dispatch({ type: 'toggleZen' });
+          setSidebarMode('search');
+          setSearchFocus((n) => n + 1);
+        },
+      },
       {
         id: 'copyContextBundle',
         title: 'Copy Context Bundle',
@@ -677,7 +690,39 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             </button>
           </div>
           <ReattachPrompt workspaceId={workspace.id} />
-          <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
+          <div className="app-shell__modes" role="tablist" aria-label="Sidebar">
+            <button type="button" role="tab" aria-selected={sidebarMode === 'files'} className="app-shell__mode" data-testid="sidebar-files" onClick={() => setSidebarMode('files')}>
+              Files
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sidebarMode === 'search'}
+              className="app-shell__mode"
+              data-testid="sidebar-search"
+              title="Search the workspace (Mod+Shift+F)"
+              onClick={() => {
+                setSidebarMode('search');
+                setSearchFocus((n) => n + 1);
+              }}
+            >
+              Search
+            </button>
+          </div>
+          {sidebarMode === 'search' && (
+            <div className="app-shell__search">
+              <SearchView
+                focusTick={searchFocus}
+                onLeave={() => setSidebarMode('files')}
+                onOpen={(p, line) => {
+                  if (line) requestReveal(p, line);
+                  openInPlace(p);
+                }}
+              />
+            </div>
+          )}
+          {/* The tree stays mounted under Search, so its expansion and scroll survive the switch. */}
+          <div className="app-shell__tree" hidden={sidebarMode !== 'files'} data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
             <FileTreeView
               tree={tree}
               activePath={activePath}

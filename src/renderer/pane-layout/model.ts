@@ -272,7 +272,6 @@ function validContent(v: unknown): TabContent | null {
     case 'deletedFiles':
     case 'brokenReferences':
     case 'settings':
-    case 'search':
       return { type: v.type };
     case 'terminal':
       return typeof v.id === 'string' && v.id ? { type: 'terminal', id: v.id } : null;

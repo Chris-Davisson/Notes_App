@@ -13,8 +13,6 @@ export type TabContent =
   | { type: 'deletedFiles' }
   | { type: 'brokenReferences' }
   | { type: 'settings' }
-  /** Workspace search (Phase 6 decision 6); one per pane, like Settings. */
-  | { type: 'search' }
   /** A terminal (Phase 7): `id` names its shell in terminal-host; a copy (a split) gets a new one. */
   | { type: 'terminal'; id: string };
 

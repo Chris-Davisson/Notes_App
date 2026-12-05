@@ -8,7 +8,10 @@ import './search-view.css';
 export interface SearchViewProps {
   /** Opens a file in the active pane, at a 1-based line when given. */
   onOpen(path: WsPath, line?: number): void;
-  autoFocus: boolean;
+  /** Each change focuses the input and selects the query (Mod+Shift+F). */
+  focusTick: number;
+  /** Escape in the input. */
+  onLeave(): void;
 }
 
 /** Results asked for at once; snippets for the first of them. */
@@ -19,11 +22,12 @@ const SNIPPET_FILES = 30;
 let lastQuery = '';
 
 /**
- * Block: search-view (renderer). The Search tab (Phase 6 decision 6): results
- * grouped by file with matching lines, newest query wins, a click opens the
- * file at the line. Searching happens in the text index's worker in main.
+ * Block: search-view (renderer). Search in the sidebar (Phase 6 decision 6):
+ * results grouped by file with matching lines, newest query wins, a click opens
+ * the file at the line and the results stay. Searching happens in the text
+ * index's worker in main.
  */
-export function SearchView({ onOpen, autoFocus }: SearchViewProps) {
+export function SearchView({ onOpen, focusTick, onLeave }: SearchViewProps) {
   const [query, setQuery] = useState(lastQuery);
   const [result, setResult] = useState<(SearchResult & { query: string }) | null>(null);
   const [snippets, setSnippets] = useState<Record<string, SearchSnippet[]>>({});
@@ -32,8 +36,9 @@ export function SearchView({ onOpen, autoFocus }: SearchViewProps) {
   const seq = useRef(0);
 
   useEffect(() => {
-    if (autoFocus) input.current?.focus();
-  }, [autoFocus]);
+    input.current?.focus();
+    input.current?.select();
+  }, [focusTick]);
   useEffect(() => api.on('search:ready', () => setReadyTick((n) => n + 1)), []);
 
   useEffect(() => {
@@ -62,12 +67,13 @@ export function SearchView({ onOpen, autoFocus }: SearchViewProps) {
           className="search-view__input"
           data-testid="search-input"
           type="search"
-          placeholder='Search the workspace: words, "a phrase", in:folder/'
+          placeholder='Words, "a phrase", in:folder/'
           value={query}
           spellCheck={false}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && first) onOpen(first.path, snippets[first.path]?.[0]?.line);
+            if (e.key === 'Escape') onLeave();
           }}
         />
         <span className="search-view__count" data-testid="search-count">

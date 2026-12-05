@@ -26,9 +26,6 @@ describe('pane-layout model', () => {
     expect(findPane(l, l.activePane)!.tabs.map((t) => (t.content as { view: string }).view)).toEqual(['rich', 'code', 'rich']);
     l = run(l, newId, { type: 'open', content: { type: 'settings' } }, { type: 'open', content: { type: 'settings' } });
     expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'a.md', 'settings', 'b.md']);
-    l = run(l, newId, { type: 'open', content: { type: 'search' } }, { type: 'open', content: { type: 'search' } });
-    expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'a.md', 'settings', 'search', 'b.md']);
-    expect(restoreLayout(JSON.parse(JSON.stringify(l)))).toEqual(l);
   });
 
   it('splits right and down, nesting only across directions, and focuses the new pane with a copy of the tab', () => {

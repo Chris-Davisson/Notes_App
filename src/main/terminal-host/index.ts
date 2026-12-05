@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { TERMINAL_ID, type TerminalStart } from '../../contracts/terminal';
 
 /**
@@ -51,6 +52,34 @@ export function shellEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   out.TERM = 'xterm-256color';
   out.COLORTERM = 'truecolor';
   return out;
+}
+
+/**
+ * node-pty's macOS helper must be executable before the first spawn. node-pty
+ * 1.1.0 ships `prebuilds/darwin-*\/spawn-helper` without the execute bit, and a
+ * spawn that fails on it throws from native code in a way that takes Electron's
+ * main process down (node-pty issue 845) instead of reaching our catch. So the
+ * bit is set here, or the spawn is refused with a plain error. `ptyDir` is
+ * node-pty's package folder; in a packaged app the helper is in the asar's
+ * unpacked twin, where node-pty itself looks.
+ */
+export function ensureSpawnHelper(ptyDir: string, arch: string = process.arch): void {
+  const dir = ptyDir.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+  const helpers = [join(dir, 'build', 'Release', 'spawn-helper'), join(dir, 'build', 'Debug', 'spawn-helper'), join(dir, 'prebuilds', `darwin-${arch}`, 'spawn-helper')];
+  for (const helper of helpers) {
+    if (!existsSync(helper)) continue;
+    try {
+      accessSync(helper, constants.X_OK);
+      continue;
+    } catch {
+      // Not executable: fix it below.
+    }
+    try {
+      chmodSync(helper, statSync(helper).mode | 0o111);
+    } catch {
+      throw new Error(`The terminal helper is not executable and could not be fixed: ${helper}. Run: chmod +x "${helper}"`);
+    }
+  }
 }
 
 const validSize = (n: number) => Number.isInteger(n) && n > 0 && n <= MAX_CELLS;
