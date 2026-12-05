@@ -6,6 +6,7 @@ import type { ViewServices } from '../../contracts/view-renderers';
 import { behavior } from '../../shared/config';
 import { NormalizationBar } from '../conflict-bar/NormalizationBar';
 import { openExternal, type RichContext } from './context';
+import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { holdRichCommands } from './palette';
 import { type Held, RichSurface } from './surface';
 import './rich-editor.css';
@@ -57,6 +58,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
       open: (p) => services.open(p),
       openExternal,
     };
+    const undoListeners = new Set<() => void>();
     const surface = new RichSurface({
       host: host.current,
       kind,
@@ -73,6 +75,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
         setFallback(detail);
       },
       onFrontmatter: setFrontmatter,
+      onStateChange: () => undoListeners.forEach((fn) => fn()),
       onPainted: () => {
         const place = viewKey ? places.get(viewKey) : undefined;
         const view = surface.editorView();
@@ -91,6 +94,16 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     });
     surfaceRef.current = surface;
     const releaseCommands = holdRichCommands(services);
+    const releaseUndoRedo = registerUndoRedo(viewKey, {
+      canUndo: () => surface.canUndo(),
+      canRedo: () => surface.canRedo(),
+      undo: () => surface.undo(),
+      redo: () => surface.redo(),
+      subscribe: (cb) => {
+        undoListeners.add(cb);
+        return () => undoListeners.delete(cb);
+      },
+    });
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') surface.setText(event.newContent, buffers.get(path)?.eol ?? 'lf');
       else if (event.type === 'changed') surface.setText(event.buffer.text, event.buffer.eol);
@@ -111,6 +124,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     return () => {
       const view = surface.editorView();
       if (viewKey && view) places.set(viewKey, { anchor: view.state.selection.anchor, head: view.state.selection.head, scrollTop: scroller.current?.scrollTop ?? 0 });
+      releaseUndoRedo();
       unsubscribe();
       releaseCommands();
       surfaceRef.current = null;

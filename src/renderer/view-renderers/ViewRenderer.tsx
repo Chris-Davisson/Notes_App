@@ -1,9 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect } from 'react';
+import { lazy, Suspense, useCallback } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewRendererProps } from '../../contracts/view-renderers';
 import { LiveWebView } from '../web-view/LiveWebView';
 import { MediaView } from './MediaView';
 import './view-renderers.css';
+
+const HexBinaryStudio = lazy(() => import('./BinaryStudios').then((m) => ({ default: m.HexBinaryStudio })));
 
 /** Monaco, the Markdown editor, the rich editor and the board load on first use, each its own chunk (`coldStart`). */
 const loaders = {
@@ -29,7 +31,9 @@ export function preloadView(view: ViewMode): Promise<unknown> {
 
 /**
  * Block: view-renderers (renderer). Renders `(path, view)`. Text views expect
- * the pane to hold the file's buffer before they mount (`needsBuffer`).
+ * the pane to hold the file's buffer before they mount (`needsBuffer`). Binary
+ * files opened in a text view seamlessly fall through to the Universal Hex &
+ * Binary Inspector instead of a dead placeholder.
  */
 export function ViewRenderer(props: ViewRendererProps) {
   const { path, view, services, viewKey, autoFocus, onReady } = props;
@@ -41,7 +45,9 @@ export function ViewRenderer(props: ViewRendererProps) {
   switch (view) {
     case 'markdown':
       return binary ? (
-        <Message text="Binary file: no view for it." onReady={onReady} />
+        <Suspense fallback={null}>
+          <HexBinaryStudio path={path} onReady={onReady} />
+        </Suspense>
       ) : (
         <Suspense fallback={null}>
           <MarkdownView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
@@ -49,7 +55,9 @@ export function ViewRenderer(props: ViewRendererProps) {
       );
     case 'rich':
       return binary ? (
-        <Message text="Binary file: no view for it." onReady={onReady} />
+        <Suspense fallback={null}>
+          <HexBinaryStudio path={path} onReady={onReady} />
+        </Suspense>
       ) : (
         <Suspense fallback={null}>
           <RichNoteView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
@@ -57,7 +65,9 @@ export function ViewRenderer(props: ViewRendererProps) {
       );
     case 'code':
       return binary ? (
-        <Message text="Binary file: no view for it." onReady={onReady} />
+        <Suspense fallback={null}>
+          <HexBinaryStudio path={path} onReady={onReady} />
+        </Suspense>
       ) : (
         <Suspense fallback={null}>
           <CodeView key={`${viewKey}:${path}`} path={path} buffers={services.buffers} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
@@ -72,6 +82,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             buffers={services.buffers}
             workspaceId={services.workspaceId}
             files={services.files}
+            viewKey={viewKey}
             autoFocus={autoFocus}
             onOpen={(p) => services.open(p)}
             onBundle={(nodeIds) => services.bundle({ kind: 'board', path, nodeIds })}
@@ -85,20 +96,10 @@ export function ViewRenderer(props: ViewRendererProps) {
         </Suspense>
       );
     case 'media':
-      return <MediaView path={path} services={services} onReady={onReady} />;
+      return <MediaView path={path} services={services} viewKey={viewKey} onReady={onReady} />;
     case 'web':
       return <LiveWebView key={`${viewKey}:${path}`} path={path} buffers={services.buffers} autoFocus={autoFocus} onReady={onReady} />;
   }
 }
 
 const noop = () => {};
-
-function Message({ text, onReady, children }: { text: string; onReady(): void; children?: React.ReactNode }) {
-  useEffect(() => onReady(), [onReady]);
-  return (
-    <div className="view-message">
-      <span>{text}</span>
-      {children}
-    </div>
-  );
-}

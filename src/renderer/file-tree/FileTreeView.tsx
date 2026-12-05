@@ -1,31 +1,88 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { TREE_DRAG_TYPE as DRAG_TYPE, type FileTreeViewProps, type TreeCommand, type TreeRow } from '../../contracts/file-tree';
+import {
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  TREE_DRAG_TYPE as DRAG_TYPE,
+  TREE_MULTI_DRAG_TYPE as MULTI_DRAG_TYPE,
+  type FileTreeViewProps,
+  type TreeCommand,
+  type TreeRow,
+} from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
-import { wsDirname } from '../../shared/workspace-path';
+import { behavior } from '../../shared/config';
+import { wsDirname, wsIsWithin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
+import {
+  EMPTY_SELECTION,
+  findRowByPrefix,
+  parentRowPath,
+  reconcileSelection,
+  selectAllRows,
+  selectRangeTo,
+  selectSingle,
+  stepSelection,
+   toggleItemSelection,
+  topLevelPaths,
+  type TreeSelection,
+} from './selection';
 import './file-tree.css';
 
 const ROOT = '' as WsPath;
 
 type Editing = { mode: 'rename'; path: WsPath; name: string } | { mode: 'createFile' | 'createFolder'; parent: WsPath } | null;
 
-interface Props extends FileTreeViewProps {
-  /** Extra context-menu entries for a file (History, from Phase 1b). */
-  extraItems?: (row: TreeRow | null) => { label: string; run(): void }[];
+interface TreeClipboard {
+  mode: 'cut' | 'copy';
+  paths: WsPath[];
 }
 
-export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems }: Props) {
+interface Props extends FileTreeViewProps {
+  /** Extra context-menu entries for a row or multi-selection (History, Copy Context Bundle, New Board). */
+  extraItems?: (row: TreeRow | null, selectedPaths: readonly WsPath[]) => { label: string; run(): void }[];
+  /** Case-insensitive path comparison for nested selection deduplication. */
+  caseInsensitive?: boolean;
+  /** Workspace operation undo (`Mod+Z` while tree has focus). */
+  onUndoOperation?(): void;
+  /** Workspace operation redo (`Mod+Shift+Z` / `Ctrl+Y` while tree has focus). */
+  onRedoOperation?(): void;
+}
+
+export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = lengthToken('size', 'row-height');
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: () => rowHeight, overscan: 12 });
-  const [selected, setSelected] = useState<WsPath | null>(null);
+
+  const [selection, setSelection] = useState<TreeSelection>(EMPTY_SELECTION);
+  const prevRowsRef = useRef<readonly TreeRow[]>(rows);
+  const [clipboard, setClipboard] = useState<TreeClipboard | null>(null);
+  const [dropTarget, setDropTarget] = useState<WsPath | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; row: TreeRow | null } | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // The menu opens at the pointer, flipped up or left where it would run off the window; placed before it paints.
+  const typeAheadRef = useRef<{ query: string; at: number }>({ query: '', at: 0 });
+  const ctrlHandledRef = useRef(false);
+  const clipGuardRef = useRef(0);
+
+  // Reconcile selection when rows change (e.g., after trashing, collapsing, or external deletes).
+  useEffect(() => {
+    setSelection((cur) => reconcileSelection(rows, cur, prevRowsRef.current));
+    prevRowsRef.current = rows;
+  }, [rows]);
+
+  // Position context menu inside viewport before paint.
   const menuRef = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -44,76 +101,448 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
     return () => window.removeEventListener('pointerdown', close);
   }, [menu]);
 
-  const run = (command: TreeCommand) => {
-    setError(null);
-    tree.run(command).catch((e: Error) => setError(e.message));
-  };
+  const scrollToPath = useCallback(
+    (path: WsPath) => {
+      const idx = rows.findIndex((r) => r.path === path);
+      if (idx >= 0) virtualizer.scrollToIndex(idx);
+    },
+    [rows, virtualizer],
+  );
+
+  const runSequential = useCallback(
+    async (commands: readonly TreeCommand[]) => {
+      if (commands.length === 0) return;
+      setError(null);
+      for (const cmd of commands) {
+        try {
+          await tree.run(cmd);
+        } catch (e) {
+          setError(e instanceof Error ? e.message : String(e));
+          break;
+        }
+      }
+    },
+    [tree],
+  );
+
+  const run = useCallback(
+    (command: TreeCommand) => {
+      void runSequential([command]);
+    },
+    [runSequential],
+  );
+
+  const rowMap = useMemo(() => new Map(rows.map((r) => [r.path, r])), [rows]);
+  const focusedRow = selection.focused ? (rowMap.get(selection.focused) ?? null) : null;
   const folderFor = (row: TreeRow | null): WsPath => (!row ? ROOT : row.kind === 'dir' ? row.path : wsDirname(row.path));
 
-  const activate = (row: TreeRow) => {
-    setSelected(row.path);
-    if (row.kind === 'dir') tree.toggle(row.path);
-    else onOpen(row.path);
+  /** Effective paths for an action: top-level deduplicated selection, or focused row. */
+  const actionablePaths = useCallback(
+    (preferRow?: TreeRow | null): WsPath[] => {
+      if (preferRow && !selection.selected.has(preferRow.path)) return [preferRow.path];
+      const base = selection.selected.size > 0 ? selection.selected : selection.focused ? [selection.focused] : preferRow ? [preferRow.path] : [];
+      return topLevelPaths(base, rows, caseInsensitive);
+    },
+    [selection, rows, caseInsensitive],
+  );
+
+  const activateRow = (row: TreeRow, keepTreeFocus = false) => {
+    setSelection(selectSingle(row.path));
+    if (row.kind === 'dir') {
+      tree.toggle(row.path);
+    } else {
+      onOpen(row.path);
+      if (keepTreeFocus) {
+        requestAnimationFrame(() => scrollRef.current?.focus({ preventScroll: true }));
+      }
+    }
+  };
+
+  const trashSelected = (preferRow?: TreeRow | null) => {
+    const targets = actionablePaths(preferRow);
+    if (targets.length === 0) return;
+    void runSequential(targets.map((path) => ({ type: 'trash', path })));
+  };
+
+  const duplicateSelected = (preferRow?: TreeRow | null) => {
+    const targets = actionablePaths(preferRow);
+    if (targets.length === 0) return;
+    void runSequential(targets.map((path) => ({ type: 'duplicate', path })));
+  };
+
+  const copyOrCut = (mode: 'copy' | 'cut', preferRow?: TreeRow | null) => {
+    const now = performance.now();
+    if (now - clipGuardRef.current < 16) return;
+    clipGuardRef.current = now;
+    const targets = actionablePaths(preferRow);
+    if (targets.length === 0) return;
+    setClipboard({ mode, paths: targets });
+    void navigator.clipboard?.writeText(targets.join('\n')).catch(() => {});
+  };
+
+  const pasteInto = (targetDir: WsPath) => {
+    const now = performance.now();
+    if (now - clipGuardRef.current < 16) return;
+    clipGuardRef.current = now;
+    if (!clipboard || clipboard.paths.length === 0) return;
+    const cmds: TreeCommand[] = [];
+    for (const p of clipboard.paths) {
+      if (clipboard.mode === 'cut') {
+        if (p !== targetDir && wsDirname(p) !== targetDir && !wsIsWithin(targetDir, p, caseInsensitive)) {
+          cmds.push({ type: 'move', path: p, newParent: targetDir });
+        }
+      } else {
+        if (!wsIsWithin(targetDir, p, caseInsensitive)) {
+          cmds.push({ type: 'copyInto', path: p, targetDir });
+        }
+      }
+    }
+    if (clipboard.mode === 'cut') setClipboard(null);
+    void runSequential(cmds);
+  };
+
+  const onFocus = () => {
+    if (rows.length === 0) return;
+    setSelection((cur) => {
+      if (cur.focused && rows.some((r) => r.path === cur.focused)) return cur;
+      const seed = activePath && rows.some((r) => r.path === activePath) ? activePath : rows[0]!.path;
+      return selectSingle(seed);
+    });
+  };
+
+  const applyStep = (targetIdx: number, shiftKey: boolean) => {
+    if (rows.length === 0) return;
+    const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
+    setSelection((cur) => stepSelection(rows, cur, clamped, shiftKey, activePath));
+    virtualizer.scrollToIndex(clamped);
+  };
+
+  const jumpToParent = (row: TreeRow | undefined) => {
+    if (!row) return false;
+    const parent = parentRowPath(row.path);
+    if (!parent) return false;
+    const idx = rows.findIndex((r) => r.path === parent);
+    if (idx < 0) return false;
+    setSelection(selectSingle(parent));
+    virtualizer.scrollToIndex(idx);
+    return true;
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (editing) return;
-    const index = rows.findIndex((r) => r.path === selected);
-    const row = rows[index];
-    const move = (to: number) => {
-      const next = rows[Math.max(0, Math.min(rows.length - 1, to))];
-      if (next) {
-        setSelected(next.path);
-        virtualizer.scrollToIndex(rows.indexOf(next));
+    const mod = event.metaKey || event.ctrlKey;
+    const key = event.key;
+    const lower = key.toLowerCase();
+
+    const currentFocusPath = selection.focused ?? (activePath && rowMap.has(activePath) ? activePath : rows[0]?.path ?? null);
+    const index = currentFocusPath ? rows.findIndex((r) => r.path === currentFocusPath) : -1;
+    const row = index >= 0 ? rows[index] : undefined;
+
+    // 1. Escape: close menu, clear clipboard cut, or collapse multi-selection to single focus.
+    if (key === 'Escape') {
+      if (menu) setMenu(null);
+      else if (clipboard) setClipboard(null);
+      else if (selection.selected.size > 1 && currentFocusPath) setSelection(selectSingle(currentFocusPath));
+      else return;
+      event.preventDefault();
+      return;
+    }
+
+    // 2. macOS Cmd+Up (Go to Enclosing Folder) & Cmd+Down / Mod+O (Open / Dive In)
+    if (event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && key === 'ArrowUp') {
+      if (!jumpToParent(row) && rows.length > 0) applyStep(0, false);
+      event.preventDefault();
+      return;
+    }
+    if ((event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && key === 'ArrowDown') || (mod && !event.shiftKey && !event.altKey && lower === 'o')) {
+      if (!row) return;
+      const selectedFiles = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'file');
+      if (selectedFiles.length > 1) {
+        for (const f of selectedFiles) onOpenInNewTab(f);
+      } else if (row.kind === 'dir') {
+        if (!row.expanded) tree.toggle(row.path);
+        else if (rows[index + 1] && wsDirname(rows[index + 1]!.path) === row.path) applyStep(index + 1, false);
+      } else {
+        onOpen(row.path);
       }
-    };
-    if (event.key === 'ArrowDown') move(index + 1);
-    else if (event.key === 'ArrowUp') move(index - 1);
-    else if (!row) return;
-    else if (event.key === 'Enter') activate(row);
-    else if (event.key === 'F2') setEditing({ mode: 'rename', path: row.path, name: row.name });
-    else if (event.key === 'Delete') run({ type: 'trash', path: row.path });
-    else if (event.key === 'ArrowRight' && row.kind === 'dir' && !row.expanded) tree.toggle(row.path);
-    else if (event.key === 'ArrowLeft' && row.kind === 'dir' && row.expanded) tree.toggle(row.path);
-    else return;
-    event.preventDefault();
+      event.preventDefault();
+      return;
+    }
+
+    // 3. Vertical navigation & Shift range extension
+    if (key === 'ArrowDown' && !mod && !event.altKey) {
+      applyStep(index < 0 ? 0 : index + 1, event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+    if (key === 'ArrowUp' && !mod && !event.altKey) {
+      applyStep(index <= 0 ? 0 : index - 1, event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+    if (key === 'Home' && !mod) {
+      applyStep(0, event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+    if (key === 'End' && !mod) {
+      applyStep(rows.length - 1, event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+    if ((key === 'PageDown' || key === 'PageUp') && !mod) {
+      const pageRows = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? rowHeight * 10) / Math.max(1, rowHeight)) - 1);
+      applyStep((index < 0 ? 0 : index) + (key === 'PageDown' ? pageRows : -pageRows), event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+
+    // 4. Horizontal folder structure control (ArrowRight / ArrowLeft, plus Option/Alt subtree expand/collapse)
+    if (key === 'ArrowRight' && !mod && !event.shiftKey) {
+      if (!row) return;
+      if (event.altKey) {
+        const dirs = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'dir');
+        const targets = dirs.length > 0 ? dirs : row.kind === 'dir' ? [row.path] : [];
+        for (const d of targets) tree.expandSubtree?.(d, true);
+      } else if (row.kind === 'dir') {
+        if (!row.expanded) tree.toggle(row.path);
+        else if (rows[index + 1] && wsIsWithin(rows[index + 1]!.path, row.path, caseInsensitive)) applyStep(index + 1, false);
+      }
+      event.preventDefault();
+      return;
+    }
+    if (key === 'ArrowLeft' && !mod && !event.shiftKey) {
+      if (!row) return;
+      if (event.altKey) {
+        const dirs = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'dir');
+        if (dirs.length > 0) for (const d of dirs) tree.expandSubtree?.(d, false);
+        else if (row.kind === 'dir') tree.expandSubtree?.(row.path, false);
+        else tree.expandSubtree?.(parentRowPath(row.path) ?? ROOT, false);
+      } else {
+        const expandedDirs = [...selection.selected].filter((p) => {
+          const r = rowMap.get(p);
+          return r?.kind === 'dir' && r.expanded;
+        });
+        if (expandedDirs.length > 1) {
+          for (const d of expandedDirs) tree.toggle(d);
+        } else if (row.kind === 'dir' && row.expanded) {
+          tree.toggle(row.path);
+        } else {
+          jumpToParent(row);
+        }
+      }
+      event.preventDefault();
+      return;
+    }
+
+    // 5. Select All (Cmd+A / Ctrl+A)
+    if (mod && !event.shiftKey && !event.altKey && lower === 'a') {
+      setSelection(selectAllRows(rows, currentFocusPath));
+      event.preventDefault();
+      return;
+    }
+
+    // 6. New File (Mod+N) & macOS Finder New Folder (Mod+Shift+N)
+    if (mod && !event.altKey && lower === 'n') {
+      const parent = folderFor(row ?? null);
+      if (parent && rowMap.get(parent)?.expanded === false) tree.toggle(parent);
+      setEditing({ mode: event.shiftKey ? 'createFolder' : 'createFile', parent });
+      event.preventDefault();
+      return;
+    }
+
+    // 7. Copy (Mod+C), Cut (Mod+X), Paste (Mod+V), Duplicate (Mod+D)
+    if (mod && !event.shiftKey && !event.altKey && lower === 'c') {
+      copyOrCut('copy', row ?? null);
+      event.preventDefault();
+      return;
+    }
+    if (mod && !event.shiftKey && !event.altKey && lower === 'x') {
+      copyOrCut('cut', row ?? null);
+      event.preventDefault();
+      return;
+    }
+    if (mod && !event.shiftKey && !event.altKey && lower === 'v') {
+      pasteInto(folderFor(row ?? null));
+      event.preventDefault();
+      return;
+    }
+    if (mod && !event.shiftKey && !event.altKey && lower === 'd') {
+      duplicateSelected(row ?? null);
+      event.preventDefault();
+      return;
+    }
+
+    // 7b. Workspace operation Undo (Mod+Z) & Redo (Mod+Shift+Z / Ctrl+Y)
+    if (mod && !event.shiftKey && !event.altKey && lower === 'z' && onUndoOperation) {
+      onUndoOperation();
+      event.preventDefault();
+      return;
+    }
+    if (((mod && event.shiftKey && !event.altKey && lower === 'z') || (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && lower === 'y')) && onRedoOperation) {
+      onRedoOperation();
+      event.preventDefault();
+      return;
+    }
+
+    if (!row) return;
+
+    // 8. Move to Trash: macOS Cmd+Backspace, Cmd+Delete, or Forward Delete
+    if ((mod && key === 'Backspace') || key === 'Delete') {
+      trashSelected(row);
+      event.preventDefault();
+      return;
+    }
+
+    // 9. Rename: F2, Shift+Enter, or Mod+Shift+R
+    if (key === 'F2' || (key === 'Enter' && event.shiftKey && !mod) || (mod && event.shiftKey && lower === 'r')) {
+      setEditing({ mode: 'rename', path: row.path, name: row.name });
+      event.preventDefault();
+      return;
+    }
+
+    // 10. Open / Activate: Enter (or Mod+Enter for New Tab) & Space (preview keeping tree focus)
+    if (key === 'Enter' && !event.shiftKey) {
+      const selectedFiles = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'file');
+      if (mod) {
+        const filesToOpen = selectedFiles.length > 0 ? selectedFiles : row.kind === 'file' ? [row.path] : [];
+        for (const f of filesToOpen) onOpenInNewTab(f);
+      } else if (selectedFiles.length > 1) {
+        for (const f of selectedFiles) onOpenInNewTab(f);
+      } else {
+        activateRow(row, false);
+      }
+      event.preventDefault();
+      return;
+    }
+    if (key === ' ' && !mod && !event.shiftKey && !event.altKey) {
+      activateRow(row, true);
+      event.preventDefault();
+      return;
+    }
+
+    // 11. Type-ahead filename search
+    if (!mod && !event.altKey && key.length === 1 && /\S/.test(key)) {
+      const now = performance.now();
+      const prev = typeAheadRef.current;
+      const query = now - prev.at < behavior('treeDoubleClickMs') ? `${prev.query}${key}` : key;
+      typeAheadRef.current = { query, at: now };
+      const matchIdx = findRowByPrefix(rows, query, query.length === 1 ? index + 1 : Math.max(0, index));
+      if (matchIdx >= 0) {
+        const hit = rows[matchIdx]!;
+        setSelection(selectSingle(hit.path));
+        virtualizer.scrollToIndex(matchIdx);
+      }
+      event.preventDefault();
+    }
+  };
+
+  const onRowClick = (e: MouseEvent, row: TreeRow) => {
+    if (ctrlHandledRef.current) {
+      ctrlHandledRef.current = false;
+      return;
+    }
+    if (e.shiftKey) {
+      e.preventDefault();
+      setSelection((cur) => selectRangeTo(rows, cur, row.path, e.metaKey || e.ctrlKey, activePath));
+      scrollToPath(row.path);
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) {
+      e.preventDefault();
+      setSelection((cur) => toggleItemSelection(cur, row.path));
+      return;
+    }
+    if (e.detail <= 1) activateRow(row, false);
+  };
+
+  const draggedPathsFrom = (event: DragEvent): WsPath[] => {
+    const multi = event.dataTransfer.getData(MULTI_DRAG_TYPE);
+    if (multi) {
+      const list = multi.split('\n').filter(Boolean) as WsPath[];
+      if (list.length > 0) return list;
+    }
+    const single = event.dataTransfer.getData(DRAG_TYPE) as WsPath;
+    return single ? [single] : [];
   };
 
   const drop = (event: DragEvent, target: WsPath) => {
-    const from = event.dataTransfer.getData(DRAG_TYPE) as WsPath;
+    setDropTarget(null);
+    const paths = topLevelPaths(draggedPathsFrom(event), rows, caseInsensitive);
+    if (paths.length === 0) return;
     event.preventDefault();
-    if (from && from !== target && wsDirname(from) !== target && !target.startsWith(`${from}/`)) run({ type: 'move', path: from, newParent: target });
+    const moves: TreeCommand[] = [];
+    for (const from of paths) {
+      if (from && from !== target && wsDirname(from) !== target && !wsIsWithin(target, from, caseInsensitive)) {
+        moves.push({ type: 'move', path: from, newParent: target });
+      }
+    }
+    void runSequential(moves);
   };
 
   const submit = (value: string) => {
     const name = value.trim();
     const e = editing;
     setEditing(null);
+    scrollRef.current?.focus({ preventScroll: true });
     if (!e || !name || /[\\/]/.test(name)) return;
     if (e.mode === 'rename') {
       if (name !== e.name) run({ type: 'rename', path: e.path, newName: name });
-    } else run({ type: e.mode, parent: e.parent, name });
+    } else {
+      run({ type: e.mode, parent: e.parent, name });
+    }
   };
 
-  const menuItems = (row: TreeRow | null) => [
-    { label: 'New File', run: () => setEditing({ mode: 'createFile', parent: folderFor(row) }) },
-    { label: 'New Folder', run: () => setEditing({ mode: 'createFolder', parent: folderFor(row) }) },
-    ...(row?.kind === 'file' ? [{ label: 'Open in New Tab', run: () => onOpenInNewTab(row.path) }] : []),
-    ...(row
-      ? [
-          { label: 'Rename', run: () => setEditing({ mode: 'rename', path: row.path, name: row.name }) },
-          { label: 'Duplicate', run: () => run({ type: 'duplicate', path: row.path }) },
-          { label: 'Move to Trash', run: () => run({ type: 'trash', path: row.path }) },
-        ]
-      : []),
-    ...(extraItems?.(row) ?? []),
-  ];
+  const menuItems = (row: TreeRow | null) => {
+    const targets = actionablePaths(row);
+    const multiCount = targets.length;
+    const selectedFiles = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'file');
+
+    return [
+      { label: 'New File', hint: '⌘N', run: () => setEditing({ mode: 'createFile', parent: folderFor(row) }) },
+      { label: 'New Folder', hint: '⇧⌘N', run: () => setEditing({ mode: 'createFolder', parent: folderFor(row) }) },
+      ...(multiCount > 1 && selectedFiles.length > 1
+        ? [{ label: `Open ${selectedFiles.length} Files in Tabs`, hint: '⌘↩', run: () => selectedFiles.forEach((p) => onOpenInNewTab(p)) }]
+        : row?.kind === 'file'
+          ? [{ label: 'Open in New Tab', hint: '⌘↩', run: () => onOpenInNewTab(row.path) }]
+          : []),
+      ...(row && multiCount <= 1
+        ? [{ label: 'Rename', hint: 'F2 / ⇧↩', run: () => setEditing({ mode: 'rename', path: row.path, name: row.name }) }]
+        : []),
+      ...(multiCount > 0
+        ? [
+            { label: multiCount > 1 ? `Duplicate ${multiCount} Items` : 'Duplicate', hint: '⌘D', run: () => duplicateSelected(row) },
+            { label: multiCount > 1 ? `Copy ${multiCount} Items` : 'Copy', hint: '⌘C', run: () => copyOrCut('copy', row) },
+            { label: multiCount > 1 ? `Cut ${multiCount} Items` : 'Cut', hint: '⌘X', run: () => copyOrCut('cut', row) },
+          ]
+        : []),
+      ...(clipboard
+        ? [{ label: `Paste ${clipboard.paths.length} ${clipboard.paths.length === 1 ? 'Item' : 'Items'} Here`, hint: '⌘V', run: () => pasteInto(folderFor(row)) }]
+        : []),
+      ...(multiCount > 0
+        ? [{ label: multiCount > 1 ? `Move ${multiCount} Items to Trash` : 'Move to Trash', hint: '⌘⌫', run: () => trashSelected(row) }]
+        : []),
+      ...(extraItems?.(row, targets) ?? []).map((it) => ({ ...it, hint: undefined as string | undefined })),
+    ];
+  };
+
+  const cutSet = useMemo(() => new Set(clipboard?.mode === 'cut' ? clipboard.paths : []), [clipboard]);
 
   return (
     <div className="file-tree" data-testid="file-tree" data-ready={rows.length > 0 ? 'true' : 'false'}>
+      {selection.selected.size > 1 && (
+        <div className="file-tree__selection-bar">
+          <span>{`${selection.selected.size} selected`}</span>
+          <button type="button" className="file-tree__bar-btn" onClick={() => setSelection(selection.focused ? selectSingle(selection.focused) : EMPTY_SELECTION)}>
+            Clear
+          </button>
+        </div>
+      )}
       {editing && editing.mode !== 'rename' && (
         <div className="file-tree__create">
-          <span className="file-tree__create-label">{editing.mode === 'createFile' ? 'New file' : 'New folder'} in {editing.parent || 'workspace'}</span>
+          <span className="file-tree__create-label">
+            {editing.mode === 'createFile' ? 'New file' : 'New folder'} in {editing.parent || 'workspace'}
+          </span>
           <NameInput initial="" onDone={submit} />
         </div>
       )}
@@ -125,45 +554,118 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
       <div
         ref={scrollRef}
         className="file-tree__scroll"
+        role="tree"
+        aria-multiselectable="true"
         tabIndex={0}
+        onFocus={onFocus}
         onKeyDown={onKeyDown}
+        onCopy={(e: ClipboardEvent) => {
+          if (editing) return;
+          e.preventDefault();
+          copyOrCut('copy', focusedRow);
+        }}
+        onCut={(e: ClipboardEvent) => {
+          if (editing) return;
+          e.preventDefault();
+          copyOrCut('cut', focusedRow);
+        }}
+        onPaste={(e: ClipboardEvent) => {
+          if (editing || !clipboard) return;
+          e.preventDefault();
+          pasteInto(folderFor(focusedRow));
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY, row: null });
         }}
-        onDragOver={(e) => e.preventDefault()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDropTarget(ROOT);
+        }}
+        onDragLeave={(e) => {
+          if (!scrollRef.current?.contains(e.relatedTarget as Node | null)) setDropTarget(null);
+        }}
         onDrop={(e) => drop(e, ROOT)}
       >
         <div className="file-tree__rows" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((item) => {
             const row = rows[item.index]!;
             const isEditing = editing?.mode === 'rename' && editing.path === row.path;
-            const classes = ['file-tree__row', row.path === activePath && 'is-active', row.path === selected && 'is-selected'].filter(Boolean).join(' ');
+            const isSelected = selection.selected.has(row.path);
+            const isFocused = selection.focused === row.path;
+            const isCut = cutSet.has(row.path);
+            const isDropDir = dropTarget === row.path && row.kind === 'dir';
+            const classes = [
+              'file-tree__row',
+              row.path === activePath && 'is-active',
+              isSelected && 'is-selected',
+              isFocused && 'is-focused',
+              isCut && 'is-cut',
+              isDropDir && 'is-drop-target',
+            ]
+              .filter(Boolean)
+              .join(' ');
             return (
               <div
                 key={row.path}
+                role="treeitem"
+                aria-selected={isSelected}
+                aria-expanded={row.kind === 'dir' ? row.expanded : undefined}
                 className={classes}
                 style={{ top: item.start, height: rowHeight, ['--depth' as string]: row.depth }}
                 data-path={row.path}
                 draggable={!isEditing}
-                onDragStart={(e) => e.dataTransfer.setData(DRAG_TYPE, row.path)}
-                onDragOver={(e) => row.kind === 'dir' && e.preventDefault()}
+                onDragStart={(e) => {
+                  const bundle = selection.selected.has(row.path) ? [...selection.selected] : [row.path];
+                  if (!selection.selected.has(row.path)) setSelection(selectSingle(row.path));
+                  e.dataTransfer.setData(DRAG_TYPE, row.path);
+                  e.dataTransfer.setData(MULTI_DRAG_TYPE, bundle.join('\n'));
+                }}
+                onDragOver={(e) => {
+                  if (row.kind !== 'dir') return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropTarget(row.path);
+                }}
                 onDrop={(e) => {
                   if (row.kind !== 'dir') return;
                   e.stopPropagation();
                   drop(e, row.path);
                 }}
-                // The second click of a double-click is the double-click's, not another open.
-                onClick={(e) => e.detail <= 1 && activate(row)}
-                onDoubleClick={() => row.kind === 'file' && onOpenInNewTab(row.path)}
+                onClick={(e) => onRowClick(e, row)}
+                onDoubleClick={(e) => {
+                  if (e.shiftKey || e.metaKey || e.ctrlKey) return;
+                  if (row.kind === 'file') onOpenInNewTab(row.path);
+                }}
                 onContextMenu={(e) => {
+                  // On macOS, Control + primary click fires contextmenu: treat it as Ctrl-toggle selection!
+                  if (e.ctrlKey && !e.metaKey) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    ctrlHandledRef.current = true;
+                    setSelection((cur) => toggleItemSelection(cur, row.path));
+                    scrollRef.current?.focus({ preventScroll: true });
+                    queueMicrotask(() => {
+                      ctrlHandledRef.current = false;
+                    });
+                    return;
+                  }
                   e.preventDefault();
                   e.stopPropagation();
-                  setSelected(row.path);
+                  if (!selection.selected.has(row.path)) setSelection(selectSingle(row.path));
+                  else setSelection((cur) => ({ ...cur, focused: row.path }));
                   setMenu({ x: e.clientX, y: e.clientY, row });
                 }}
               >
-                <span className={`file-tree__twisty ${row.kind === 'dir' ? (row.expanded ? 'is-open' : 'is-closed') : ''}`} />
+                <span
+                  className={`file-tree__twisty ${row.kind === 'dir' ? (row.expanded ? 'is-open' : 'is-closed') : ''}`}
+                  onClick={(e) => {
+                    if (row.kind !== 'dir' || e.shiftKey || e.metaKey || e.ctrlKey) return;
+                    e.stopPropagation();
+                    setSelection((cur) => (cur.selected.has(row.path) ? { ...cur, focused: row.path } : selectSingle(row.path)));
+                    tree.toggle(row.path);
+                  }}
+                />
                 {isEditing ? <NameInput initial={editing.name} onDone={submit} /> : <span className="file-tree__name">{row.name}</span>}
               </div>
             );
@@ -181,7 +683,8 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
                 item.run();
               }}
             >
-              {item.label}
+              <span>{item.label}</span>
+              {item.hint && <span className="file-tree__menu-hint">{item.hint}</span>}
             </li>
           ))}
         </ul>

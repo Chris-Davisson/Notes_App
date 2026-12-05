@@ -203,4 +203,24 @@ describe('canvas-document', () => {
     expect(doc.snapshot()).toMatchObject({ status: 'ready', readOnly: true });
     expect(doc.apply({ type: 'move', positions: { a: { x: 1, y: 1 } } })).toBe(false);
   });
+
+  it('styles nodes and edges, reorders cards above groups, and undoes back to exact JSON', async () => {
+    const { doc, disk, save } = await open(HAND);
+    docs.push(doc);
+    expect(doc.apply({ type: 'style', nodeIds: ['a'], edgeIds: ['e1'], patch: { color: '5', 'x-line': 'animated', 'x-curve': 'step' } })).toBe(true);
+    expect(doc.snapshot().data.nodes.find((n) => n.id === 'a')).toMatchObject({ color: '5' });
+    expect(doc.snapshot().data.edges[0]).toMatchObject({ color: '5', 'x-line': 'animated', 'x-curve': 'step' });
+
+    // Move 'a' to front (after 'b' and 'g'), then back (still after any leading groups).
+    expect(doc.apply({ type: 'reorder', nodeIds: ['a'], order: 'front' })).toBe(true);
+    expect(doc.snapshot().data.nodes.map((n) => n.id)).toEqual(['b', 'g', 'a']);
+
+    // Clear color via undefined
+    expect(doc.apply({ type: 'style', nodeIds: ['a'], patch: { color: undefined } })).toBe(true);
+    expect('color' in doc.snapshot().data.nodes.find((n) => n.id === 'a')!).toBe(false);
+
+    while (doc.undo());
+    await save();
+    expect(JSON.parse(disk())).toEqual(JSON.parse(HAND));
+  });
 });

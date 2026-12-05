@@ -6,6 +6,8 @@ import type { EntryKind, Unsubscribe, WsPath } from './paths';
  */
 /** Drag-and-drop data type a tree row carries: its WsPath. A board drops it as a file card. */
 export const TREE_DRAG_TYPE = 'application/x-notes-path';
+/** Multi-selection drag payload: newline-separated WsPaths when dragging several selected rows. */
+export const TREE_MULTI_DRAG_TYPE = 'application/x-notes-paths';
 
 export interface TreeRow {
   path: WsPath;
@@ -20,6 +22,7 @@ export type TreeCommand =
   | { type: 'createFolder'; parent: WsPath; name: string }
   | { type: 'rename'; path: WsPath; newName: string }
   | { type: 'move'; path: WsPath; newParent: WsPath }
+  | { type: 'copyInto'; path: WsPath; targetDir: WsPath }
   | { type: 'duplicate'; path: WsPath }
   | { type: 'trash'; path: WsPath };
 
@@ -27,6 +30,8 @@ export interface FileTree {
   /** Visible rows only; folders are collapsed by default. */
   rows(): readonly TreeRow[];
   toggle(path: WsPath): void;
+  /** Expands or collapses a folder and every nested subfolder beneath it (`path === ''` targets the whole workspace). */
+  expandSubtree?(path: WsPath, open: boolean): void;
   reveal(path: WsPath): void;
   run(command: TreeCommand): Promise<void>;
   subscribe(listener: () => void): Unsubscribe;

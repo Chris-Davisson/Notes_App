@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import { TreeModel } from './model';
+import {
+  EMPTY_SELECTION,
+  findRowByPrefix,
+  parentRowPath,
+  reconcileSelection,
+  selectAllRows,
+  selectRangeTo,
+  selectSingle,
+  stepSelection,
+  toggleItemSelection,
+  topLevelPaths,
+} from './selection';
 
 const file = (path: string): FileStat => ({ path: path as WsPath, kind: 'file', size: 1, mtimeMs: 1 });
 const dir = (path: string): FileStat => ({ path: path as WsPath, kind: 'dir', size: 0, mtimeMs: 1 });
@@ -58,5 +70,81 @@ describe('file-tree model', () => {
     m.toggle('d5' as WsPath);
     expect(m.rows()).toHaveLength(200);
     expect(performance.now() - t).toBeLessThan(200);
+  });
+
+  it('expands and collapses entire folder subtrees recursively', () => {
+    const m = new TreeModel(false);
+    m.setEntries([dir('docs'), dir('docs/api'), dir('docs/api/v2'), file('docs/api/v2/spec.md'), dir('other'), file('other/a.md')]);
+    m.setSubtreeExpanded('docs' as WsPath, true);
+    expect(names(m)).toEqual(['docs', '  api', '    v2', '      spec.md', 'other']);
+    m.setSubtreeExpanded('docs' as WsPath, false);
+    expect(names(m)).toEqual(['docs', 'other']);
+  });
+});
+
+describe('file-tree multi-selection and keyboard navigation', () => {
+  const buildSampleRows = () => {
+    const m = new TreeModel(true);
+    m.setEntries([dir('alpha'), file('alpha/one.md'), file('alpha/two.md'), dir('beta'), file('gamma.md'), file('zeta.md')]);
+    m.toggle('alpha' as WsPath);
+    return m.rows();
+  };
+
+  it('supports Shift range selection, Cmd/Ctrl toggle selection, and Select All', () => {
+    const rows = buildSampleRows();
+    // Plain focus on alpha/one.md, then Shift-select down to gamma.md
+    let sel = selectSingle('alpha/one.md' as WsPath);
+    sel = selectRangeTo(rows, sel, 'gamma.md' as WsPath);
+    expect([...sel.selected]).toEqual(['alpha/one.md', 'alpha/two.md', 'beta', 'gamma.md']);
+    expect(sel.focused).toBe('gamma.md');
+    expect(sel.anchor).toBe('alpha/one.md');
+
+    // Cmd/Ctrl toggle off beta and toggle on zeta.md
+    sel = toggleItemSelection(sel, 'beta' as WsPath);
+    expect(sel.selected.has('beta' as WsPath)).toBe(false);
+    sel = toggleItemSelection(sel, 'zeta.md' as WsPath);
+    expect(sel.selected.has('zeta.md' as WsPath)).toBe(true);
+
+    // Select all
+    const all = selectAllRows(rows, sel.focused);
+    expect(all.selected.size).toBe(rows.length);
+  });
+
+  it('steps focus and extends/shrinks contiguous Shift+Arrow ranges', () => {
+    const rows = buildSampleRows();
+    let sel = stepSelection(rows, EMPTY_SELECTION, 1, false);
+    expect(sel.focused).toBe('alpha/one.md');
+    expect([...sel.selected]).toEqual(['alpha/one.md']);
+
+    // Shift+ArrowDown twice
+    sel = stepSelection(rows, sel, 2, true);
+    sel = stepSelection(rows, sel, 3, true);
+    expect([...sel.selected]).toEqual(['alpha/one.md', 'alpha/two.md', 'beta']);
+
+    // Shift+ArrowUp shrinks back
+    sel = stepSelection(rows, sel, 2, true);
+    expect([...sel.selected]).toEqual(['alpha/one.md', 'alpha/two.md']);
+  });
+
+  it('deduplicates nested selections for batch trash/move/copy and reconciles after deletes', () => {
+    const rows = buildSampleRows();
+    const picked: WsPath[] = ['alpha' as WsPath, 'alpha/one.md' as WsPath, 'alpha/two.md' as WsPath, 'gamma.md' as WsPath];
+    expect(topLevelPaths(picked, rows, true)).toEqual(['alpha', 'gamma.md']);
+
+    // After deleting gamma.md, focus falls onto the surviving neighbour at its index (zeta.md)
+    const before = selectSingle('gamma.md' as WsPath);
+    const afterRows = rows.filter((r) => r.path !== 'gamma.md');
+    const reconciled = reconcileSelection(afterRows, before, rows);
+    expect(reconciled.focused).toBe('zeta.md');
+    expect([...reconciled.selected]).toEqual(['zeta.md']);
+  });
+
+  it('resolves parent folder paths and wraps type-ahead prefix search', () => {
+    const rows = buildSampleRows();
+    expect(parentRowPath('alpha/one.md' as WsPath)).toBe('alpha');
+    expect(parentRowPath('gamma.md' as WsPath)).toBeNull();
+
+    expect(findRowByPrefix(rows, 'ga', 0)).toBe(4);
+    expect(findRowByPrefix(rows, 'al', 3)).toBe(0);
   });
 });

@@ -7,13 +7,16 @@ export { parseBinding } from '../../shared/keymap';
  * Block: command-palette (renderer). One registry for every command; hotkeys
  * from the keymap (`config/behavior.json#keymap`, Phase 3 decision 6).
  */
-export function createCommandRegistry(keymap: Readonly<Record<string, string>>, mac: boolean): CommandRegistry {
+export function createCommandRegistry(initialKeymap: Readonly<Record<string, string>>, mac: boolean): CommandRegistry {
   const commands = new Map<string, Command>();
   const listeners = new Set<() => void>();
-  const bindings = Object.entries(keymap).flatMap(([id, text]) => {
-    const b = parseBinding(text);
-    return b ? [{ id, b }] : [];
-  });
+  let keymap: Readonly<Record<string, string>> = initialKeymap;
+  const compile = (km: Readonly<Record<string, string>>) =>
+    Object.entries(km).flatMap(([id, text]) => {
+      const b = parseBinding(text);
+      return b ? [{ id, b }] : [];
+    });
+  let bindings = compile(keymap);
   const notify = () => listeners.forEach((l) => l());
   const enabled = (c: Command) => c.enabled?.() ?? true;
 
@@ -27,6 +30,7 @@ export function createCommandRegistry(keymap: Readonly<Record<string, string>>, 
       };
     },
     list: () => [...commands.values()].filter(enabled),
+    listAll: () => [...commands.values()],
     run(id) {
       const c = commands.get(id);
       if (!c || !enabled(c)) return false;
@@ -36,6 +40,11 @@ export function createCommandRegistry(keymap: Readonly<Record<string, string>>, 
     bindingOf(id) {
       const text = keymap[id];
       return text && mac ? text.replace(/Mod/g, '⌘') : text?.replace(/Mod/g, 'Ctrl');
+    },
+    setKeymap(next) {
+      keymap = next;
+      bindings = compile(next);
+      notify();
     },
     dispatch(event) {
       for (const { id, b } of bindings) {

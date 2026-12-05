@@ -100,7 +100,11 @@ export type CanvasCommand =
   /** A group node, inserted under every other node. */
   | { type: 'group'; group: CanvasGroupNode }
   /** Swaps a node for another with the same id, keeping its place in the file and its edges (Extract to Note File, Locate). */
-  | { type: 'replace'; node: CanvasNode };
+  | { type: 'replace'; node: CanvasNode }
+  /** Patches visual/semantic fields (`color`, `fromEnd`, `toEnd`, `x-line`, `x-curve`, `x-locked`) on nodes or edges; `undefined` deletes a field. */
+  | { type: 'style'; nodeIds?: string[]; edgeIds?: string[]; patch: Record<string, string | boolean | undefined> }
+  /** Brings cards to the front or sends them to the back (above groups) in paint order. */
+  | { type: 'reorder'; nodeIds: string[]; order: 'front' | 'back' };
 
 export type CanvasDocumentStatus = 'loading' | 'ready' | 'invalid' | 'error';
 

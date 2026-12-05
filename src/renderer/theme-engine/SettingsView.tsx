@@ -1,6 +1,9 @@
-import { useContext, useEffect, useState, useSyncExternalStore } from 'react';
-import { AUTO_UPDATE_LINKS_KEY } from '../../contracts/app';
-import { behavior } from '../../shared/config';
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { AUTO_UPDATE_LINKS_KEY, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
+import type { CommandRegistry } from '../../contracts/command-palette';
+import type { WsPath } from '../../contracts/paths';
+import type { CustomTheme } from '../../contracts/theme-engine';
+import { behavior, getConfig } from '../../shared/config';
 import { api } from '../ipc';
 import { ThemeContext } from './context';
 import './theme-engine.css';
@@ -8,33 +11,211 @@ import './theme-engine.css';
 const SCALE_STEP = 0.05;
 const noSubscribe = () => () => {};
 
+const EDITABLE_COLOR_KEYS: readonly { key: string; label: string }[] = [
+  { key: 'bg', label: 'App Background' },
+  { key: 'surface', label: 'Surface / Sidebar' },
+  { key: 'surface-raised', label: 'Raised Surface' },
+  { key: 'border', label: 'Border' },
+  { key: 'text', label: 'Primary Text' },
+  { key: 'text-muted', label: 'Muted Text' },
+  { key: 'accent', label: 'Primary Accent' },
+  { key: 'accent-strong', label: 'Strong Accent' },
+  { key: 'canvas-bg', label: 'Canvas Background' },
+  { key: 'card-bg', label: 'Card Background' },
+  { key: 'edge', label: 'Connector Edge' },
+  { key: 'danger', label: 'Danger' },
+  { key: 'warning', label: 'Warning' },
+  { key: 'success', label: 'Success' },
+];
+
+function formatRecordedBinding(e: ReactKeyboardEvent, mac: boolean): string | null {
+  const ignore = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+  if (ignore.has(e.key)) return null;
+  const parts: string[] = [];
+  if (mac ? e.metaKey : e.ctrlKey) parts.push('Mod');
+  if (mac && e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (parts.length === 0) return null;
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  parts.push(key);
+  return parts.join('+');
+}
+
+const isHex6 = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
+
 /**
- * The Settings tab (Phase 3 decision 5): theme, typography, and the
- * workspace's Always update links switch. Theme and typography are app-wide.
+ * The Settings & Self-Customization Studio (Phase 3 decision 5, expanded):
+ * visual theme gallery, live custom theme editor, typography, interactive
+ * shortcut recorder, and live self-hosting / self-rebuild controls.
  */
-export function SettingsView({ workspaceId }: { workspaceId: string }) {
+export function SettingsView({
+  workspaceId,
+  registry,
+  onOpenFile,
+  onRefreshTree,
+}: {
+  workspaceId: string;
+  registry?: CommandRegistry;
+  onOpenFile?(path: WsPath): void;
+  onRefreshTree?(): Promise<void>;
+}) {
   const engine = useContext(ThemeContext);
   const subscribe = engine?.subscribe ?? noSubscribe;
   const settings = useSyncExternalStore(subscribe, () => engine?.settings() ?? null);
   const themes = useSyncExternalStore(subscribe, () => engine?.themes() ?? null);
+
   const [links, setLinks] = useState<boolean | null>(null);
+  const [selfStatus, setSelfStatus] = useState<SelfStatus | null>(null);
+  const [buildBusy, setBuildBusy] = useState<'check' | 'build' | null>(null);
+  const [buildResult, setBuildResult] = useState<SelfBuildResult | null>(null);
+  const [recordingCmd, setRecordingCmd] = useState<string | null>(null);
+  const [editingTheme, setEditingTheme] = useState<CustomTheme | null>(null);
+
   useEffect(() => {
     let live = true;
     void api.invoke('appState:get', workspaceId, AUTO_UPDATE_LINKS_KEY).then((v) => live && setLinks(v === true));
+    void api.invoke('app:selfStatus').then((s) => live && setSelfStatus(s)).catch(() => {});
     return () => {
       live = false;
     };
   }, [workspaceId]);
+
+  const tokensCfg = getConfig().tokens;
+  const defaultKeymap = behavior('keymap');
+  const mac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
+
+  const activeCustom = useMemo(
+    () => themes?.customs.find((c) => c.id === settings?.theme) ?? null,
+    [themes, settings?.theme],
+  );
+
+  useEffect(() => {
+    if (activeCustom) setEditingTheme(activeCustom);
+  }, [activeCustom]);
+
   if (!engine || !settings || !themes) return null;
   const [min, max] = behavior('fontScaleRange');
   const t = settings.typography;
 
+  const startNewCustomTheme = async () => {
+    const basePreset = tokensCfg.themes[settings.theme] ? settings.theme : activeCustom?.base ?? tokensCfg.defaultTheme;
+    const slug = `custom-${themes.customs.length + 1}`;
+    const created: CustomTheme = {
+      id: slug,
+      name: `Custom Theme ${themes.customs.length + 1}`,
+      base: basePreset,
+      tokens: { color: {} },
+    };
+    if (engine.saveTheme) {
+      await engine.saveTheme(created);
+      await engine.set({ theme: slug });
+      setEditingTheme(created);
+    }
+  };
+
+  const updateCustomColor = async (colorKey: string, value: string) => {
+    if (!editingTheme || !engine.saveTheme) return;
+    const nextColors = { ...(editingTheme.tokens.color ?? {}), [colorKey]: value };
+    const next: CustomTheme = { ...editingTheme, tokens: { ...editingTheme.tokens, color: nextColors } };
+    setEditingTheme(next);
+    await engine.saveTheme(next);
+  };
+
+  const deleteActiveCustom = async () => {
+    if (!editingTheme || !engine.deleteTheme) return;
+    const id = editingTheme.id;
+    setEditingTheme(null);
+    await engine.deleteTheme(id);
+  };
+
+  const runSelfAction = async (mode: 'check' | 'build', reloadAfter = false) => {
+    setBuildBusy(mode);
+    setBuildResult(null);
+    try {
+      const res = await api.invoke('app:selfBuild', mode);
+      setBuildResult(res);
+      if (res.ok && reloadAfter) await api.invoke('app:reloadRenderer');
+    } finally {
+      setBuildBusy(null);
+    }
+  };
+
+  const generateArchBoard = async () => {
+    const target = 'ARCHITECTURE.canvas' as WsPath;
+    const res = await api.invoke('app:generateSelfCanvas', target);
+    if (res.ok) {
+      await onRefreshTree?.();
+      onOpenFile?.(target);
+    }
+  };
+
+  const allCommands = registry?.listAll?.() ?? registry?.list() ?? [];
+  const keyOverrides = settings.keymap ?? {};
+
   return (
     <div className="settings" data-testid="settings-view">
-      <section className="settings__section">
-        <h2 className="settings__heading">Theme</h2>
+      {/* 1. Self-Editing & Live App Studio */}
+      {selfStatus && (
+        <section className="settings__section settings__section--wide">
+          <div className="settings__banner-head">
+            <h2 className="settings__heading">Self-Editing & Live App Studio</h2>
+            {selfStatus.isSelfWorkspace && <span className="settings__pill">Self-Hosting Active</span>}
+          </div>
+          <p className="settings__note">
+            {`Runtime: ${selfStatus.blockCount} modular blocks · ${selfStatus.contractCount} contract files · ${selfStatus.themeCount} preset themes · Node ${selfStatus.nodeVersion} · Electron ${selfStatus.electronVersion}`}
+          </p>
+          <div className="settings__actions">
+            {selfStatus.available && !selfStatus.isSelfWorkspace && (
+              <button
+                type="button"
+                className="settings__btn settings__btn--primary"
+                onClick={() => void api.invoke('access:openSelfSource')}
+              >
+                {`Open App Source (${selfStatus.rootLabel || 'Notes_App'})`}
+              </button>
+            )}
+            <button type="button" className="settings__btn" onClick={() => void generateArchBoard()}>
+              Generate Live ARCHITECTURE.canvas
+            </button>
+            {selfStatus.available && (
+              <>
+                <button
+                  type="button"
+                  className="settings__btn"
+                  disabled={buildBusy !== null}
+                  onClick={() => void runSelfAction('check', false)}
+                >
+                  {buildBusy === 'check' ? 'Checking Types & Docs…' : 'Verify Self (Types + Docs)'}
+                </button>
+                <button
+                  type="button"
+                  className="settings__btn settings__btn--primary"
+                  disabled={buildBusy !== null}
+                  onClick={() => void runSelfAction('build', true)}
+                >
+                  {buildBusy === 'build' ? 'Building & Reloading…' : 'Rebuild Self & Hot-Reload UI'}
+                </button>
+              </>
+            )}
+          </div>
+          {buildResult && (
+            <div className={`settings__log${buildResult.ok ? ' is-ok' : ' is-err'}`}>
+              <div className="settings__log-head">
+                <strong>{buildResult.ok ? 'Self-Check / Build Succeeded' : 'Self-Check / Build Reported Issues'}</strong>
+                <span>{`${(buildResult.durationMs / 1000).toFixed(2)}s`}</span>
+              </div>
+              <pre>{buildResult.log}</pre>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* 2. Theme Gallery & Live Custom Theme Builder */}
+      <section className="settings__section settings__section--wide">
+        <h2 className="settings__heading">Theme & Visual Tokens</h2>
         <label className="settings__row">
-          <span>Theme</span>
+          <span>Active Theme</span>
           <select data-testid="settings-theme" value={settings.theme} onChange={(e) => void engine.set({ theme: e.target.value })}>
             {themes.presets.map((p) => (
               <option key={p} value={p}>
@@ -48,24 +229,162 @@ export function SettingsView({ workspaceId }: { workspaceId: string }) {
             ))}
           </select>
         </label>
-        <div className="settings__note">
-          Custom themes are JSON files in <code>{themes.folder}</code>: a <code>name</code>, a <code>base</code> preset, and <code>tokens</code> overriding entries of <code>config/tokens.json</code>.{' '}
-          <button type="button" className="settings__link" onClick={() => void engine.reloadThemes()}>
-            Reload themes
+
+        <div className="settings__theme-grid">
+          {themes.presets.map((p) => {
+            const palette = tokensCfg.themes[p]?.color ?? {};
+            return (
+              <button
+                key={p}
+                type="button"
+                className={`settings__theme-card${settings.theme === p ? ' is-active' : ''}`}
+                onClick={() => {
+                  setEditingTheme(null);
+                  void engine.set({ theme: p });
+                }}
+              >
+                <span className="settings__theme-name">{p[0]!.toUpperCase() + p.slice(1)}</span>
+                <span className="settings__theme-dots">
+                  {(['bg', 'surface-raised', 'accent', 'canvas-6'] as const).map((k) => (
+                    <span key={k} className="settings__dot" style={{ backgroundColor: String(palette[k] ?? '') }} />
+                  ))}
+                </span>
+              </button>
+            );
+          })}
+          {themes.customs.map((c) => {
+            const basePalette = tokensCfg.themes[c.base]?.color ?? {};
+            const merged = { ...basePalette, ...(c.tokens.color ?? {}) };
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`settings__theme-card${settings.theme === c.id ? ' is-active' : ''}`}
+                onClick={() => {
+                  setEditingTheme(c);
+                  void engine.set({ theme: c.id });
+                }}
+              >
+                <span className="settings__theme-name">{`★ ${c.name}`}</span>
+                <span className="settings__theme-dots">
+                  {(['bg', 'surface-raised', 'accent', 'canvas-6'] as const).map((k) => (
+                    <span key={k} className="settings__dot" style={{ backgroundColor: String(merged[k] ?? '') }} />
+                  ))}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="settings__actions">
+          <button type="button" className="settings__btn" onClick={() => void startNewCustomTheme()}>
+            + New Custom Theme from Active
           </button>
+          <button type="button" className="settings__btn" onClick={() => void engine.reloadThemes()}>
+            Reload Themes Folder
+          </button>
+          {editingTheme && (
+            <button type="button" className="settings__btn settings__btn--danger" onClick={() => void deleteActiveCustom()}>
+              {`Delete "${editingTheme.name}"`}
+            </button>
+          )}
+        </div>
+
+        {editingTheme && (
+          <div className="settings__studio-box">
+            <div className="settings__row">
+              <span>Theme Name</span>
+              <input
+                type="text"
+                value={editingTheme.name}
+                onChange={(e) => {
+                  const next = { ...editingTheme, name: e.target.value };
+                  setEditingTheme(next);
+                  void engine.saveTheme?.(next);
+                }}
+              />
+            </div>
+            <div className="settings__row">
+              <span>Base Preset</span>
+              <select
+                value={editingTheme.base}
+                onChange={(e) => {
+                  const next = { ...editingTheme, base: e.target.value };
+                  setEditingTheme(next);
+                  void engine.saveTheme?.(next);
+                }}
+              >
+                {themes.presets.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="settings__color-grid">
+              {EDITABLE_COLOR_KEYS.map(({ key, label }) => {
+                const baseVal = String(tokensCfg.themes[editingTheme.base]?.color?.[key] ?? '');
+                const curVal = String(editingTheme.tokens.color?.[key] ?? baseVal);
+                return (
+                  <label key={key} className="settings__color-item">
+                    <span>{label}</span>
+                    <div className="settings__color-inputs">
+                      {isHex6(curVal) && (
+                        <input type="color" value={curVal} onChange={(e) => void updateCustomColor(key, e.target.value)} />
+                      )}
+                      <input type="text" value={curVal} onChange={(e) => void updateCustomColor(key, e.target.value)} />
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <div className="settings__note">
+          Custom themes are saved as plain JSON in <code>{themes.folder}</code>.
         </div>
       </section>
+
+      {/* 3. Typography */}
       <section className="settings__section">
         <h2 className="settings__heading">Typography</h2>
         <FontField label="Interface font" value={t.uiFont} onCommit={(uiFont) => void engine.set({ typography: { ...t, uiFont } })} />
         <FontField label="Monospace font" value={t.monoFont} onCommit={(monoFont) => void engine.set({ typography: { ...t, monoFont } })} />
         <label className="settings__row">
           <span>Text size</span>
-          <input type="range" data-testid="settings-scale" min={min} max={max} step={SCALE_STEP} value={t.scale} onChange={(e) => void engine.set({ typography: { ...t, scale: Number(e.target.value) } })} />
+          <input
+            type="range"
+            data-testid="settings-scale"
+            min={min}
+            max={max}
+            step={SCALE_STEP}
+            value={t.scale}
+            onChange={(e) => void engine.set({ typography: { ...t, scale: Number(e.target.value) } })}
+          />
           <span className="settings__value">{`${Math.round(t.scale * 100)}%`}</span>
         </label>
       </section>
+
+      {/* 4. Saving & Editing + Workspace Preferences */}
       <section className="settings__section">
+        <h2 className="settings__heading">Saving & Editing</h2>
+        <label className="settings__row">
+          <span>Save mode</span>
+          <select
+            data-testid="settings-autosave"
+            value={settings.autoSave === false ? 'manual' : 'auto'}
+            onChange={(e) => void engine.set({ autoSave: e.target.value === 'auto' })}
+          >
+            <option value="auto">Auto-Save (Debounced)</option>
+            <option value="manual">Manual Save (Mod+S)</option>
+          </select>
+        </label>
+        <p className="settings__note">
+          {settings.autoSave === false
+            ? 'Manual Save active: edits stay in memory until you press Save (Mod+S) or Save All (Mod+Alt+S). Revert and unsaved-close warnings are enabled.'
+            : 'Auto-Save active: edits write atomically after quiet typing, checking mtime and recording History first.'}
+        </p>
         <h2 className="settings__heading">This workspace</h2>
         <label className="settings__row">
           <input
@@ -80,11 +399,77 @@ export function SettingsView({ workspaceId }: { workspaceId: string }) {
           <span>Update links when a file is renamed or moved, without asking</span>
         </label>
       </section>
+
+      {/* 5. Live Keymap & Shortcut Recorder */}
+      {allCommands.length > 0 && (
+        <section className="settings__section settings__section--wide">
+          <div className="settings__banner-head">
+            <h2 className="settings__heading">Keyboard Shortcuts</h2>
+            {Object.keys(keyOverrides).length > 0 && (
+              <button type="button" className="settings__link" onClick={() => void engine.set({ keymap: {} })}>
+                Reset All Shortcuts
+              </button>
+            )}
+          </div>
+          <div className="settings__keymap">
+            {allCommands.map((cmd) => {
+              const rawBinding = keyOverrides[cmd.id] ?? defaultKeymap[cmd.id] ?? '';
+              const isRecording = recordingCmd === cmd.id;
+              return (
+                <div key={cmd.id} className="settings__keymap-row">
+                  <span>{cmd.title}</span>
+                  <div className="settings__keymap-controls">
+                    {isRecording ? (
+                      <input
+                        className="settings__recorder"
+                        autoFocus
+                        readOnly
+                        value="Press key chord… (Esc cancels)"
+                        onBlur={() => setRecordingCmd(null)}
+                        onKeyDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          if (e.key === 'Escape') {
+                            setRecordingCmd(null);
+                            return;
+                          }
+                          const chord = formatRecordedBinding(e, mac);
+                          if (chord) {
+                            setRecordingCmd(null);
+                            void engine.set({ keymap: { ...keyOverrides, [cmd.id]: chord } });
+                          }
+                        }}
+                      />
+                    ) : (
+                      <code className="settings__kbd">{rawBinding || 'Unbound'}</code>
+                    )}
+                    <button type="button" className="settings__btn" onClick={() => setRecordingCmd(isRecording ? null : cmd.id)}>
+                      {isRecording ? 'Cancel' : 'Rebind'}
+                    </button>
+                    {keyOverrides[cmd.id] && (
+                      <button
+                        type="button"
+                        className="settings__link"
+                        onClick={() => {
+                          const next = { ...keyOverrides };
+                          delete next[cmd.id];
+                          void engine.set({ keymap: next });
+                        }}
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
 
-/** A font list, saved when it loses focus or on Enter; empty keeps the theme's. */
 function FontField({ label, value, onCommit }: { label: string; value: string | null; onCommit(v: string | null): void }) {
   const [draft, setDraft] = useState(value ?? '');
   useEffect(() => setDraft(value ?? ''), [value]);

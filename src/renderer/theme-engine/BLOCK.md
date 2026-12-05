@@ -25,7 +25,7 @@ none
 - The engine starts before the first render (with `app:getInfo`), so a saved theme paints on the first frame.
 - Scrollbars are styled once in `styles/base.css` (`::-webkit-scrollbar`, the `scrollbar*` size and colour tokens). Monaco's and xterm.js's own sliders take the same colour tokens.
 - Monaco follows the tokens: code-view reads the computed colors and fonts, and a `MutationObserver` on the root's `style` and `data-theme` redefines its theme and updates every editor's font.
-- `SettingsView.tsx`: theme, *Reload themes* (re-reads the themes folder, whose path it shows), UI and monospace fonts, scale, and the workspace's *Always update links* switch (`refs.autoUpdateLinks`).
+- `SettingsView.tsx`: visual gallery of all six preset themes and custom themes, live custom-theme builder (`settings:saveTheme`, `settings:deleteTheme`), UI and monospace fonts, scale, workspace link-rewrite switch (`refs.autoUpdateLinks`), live keyboard shortcut recorder (`settings.keymap`), and self-hosting / live self-rebuild controls (`app:selfStatus`, `access:openSelfSource`, `app:generateSelfCanvas`, `app:selfBuild`, `app:reloadRenderer`).
 
 ## Tests
 

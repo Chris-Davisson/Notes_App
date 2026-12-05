@@ -104,8 +104,34 @@ export interface EdgePath {
   bounds: CanvasRect;
 }
 
-/** A cubic Bézier from one side to another. */
-export function edgePath(start: Point, fromSide: CanvasSide, end: Point, toSide: CanvasSide): EdgePath {
+export type EdgeCurve = 'bezier' | 'straight' | 'step';
+
+/** An edge path from one side to another: cubic Bézier (default), straight, or orthogonal step. */
+export function edgePath(start: Point, fromSide: CanvasSide, end: Point, toSide: CanvasSide, curve: EdgeCurve = 'bezier'): EdgePath {
+  if (curve === 'straight') {
+    const minX = Math.min(start.x, end.x);
+    const minY = Math.min(start.y, end.y);
+    return {
+      d: `M ${start.x} ${start.y} L ${end.x} ${end.y}`,
+      label: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+      bounds: { x: minX, y: minY, width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y) },
+    };
+  }
+  if (curve === 'step') {
+    const horizontal = fromSide === 'left' || fromSide === 'right';
+    const mx = Math.round((start.x + end.x) / 2);
+    const my = Math.round((start.y + end.y) / 2);
+    const d = horizontal
+      ? `M ${start.x} ${start.y} L ${mx} ${start.y} L ${mx} ${end.y} L ${end.x} ${end.y}`
+      : `M ${start.x} ${start.y} L ${start.x} ${my} L ${end.x} ${my} L ${end.x} ${end.y}`;
+    const minX = Math.min(start.x, end.x);
+    const minY = Math.min(start.y, end.y);
+    return {
+      d,
+      label: { x: mx, y: my },
+      bounds: { x: minX, y: minY, width: Math.abs(end.x - start.x), height: Math.abs(end.y - start.y) },
+    };
+  }
   const reach = Math.min(Math.max(Math.hypot(end.x - start.x, end.y - start.y) * CURVE_REACH, CURVE_MIN), CURVE_MAX);
   const v1 = sideVector(fromSide);
   const v2 = sideVector(toSide);

@@ -269,4 +269,55 @@ describe('buffer-store', () => {
       expect(store.get(p('a.md'))).toMatchObject({ state: 'clean', text: 'agent' });
     });
   });
+
+  describe('manual save, explicit save, and revert', () => {
+    it('holds edits in memory when autoSave is false until explicit save or setAutoSave(true)', async () => {
+      const discarded: string[] = [];
+      const { store, writes } = setup({ 'a.md': 'one', 'b.md': 'two' }, undefined, async (b) => void discarded.push(b.text));
+      store.setAutoSave(false);
+      expect(store.isAutoSave()).toBe(false);
+
+      await store.open(p('a.md'));
+      await store.open(p('b.md'));
+      store.edit(p('a.md'), 'edited-a', 'user');
+      store.edit(p('b.md'), 'edited-b', 'user');
+      await flush();
+      expect(writes).toEqual([]);
+      expect(store.get(p('a.md'))!.state).toBe('dirty');
+
+      // Undoing back to diskText returns the buffer to clean without writing.
+      store.edit(p('b.md'), 'two', 'user');
+      expect(store.get(p('b.md'))!.state).toBe('clean');
+
+      // Explicit save writes only the requested file.
+      await store.save(p('a.md'));
+      expect(writes).toEqual(['edited-a']);
+      expect(store.get(p('a.md'))).toMatchObject({ state: 'clean', diskText: 'edited-a' });
+
+      // Revert snapshots unsaved text via beforeDiscard and restores diskText.
+      store.edit(p('a.md'), 'unsaved-draft', 'user');
+      await store.revert(p('a.md'));
+      expect(discarded).toEqual(['unsaved-draft']);
+      expect(store.get(p('a.md'))).toMatchObject({ state: 'clean', text: 'edited-a' });
+      expect(events).toContainEqual({ type: 'reloaded', path: 'a.md', oldContent: 'unsaved-draft', newContent: 'edited-a' });
+
+      // Turning autoSave back on schedules and flushes dirty buffers.
+      store.edit(p('b.md'), 'auto-b', 'user');
+      store.setAutoSave(true);
+      expect(store.isAutoSave()).toBe(true);
+      await flush();
+      expect(writes).toEqual(['edited-a', 'auto-b']);
+    });
+
+    it('closes a dirty buffer in manual mode without writing to disk, recording unsaved text first', async () => {
+      const discarded: string[] = [];
+      const { store, writes } = setup({ 'a.md': 'one' }, undefined, async (b) => void discarded.push(b.text));
+      store.setAutoSave(false);
+      await store.open(p('a.md'));
+      store.edit(p('a.md'), 'draft', 'user');
+      await store.close(p('a.md'));
+      expect(writes).toEqual([]);
+      expect(discarded).toEqual(['draft']);
+    });
+  });
 });

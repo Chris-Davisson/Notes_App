@@ -1,8 +1,9 @@
 import { memo, useEffect, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { CanvasEdge, CanvasNode, CanvasRect, CanvasSide } from '../../contracts/canvas';
+import type { SnapGuide } from '../../shared/canvas-layout';
 import { lengthToken } from '../tokens';
 import { colorOf } from './CanvasNode';
-import { anchorPoint, edgePath, intersects, pickSides, sideTowards, sideVector, type EdgePath, type Point } from './geometry';
+import { anchorPoint, edgePath, intersects, pickSides, sideTowards, sideVector, type EdgeCurve, type EdgePath, type Point } from './geometry';
 
 export interface EdgeHandlers {
   onEdgePress(e: ReactPointerEvent, id: string): void;
@@ -34,6 +35,19 @@ function arrow(tip: Point, side: CanvasSide, size: number): string {
   return `M ${tip.x} ${tip.y} L ${bx + px} ${by + py} L ${bx - px} ${by - py} Z`;
 }
 
+function curveOf(edge: CanvasEdge): EdgeCurve {
+  const c = edge['x-curve'];
+  return c === 'straight' || c === 'step' ? c : 'bezier';
+}
+
+function lineClassOf(edge: CanvasEdge): string {
+  const l = edge['x-line'];
+  if (l === 'dashed') return ' is-dashed';
+  if (l === 'dotted') return ' is-dotted';
+  if (l === 'animated') return ' is-animated';
+  return '';
+}
+
 function geometryOf(edge: CanvasEdge, from: CanvasNode, to: CanvasNode, arrowSize: number): Geometry {
   const hit = cache.get(edge);
   if (hit && hit.from === from && hit.to === to) return hit.geo;
@@ -41,7 +55,7 @@ function geometryOf(edge: CanvasEdge, from: CanvasNode, to: CanvasNode, arrowSiz
   const start = anchorPoint(from, fromSide);
   const end = anchorPoint(to, toSide);
   const geo: Geometry = {
-    ...edgePath(start, fromSide, end, toSide),
+    ...edgePath(start, fromSide, end, toSide, curveOf(edge)),
     arrowTo: (edge.toEnd ?? 'arrow') === 'arrow' ? arrow(end, toSide, arrowSize) : null,
     arrowFrom: edge.fromEnd === 'arrow' ? arrow(start, fromSide, arrowSize) : null,
   };
@@ -57,13 +71,14 @@ interface Props {
   selectedEdge: string | null;
   editingEdge: string | null;
   draft: DraftEdge | null;
+  guides?: readonly SnapGuide[];
   /** Below `lowDetailZoom`: every edge of one color as one path, no labels, no hit targets. */
   lowDetail: boolean;
   handlers: EdgeHandlers;
 }
 
 /** Edges and their labels, ported from StrataCanvas `ConnectorLayer.tsx`. Memoized: panning inside the culled area redraws nothing. */
-export const ConnectorLayer = memo(function ConnectorLayer({ edges, nodes, view, selectedEdge, editingEdge, draft, lowDetail, handlers }: Props) {
+export const ConnectorLayer = memo(function ConnectorLayer({ edges, nodes, view, selectedEdge, editingEdge, draft, guides, lowDetail, handlers }: Props) {
   const arrowSize = lengthToken('size', 'edge-arrow');
   const drawn: { edge: CanvasEdge; geo: Geometry }[] = [];
   for (const edge of edges) {
@@ -106,7 +121,7 @@ export const ConnectorLayer = memo(function ConnectorLayer({ edges, nodes, view,
       <svg className="wb-edges" aria-hidden>
         {drawn.map(({ edge, geo }) => {
           const color = colorOf(edge.color);
-          const cls = `wb-edge${edge.id === selectedEdge ? ' is-selected' : ''}`;
+          const cls = `wb-edge${edge.id === selectedEdge ? ' is-selected' : ''}${lineClassOf(edge)}`;
           return (
             <g key={edge.id} className={cls} style={color ? ({ '--edge-color': color } as CSSProperties) : undefined}>
               <path className="wb-edge__hit" d={geo.d} onPointerDown={(e) => handlers.onEdgePress(e, edge.id)} onDoubleClick={() => handlers.onEdgeEdit(edge.id)} />
@@ -117,6 +132,13 @@ export const ConnectorLayer = memo(function ConnectorLayer({ edges, nodes, view,
           );
         })}
         {draftPath && <path className="wb-edge__draft" d={draftPath} />}
+        {guides?.map((g, idx) =>
+          g.axis === 'x' ? (
+            <line key={idx} className="wb-snap-guide" x1={g.at} y1={g.from} x2={g.at} y2={g.to} />
+          ) : (
+            <line key={idx} className="wb-snap-guide" x1={g.from} y1={g.at} x2={g.to} y2={g.at} />
+          ),
+        )}
       </svg>
       {drawn.map(({ edge, geo }) =>
         edge.id === editingEdge ? (

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import type { MoveOptions, OperationResult, OperationSummary, UndoResult } from '../../contracts/operation-stack';
+import type { MoveOptions, OperationResult, OperationSummary, RedoResult, UndoResult } from '../../contracts/operation-stack';
 import type { WsPath } from '../../contracts/paths';
 import type { MutationResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
 import type { RewriteResult } from '../../shared/references/rewrite';
 import { sourceType } from '../../shared/references/scan';
-import { wsBasename, wsDirname, wsPathKey } from '../../shared/workspace-path';
+import { wsBasename, wsDirname, wsIsWithin, wsPathKey } from '../../shared/workspace-path';
 import type { RewriteSource } from '../reference-index';
 
 /**
@@ -40,17 +40,26 @@ export interface OperationStackOptions {
   onChanged?: (operations: OperationSummary[]) => void;
 }
 
-/** A file an operation rewrote: its text before, and its mtime right after. */
+/** A file an operation rewrote: its text before and after, and its mtime right after. */
 interface Rewritten {
   path: WsPath;
   mtimeMs: number;
+  undoneMtimeMs: number | null;
   previous: { text: string; bom: boolean };
+  next: { text: string; bom: boolean };
 }
 
-/** What undo needs, per kind. `mtimeMs` is the touched file's mtime right after the operation. */
+/** What undo and redo need, per kind. `mtimeMs` is the touched file's mtime right after the operation. */
 type Inverse =
-  | { kind: 'move'; from: WsPath; to: WsPath; mtimeMs: number; rewrites: Rewritten[] }
-  | { kind: 'restore'; path: WsPath; mtimeMs: number; previous: { text: string; bom: boolean } | null }
+  | { kind: 'move'; from: WsPath; to: WsPath; mtimeMs: number; undoneMtimeMs: number | null; rewrites: Rewritten[] }
+  | {
+      kind: 'restore';
+      path: WsPath;
+      mtimeMs: number;
+      undoneMtimeMs: number | null;
+      previous: { text: string; bom: boolean } | null;
+      next: { text: string; bom: boolean };
+    }
   | { kind: 'rewrite'; rewrites: Rewritten[] };
 
 interface Operation {
@@ -65,7 +74,16 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export function createOperationStack(options: OperationStackOptions) {
   const now = options.now ?? Date.now;
   const newId = options.newId ?? randomUUID;
-  const key = (p: WsPath) => wsPathKey(p, options.caseInsensitive ?? false);
+  const caseInsensitive = options.caseInsensitive ?? false;
+  const key = (p: WsPath) => wsPathKey(p, caseInsensitive);
+  const relocated = (path: WsPath, oldBase: WsPath, newBase: WsPath): WsPath => {
+    if (key(path) === key(oldBase)) return newBase;
+    if (oldBase && wsIsWithin(path, oldBase, caseInsensitive)) {
+      const suffix = path.slice(oldBase.length);
+      return (newBase ? `${newBase}${suffix}` : suffix.slice(1)) as WsPath;
+    }
+    return path;
+  };
   const operations: Operation[] = [];
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -88,7 +106,15 @@ export function createOperationStack(options: OperationStackOptions) {
   }
 
   function push(kind: OperationSummary['kind'], label: string, touched: WsPath[], inverse: Inverse): OperationResult {
-    const summary: OperationSummary = { id: newId(), kind, label, time: now(), touched, undone: false };
+    const summary: OperationSummary = {
+      id: newId(),
+      kind,
+      label,
+      time: now(),
+      touched,
+      ...(inverse.kind === 'move' ? { from: inverse.from } : {}),
+      undone: false,
+    };
     operations.push({ summary, inverse });
     changed();
     return { ok: true, operation: { ...summary, touched: [...touched] } };
@@ -119,7 +145,13 @@ export function createOperationStack(options: OperationStackOptions) {
       if (r.changed === 0) continue;
       const written = await options.writePath.writeText({ path: src.newPath, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
       if (!written.ok) continue;
-      rewrites.push({ path: src.newPath, mtimeMs: written.stat.mtimeMs, previous: { text: read.content.text, bom: read.content.bom } });
+      rewrites.push({
+        path: src.newPath,
+        mtimeMs: written.stat.mtimeMs,
+        undoneMtimeMs: null,
+        previous: { text: read.content.text, bom: read.content.bom },
+        next: { text: r.text, bom: read.content.bom },
+      });
       links += r.changed;
     }
     return { rewrites, links };
@@ -143,7 +175,7 @@ export function createOperationStack(options: OperationStackOptions) {
         // After the rewrites: writing inside a moved folder changes the folder's own mtime.
         const mtimeMs = (await mtimeOf(to)) ?? result.stat.mtimeMs;
         const verb = wsDirname(from) === wsDirname(to) ? `Rename ${wsBasename(from)} to ${wsBasename(to)}` : `Move ${wsBasename(from)} to ${wsDirname(to) || 'workspace'}`;
-        return push('move', verb + linkNote(links, rewrites.length), [to, ...rewrites.map((r) => r.path)], { kind: 'move', from, to, mtimeMs, rewrites });
+        return push('move', verb + linkNote(links, rewrites.length), [to, ...rewrites.map((r) => r.path)], { kind: 'move', from, to, mtimeMs, undoneMtimeMs: null, rewrites });
       }),
 
     /** Writes a history version back as a `restore`; a deleted file is recreated. */
@@ -154,16 +186,17 @@ export function createOperationStack(options: OperationStackOptions) {
         const current = await options.writePath.readText(path);
         if (!current.ok && current.reason !== 'notFound') return { ok: false, reason: 'error', message: `Cannot restore over this file (${current.reason})` };
         if (current.ok && current.content.readOnly) return { ok: false, reason: 'error', message: 'The file is too large to restore over' };
+        const bom = current.ok ? current.content.bom : false;
         const result = await options.writePath.writeText({
           path,
           text,
-          bom: current.ok ? current.content.bom : false,
+          bom,
           expectedMtimeMs: current.ok ? current.content.mtimeMs : null,
           source: 'restore',
         });
         if (!result.ok) return failed(result);
         const previous = current.ok ? { text: current.content.text, bom: current.content.bom } : null;
-        return push('restore', `Restore ${wsBasename(path)}`, [path], { kind: 'restore', path, mtimeMs: result.stat.mtimeMs, previous });
+        return push('restore', `Restore ${wsBasename(path)}`, [path], { kind: 'restore', path, mtimeMs: result.stat.mtimeMs, undoneMtimeMs: null, previous, next: { text, bom } });
       }),
 
     /** Points every link in `source` written as `raw` at `target` (Broken References). */
@@ -179,7 +212,15 @@ export function createOperationStack(options: OperationStackOptions) {
         if (!r || r.changed === 0) return { ok: false, reason: 'notFound', message: `No link to ${raw} in ${source}` };
         const written = await options.writePath.writeText({ path: source, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
         if (!written.ok) return failed(written);
-        const rewrites = [{ path: source, mtimeMs: written.stat.mtimeMs, previous: { text: read.content.text, bom: read.content.bom } }];
+        const rewrites: Rewritten[] = [
+          {
+            path: source,
+            mtimeMs: written.stat.mtimeMs,
+            undoneMtimeMs: null,
+            previous: { text: read.content.text, bom: read.content.bom },
+            next: { text: r.text, bom: read.content.bom },
+          },
+        ];
         return push('referenceRepair', `Point ${plural(r.changed, 'link')} in ${wsBasename(source)} at ${target}`, [source], { kind: 'rewrite', rewrites });
       }),
 
@@ -229,14 +270,74 @@ export function createOperationStack(options: OperationStackOptions) {
         if (inv.kind === 'move') {
           const result = await options.writePath.move({ from: inv.to, to: inv.from });
           if (!result.ok) return fail(result.reason === 'exists' ? { ok: false, reason: 'exists' } : result, inv.from);
+          for (const r of inv.rewrites) r.undoneMtimeMs = await mtimeOf(relocated(r.path, inv.to, inv.from));
+          inv.undoneMtimeMs = await mtimeOf(inv.from);
         } else if (inv.kind === 'restore') {
           const result =
             inv.previous === null
               ? await options.writePath.trash(inv.path)
               : await options.writePath.writeText({ path: inv.path, text: inv.previous.text, bom: inv.previous.bom, expectedMtimeMs: current.get(inv.path) ?? null, source: 'restore' });
           if (!result.ok) return fail(result, inv.path);
+          inv.undoneMtimeMs = inv.previous === null ? null : result.stat.mtimeMs;
+        } else {
+          for (const r of inv.rewrites) r.undoneMtimeMs = await mtimeOf(r.path);
         }
         op.summary.undone = true;
+        changed();
+        return { ok: true };
+      }),
+
+    redo: (id: string, force: boolean): Promise<RedoResult> =>
+      serial(async () => {
+        const op = operations.find((o) => o.summary.id === id);
+        if (!op) return { ok: false, reason: 'notFound' };
+        if (!op.summary.undone) return { ok: false, reason: 'notUndone' };
+        const inv = op.inverse;
+
+        const expected: { path: WsPath; mtimeMs: number | null }[] =
+          inv.kind === 'restore'
+            ? [{ path: inv.path, mtimeMs: inv.undoneMtimeMs }]
+            : inv.kind === 'move'
+              ? [{ path: inv.from, mtimeMs: inv.undoneMtimeMs }, ...inv.rewrites.map((r) => ({ path: relocated(r.path, inv.to, inv.from), mtimeMs: r.undoneMtimeMs }))]
+              : inv.rewrites.map((r) => ({ path: r.path, mtimeMs: r.undoneMtimeMs }));
+        const current = new Map<WsPath, number | null>();
+        for (const e of expected) current.set(e.path, await mtimeOf(e.path));
+        const changedSince = [...new Set(expected.filter((e) => current.get(e.path) !== e.mtimeMs).map((e) => e.path))];
+        if (changedSince.length && !force) return { ok: false, reason: 'changedSince', changed: changedSince };
+
+        const fail = (result: Exclude<MutationResult, { ok: true }>, path: WsPath): RedoResult =>
+          result.reason === 'conflict'
+            ? { ok: false, reason: 'changedSince', changed: [path] }
+            : { ok: false, reason: 'error', message: result.reason === 'exists' ? `${path} exists` : (result.message ?? result.reason) };
+
+        if (inv.kind === 'move') {
+          const moved = await options.writePath.move({ from: inv.from, to: inv.to });
+          if (!moved.ok) return fail(moved.reason === 'exists' ? { ok: false, reason: 'exists' } : moved, inv.to);
+          for (const r of inv.rewrites) {
+            const curMtime = await mtimeOf(r.path);
+            const written = await options.writePath.writeText({ path: r.path, text: r.next.text, bom: r.next.bom, expectedMtimeMs: curMtime, source: 'rewrite' });
+            if (!written.ok) return fail(written, r.path);
+            r.mtimeMs = written.stat.mtimeMs;
+          }
+          inv.mtimeMs = (await mtimeOf(inv.to)) ?? moved.stat.mtimeMs;
+        } else if (inv.kind === 'restore') {
+          const written = await options.writePath.writeText({
+            path: inv.path,
+            text: inv.next.text,
+            bom: inv.next.bom,
+            expectedMtimeMs: current.get(inv.path) ?? null,
+            source: 'restore',
+          });
+          if (!written.ok) return fail(written, inv.path);
+          inv.mtimeMs = written.stat.mtimeMs;
+        } else {
+          for (const r of inv.rewrites) {
+            const written = await options.writePath.writeText({ path: r.path, text: r.next.text, bom: r.next.bom, expectedMtimeMs: current.get(r.path) ?? null, source: 'rewrite' });
+            if (!written.ok) return fail(written, r.path);
+            r.mtimeMs = written.stat.mtimeMs;
+          }
+        }
+        op.summary.undone = false;
         changed();
         return { ok: true };
       }),

@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppSettings, CustomTheme, TokenOverrides } from '../contracts/theme-engine';
 import { getConfig } from '../shared/config';
@@ -35,10 +35,39 @@ export class SettingsStore {
 
   async set(patch: Partial<AppSettings>): Promise<AppSettings> {
     const current = await this.get();
-    const next = this.clean({ ...current, ...patch, typography: { ...current.typography, ...(patch.typography ?? {}) } }, await this.themeIds());
+    const mergedKeymap = patch.keymap !== undefined ? patch.keymap : current.keymap;
+    const next = this.clean(
+      { ...current, ...patch, typography: { ...current.typography, ...(patch.typography ?? {}) }, ...(mergedKeymap ? { keymap: mergedKeymap } : {}) },
+      await this.themeIds(),
+    );
     this.cache = next;
     await writeJsonAtomic(this.file, next);
     return next;
+  }
+
+  async saveTheme(input: CustomTheme): Promise<{ ok: boolean; themes: CustomTheme[] }> {
+    const cleanId = input.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '-');
+    if (!cleanId || !ID.test(cleanId)) return { ok: false, themes: (await this.listThemes()).themes };
+    const validated = validTheme(cleanId, input);
+    if (!validated) return { ok: false, themes: (await this.listThemes()).themes };
+    await mkdir(this.themesFolder, { recursive: true });
+    await writeJsonAtomic(join(this.themesFolder, `${cleanId}.json`), {
+      name: validated.name,
+      base: validated.base,
+      tokens: validated.tokens,
+    });
+    return { ok: true, themes: (await this.listThemes()).themes };
+  }
+
+  async deleteTheme(id: string): Promise<{ ok: boolean; themes: CustomTheme[] }> {
+    if (!ID.test(id)) return { ok: false, themes: (await this.listThemes()).themes };
+    try {
+      await unlink(join(this.themesFolder, `${id}.json`));
+    } catch {
+      return { ok: false, themes: (await this.listThemes()).themes };
+    }
+    if (this.cache?.theme === id) await this.set({ theme: getConfig().tokens.defaultTheme });
+    return { ok: true, themes: (await this.listThemes()).themes };
   }
 
   async listThemes(): Promise<{ folder: string; themes: CustomTheme[] }> {
@@ -73,7 +102,23 @@ export class SettingsStore {
     const font = (f: unknown) => (typeof f === 'string' && f.trim() && f.length <= MAX_FONT && SAFE_VALUE.test(f) ? f.trim() : null);
     const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
     const sidebarWidth = typeof v.sidebarWidth === 'number' && Number.isFinite(v.sidebarWidth) ? Math.round(Math.min(Math.max(v.sidebarWidth, narrowest), widest)) : null;
-    return { theme, typography: { uiFont: font(t.uiFont), monoFont: font(t.monoFont), scale }, sidebarWidth };
+    const autoSave = v.autoSave === false ? false : undefined;
+    const rawKeymap = typeof v.keymap === 'object' && v.keymap !== null ? (v.keymap as Record<string, unknown>) : null;
+    const keymap: Record<string, string> = {};
+    if (rawKeymap) {
+      for (const [cmd, binding] of Object.entries(rawKeymap)) {
+        if (ID.test(cmd) && typeof binding === 'string' && binding.trim() && binding.length <= 64 && SAFE_VALUE.test(binding)) {
+          keymap[cmd] = binding.trim();
+        }
+      }
+    }
+    return {
+      theme,
+      typography: { uiFont: font(t.uiFont), monoFont: font(t.monoFont), scale },
+      sidebarWidth,
+      ...(autoSave === false ? { autoSave: false } : {}),
+      ...(Object.keys(keymap).length > 0 ? { keymap } : {}),
+    };
   }
 }
 

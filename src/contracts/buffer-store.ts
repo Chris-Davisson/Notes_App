@@ -50,6 +50,14 @@ export interface BufferStore {
   release(path: WsPath): Promise<void>;
   get(path: WsPath): FileBuffer | undefined;
   edit(path: WsPath, text: string, origin: EditOrigin): void;
+  /** Saves a single file buffer immediately, running its pending flushers first (Manual Save `Mod+S` or Auto-Save). */
+  save(path: WsPath): Promise<void>;
+  /** Discards unsaved in-memory edits back to `diskText` after recording `local-unsaved` to History. */
+  revert(path: WsPath): Promise<void>;
+  /** True when edits schedule debounced autosaves (`true` by default); `false` in Manual Save mode. */
+  isAutoSave(): boolean;
+  /** Switches between Auto-Save and Manual Save at run time. Enabling Auto-Save schedules any dirty buffers. */
+  setAutoSave(enabled: boolean): void;
   /** Flushes every pending autosave, running each flusher first; resolves when all writes settle. */
   flushAll(): Promise<void>;
   /**

@@ -11,7 +11,7 @@ import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
 import type { WhiteboardFiles } from '../../contracts/views';
 import type { Command, CommandRegistry } from '../../contracts/command-palette';
 import { behavior, getConfig } from '../../shared/config';
-import { wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin } from '../../shared/workspace-path';
+import { wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { createBufferStore, type BufferStoreHandle } from '../buffer-store';
 import { CommandPalette, type PaletteMode } from '../command-palette/CommandPalette';
 import { createCommandRegistry } from '../command-palette/registry';
@@ -26,6 +26,7 @@ import { createTerminalSessions } from '../terminal-view/sessions';
 import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
 import { needsBuffer, viewRuleFor } from '../view-renderers/rules';
+import { getUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
 import { CardEditor, TextCardEditor } from './CardEditor';
 import { BundlePrompt } from './BundlePrompt';
@@ -115,7 +116,8 @@ export function AppShell() {
     if (!buffers) return;
     const stop = buffers.connect();
     const off = api.on('app:flushBeforeClose', () => {
-      void buffers.flushAll().finally(() => api.send('app:flushComplete'));
+      const done = buffers.isAutoSave() ? buffers.flushAll() : buffers.stashUnsaved();
+      void done.finally(() => api.send('app:flushComplete'));
     });
     return () => {
       off();
@@ -140,19 +142,86 @@ export function AppShell() {
           <button type="button" className="app-shell__button" onClick={() => void api.invoke('access:openWorkspaceDialog')}>
             Open Folder…
           </button>
+          {info.selfSourceAvailable && (
+            <button type="button" className="app-shell__button" onClick={() => void api.invoke('access:openSelfSource')}>
+              Self-Edit Notes App Source
+            </button>
+          )}
         </div>
       </main>
+      {unsavedPrompt && (
+        <div className="move-prompt__backdrop" onClick={() => setUnsavedPrompt(null)}>
+          <div className="move-prompt" role="dialog" aria-modal="true" data-testid="unsaved-prompt" onClick={(e) => e.stopPropagation()}>
+            <div className="move-prompt__title">{`Save changes to ${wsBasename(unsavedPrompt.path)}?`}</div>
+            <p>{`Manual Save is active and ${unsavedPrompt.path} has unsaved edits. Choosing "Don't Save" still keeps a backup snapshot in File History.`}</p>
+            <div className="move-prompt__actions">
+              <button type="button" onClick={() => setUnsavedPrompt(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { path, command } = unsavedPrompt;
+                  setUnsavedPrompt(null);
+                  void buffers.revert(path).then(() => applyNow(command));
+                }}
+              >
+                {"Don't Save"}
+              </button>
+              <button
+                type="button"
+                className="is-primary"
+                onClick={() => {
+                  const { path, command } = unsavedPrompt;
+                  setUnsavedPrompt(null);
+                  void buffers.save(path).then(() => {
+                    if (buffers.get(path)?.state === 'clean') applyNow(command);
+                  });
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
 function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
+  const [unsavedPrompt, setUnsavedPrompt] = useState<{ path: WsPath; command: LayoutCommand } | null>(null);
   const [bundlePrompt, setBundlePrompt] = useState<{ label: string; bundle: Bundle | null; error: string | null } | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const latest = useRef(layout);
   latest.current = layout;
-  const dispatch = useCallback((command: LayoutCommand) => setLayout((l) => (l ? applyLayout(l, command, newId) : l)), []);
+  const applyNow = useCallback((command: LayoutCommand) => setLayout((l) => (l ? applyLayout(l, command, newId) : l)), []);
+  const dispatch = useCallback(
+    (command: LayoutCommand) => {
+      if (command.type === 'close' && !buffers.isAutoSave() && latest.current) {
+        const closingPane = findPane(latest.current, command.pane);
+        const closingTab = closingPane?.tabs.find((t) => t.id === command.tab);
+        if (closingTab?.content.type === 'file' && needsBuffer(closingTab.content.path, closingTab.content.view)) {
+          const targetKey = wsPathKey(closingTab.content.path, info.caseInsensitivePaths);
+          let tabHolds = 0;
+          for (const p of panesOf(latest.current.root)) {
+            for (const t of p.tabs) {
+              if (t.content.type === 'file' && needsBuffer(t.content.path, t.content.view) && wsPathKey(t.content.path, info.caseInsensitivePaths) === targetKey) {
+                tabHolds++;
+              }
+            }
+          }
+          if (tabHolds <= 1 && buffers.get(closingTab.content.path)?.state === 'dirty') {
+            setUnsavedPrompt({ path: closingTab.content.path, command });
+            return;
+          }
+        }
+      }
+      applyNow(command);
+    },
+    [buffers, info.caseInsensitivePaths, applyNow],
+  );
   /** Only a tab the user opens takes focus; tabs restored at startup do not. */
   const [focusTab, setFocusTab] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -160,6 +229,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
   const [treeReady, setTreeReady] = useState(false);
   const engine = useContext(ThemeContext)!;
   const settings = useSyncExternalStore(engine.subscribe, engine.settings);
+  const autoSave = settings?.autoSave !== false;
+
+  // Sync save mode and user keymap overrides into the live buffer store and command registry.
+  useEffect(() => {
+    buffers.setAutoSave(autoSave);
+  }, [buffers, autoSave]);
+
+  useEffect(() => {
+    registry.setKeymap?.({ ...behavior('keymap'), ...(settings?.keymap ?? {}) });
+  }, [registry, settings?.keymap]);
   /** The width while the sidebar's edge is dragged; settings get it when it is let go. */
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -354,8 +433,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       const pane = l ? findPane(l, l.activePane) : undefined;
       const tab = activeTab(pane);
       if (tab && sameContent(tab.content, content)) return;
-      // A terminal is never replaced (its shell would die), and a file already open in the pane is focused.
-      if (!pane || !tab || tab.content.type === 'terminal' || pane.tabs.some((t) => sameContent(t.content, content))) {
+      // A terminal is never replaced (its shell would die), a dirty file in Manual Save stays open, and a file already open in the pane is focused.
+      const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.get(tab.content.path)?.state === 'dirty';
+      if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual || pane.tabs.some((t) => sameContent(t.content, content))) {
         lastReplace.current = null;
         openContent(content);
         return;
@@ -365,7 +445,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       setLayout((cur) => (cur ? applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId) : cur));
       setFocusTab(fresh.id);
     },
-    [openContent],
+    [openContent, buffers],
   );
   const openInNewTab = useCallback(
     (path: WsPath) => {
@@ -477,15 +557,49 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     [tree, buffers, openFile],
   );
 
-  /** After an undo: the tree, and every touched buffer except what a move put back elsewhere. */
+  /** After an undo: retarget moved tabs back, refresh the tree, and refresh touched buffers. */
   const undone = useCallback(
     async (op: OperationSummary) => {
+      if (op.kind === 'move' && op.from && op.touched[0]) {
+        setLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.touched[0]!, to: op.from! }, newId) : l));
+      }
       await tree.refresh();
       const moved = op.kind === 'move' ? op.touched[0] : undefined;
       for (const path of op.touched) if (!moved || !wsIsWithin(path, moved, info.caseInsensitivePaths)) await buffers.refresh(path);
+      if (op.kind === 'move' && op.from) await buffers.refresh(op.from);
     },
     [tree, buffers, info],
   );
+
+  /** After a redo: retarget moved tabs forward, refresh the tree, and refresh touched buffers. */
+  const redone = useCallback(
+    async (op: OperationSummary) => {
+      if (op.kind === 'move' && op.from && op.touched[0]) {
+        setLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.from!, to: op.touched[0]! }, newId) : l));
+      }
+      await tree.refresh();
+      for (const path of op.touched) await buffers.refresh(path);
+    },
+    [tree, buffers],
+  );
+
+  const undoLatestOperation = useCallback(async () => {
+    const list = await api.invoke('ops:list');
+    const target = list.find((o) => !o.undone);
+    if (!target) return;
+    const res = await api.invoke('ops:undo', target.id, false);
+    if (res.ok) await undone(target);
+    else setNotice(res.reason === 'changedSince' ? 'Files changed since that operation — review it in Recent Operations.' : `Undo failed: ${res.message ?? res.reason}`);
+  }, [undone]);
+
+  const redoLatestOperation = useCallback(async () => {
+    const list = await api.invoke('ops:list');
+    const target = list.find((o) => o.undone);
+    if (!target) return;
+    const res = await api.invoke('ops:redo', target.id, false);
+    if (res.ok) await redone(target);
+    else setNotice(res.reason === 'changedSince' ? 'Files changed since that undo — review it in Recent Operations.' : `Redo failed: ${res.message ?? res.reason}`);
+  }, [redone]);
 
   // A move made outside the app had its references rewritten in main: show it with Undo.
   useEffect(
@@ -539,6 +653,61 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     const commands: Command[] = [
       { id: 'openFile', title: 'Open File…', run: () => setPalette('files') },
       { id: 'commandPalette', title: 'Show All Commands', run: () => setPalette('commands') },
+      {
+        id: 'saveFile',
+        title: 'Save File',
+        enabled: () => active().tab?.content.type === 'file',
+        run: () => {
+          const c = active().tab?.content;
+          if (c?.type === 'file') void buffers.save(c.path);
+        },
+      },
+      {
+        id: 'saveAll',
+        title: 'Save All Files',
+        run: () => void buffers.flushAll(),
+      },
+      {
+        id: 'revertFile',
+        title: 'Revert File to Saved on Disk',
+        enabled: () => {
+          const c = active().tab?.content;
+          return c?.type === 'file' && buffers.get(c.path)?.state === 'dirty';
+        },
+        run: () => {
+          const c = active().tab?.content;
+          if (c?.type === 'file') void buffers.revert(c.path);
+        },
+      },
+      {
+        id: 'toggleAutoSave',
+        title: autoSave ? 'Switch to Manual Save Mode' : 'Switch to Auto-Save Mode',
+        run: () => void engine.set({ autoSave: !autoSave }),
+      },
+      {
+        id: 'undoActive',
+        title: 'Undo',
+        enabled: () => {
+          const t = active().tab;
+          return Boolean(t && getUndoRedo(t.id)?.canUndo());
+        },
+        run: () => {
+          const t = active().tab;
+          if (t) getUndoRedo(t.id)?.undo();
+        },
+      },
+      {
+        id: 'redoActive',
+        title: 'Redo',
+        enabled: () => {
+          const t = active().tab;
+          return Boolean(t && getUndoRedo(t.id)?.canRedo());
+        },
+        run: () => {
+          const t = active().tab;
+          if (t) getUndoRedo(t.id)?.redo();
+        },
+      },
       { id: 'splitRight', title: 'Split Right', run: () => split('right') },
       { id: 'splitDown', title: 'Split Down', run: () => split('bottom') },
       {
@@ -579,6 +748,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         },
       },
       { id: 'toggleZen', title: 'Toggle Zen Mode', run: () => dispatch({ type: 'toggleZen' }) },
+      {
+        id: 'focusTree',
+        title: 'Focus File Tree',
+        run: () => {
+          if (latest.current?.zen) dispatch({ type: 'toggleZen' });
+          requestAnimationFrame(() => {
+            sidebar.current?.querySelector<HTMLElement>('.file-tree__scroll')?.focus({ preventScroll: true });
+          });
+        },
+      },
       { id: 'newTerminal', title: 'New Terminal', run: () => openContent({ type: 'terminal', id: newId() }) },
       { id: 'switchTheme', title: 'Switch Theme', run: cycleTheme },
       { id: 'openSettings', title: 'Open Settings', run: () => openContent({ type: 'settings' }) },
@@ -607,9 +786,51 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
           if (c?.type === 'file') openContent({ type: 'history', path: c.path });
         },
       },
+      {
+        id: 'newBoard',
+        title: 'New Canvas Board',
+        run: () => {
+          const c = active().tab?.content;
+          void newBoard(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
+        },
+      },
+      {
+        id: 'generateArchitectureCanvas',
+        title: 'Self-Edit: Generate Architecture .canvas Board',
+        run: () => {
+          const target = 'ARCHITECTURE.canvas' as WsPath;
+          void api.invoke('app:generateSelfCanvas', target).then(async (res) => {
+            if (res.ok) {
+              await tree.refresh();
+              tree.reveal(target);
+              openFile(target);
+            } else {
+              setNotice(`Could not generate ARCHITECTURE.canvas: ${'message' in res && res.message ? res.message : res.reason}`);
+            }
+          });
+        },
+      },
+      {
+        id: 'openSelfSource',
+        title: 'Self-Edit: Open Notes App Source Workspace',
+        enabled: () => Boolean(info.selfSourceAvailable),
+        run: () => void api.invoke('access:openSelfSource'),
+      },
+      {
+        id: 'selfRebuildAndReload',
+        title: 'Self-Edit: Rebuild App & Reload Window',
+        enabled: () => Boolean(info.selfSourceAvailable),
+        run: () => {
+          setNotice('Building Notes App from source…');
+          void api.invoke('app:selfBuild', 'build').then((res) => {
+            if (res.ok) void api.invoke('app:reloadRenderer');
+            else setNotice(`Self-build failed — open Settings for full compiler log.`);
+          });
+        },
+      },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle, newBoard, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -640,9 +861,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         onRepair={(source, raw, target) => void repair(source, raw, target)}
         workspaceId={workspace.id}
         terminals={terminals}
+        registry={registry}
+        onRefreshTree={() => tree.refresh()}
+        autoSave={autoSave}
+        onToggleAutoSave={() => void engine.set({ autoSave: !autoSave })}
       />
     ),
-    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, workspace.id, terminals],
+    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, workspace.id, terminals, registry, tree, autoSave, engine],
   );
 
   const current = layout ? activeTab(findPane(layout, layout.activePane)) : undefined;
@@ -672,6 +897,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
               &gt;_
             </button>
             <span className="app-shell__title">{workspace.label}</span>
+            {info.selfSourceAvailable && (
+              <button
+                type="button"
+                className="app-shell__link"
+                title="Open Self-Editing & Theme Studio"
+                onClick={() => openContent({ type: 'settings' })}
+              >
+                Studio
+              </button>
+            )}
             <button type="button" className="app-shell__link" onClick={() => void api.invoke('access:openWorkspaceDialog')}>
               Open…
             </button>
@@ -681,19 +916,40 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             <FileTreeView
               tree={tree}
               activePath={activePath}
+              caseInsensitive={info.caseInsensitivePaths}
               onOpen={openInPlace}
               onOpenInNewTab={openInNewTab}
-              extraItems={(row) => [
-                ...(row?.kind === 'file' ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
-                { label: 'Copy Context Bundle', run: () => bundle(row?.kind === 'file' ? { kind: 'files', paths: [row.path] } : { kind: 'folder', path: row ? row.path : ('' as WsPath) }) },
-                { label: 'New Board', run: () => void newBoard(row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath)) },
-                { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
-                { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
-                { label: 'Settings', run: () => openContent({ type: 'settings' }) },
-              ]}
+              onUndoOperation={() => void undoLatestOperation()}
+              onRedoOperation={() => void redoLatestOperation()}
+              extraItems={(row, selectedPaths) => {
+                const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
+                const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
+                return [
+                  ...(row?.kind === 'file' && selectedPaths.length <= 1 ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
+                  {
+                    label: bundleLabel,
+                    run: () =>
+                      bundle(
+                        filesInSelection.length > 1
+                          ? { kind: 'files', paths: filesInSelection }
+                          : row?.kind === 'file'
+                            ? { kind: 'files', paths: [row.path] }
+                            : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
+                      ),
+                  },
+                  { label: 'New Board', run: () => void newBoard(row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath)) },
+                  { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
+                  { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
+                  { label: 'Settings', run: () => openContent({ type: 'settings' }) },
+                ];
+              }}
             />
           </div>
-          <RecentOperations onUndone={(op) => void undone(op)} onShowHistory={(path) => openContent({ type: 'history', path })} />
+          <RecentOperations
+            onUndone={(op) => void undone(op)}
+            onRedone={(op) => void redone(op)}
+            onShowHistory={(path) => openContent({ type: 'history', path })}
+          />
           <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
         </aside>
       )}
@@ -740,6 +996,42 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             movePrompt.resolve(choice);
           }}
         />
+      )}
+      {unsavedPrompt && (
+        <div className="move-prompt__backdrop" onClick={() => setUnsavedPrompt(null)}>
+          <div className="move-prompt" role="dialog" aria-modal="true" data-testid="unsaved-prompt" onClick={(e) => e.stopPropagation()}>
+            <div className="move-prompt__title">{`Save changes to ${wsBasename(unsavedPrompt.path)}?`}</div>
+            <p>{`Manual Save is active and ${unsavedPrompt.path} has unsaved edits. Choosing "Don't Save" still keeps a backup snapshot in File History.`}</p>
+            <div className="move-prompt__actions">
+              <button type="button" onClick={() => setUnsavedPrompt(null)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { path, command } = unsavedPrompt;
+                  setUnsavedPrompt(null);
+                  void buffers.revert(path).then(() => applyNow(command));
+                }}
+              >
+                {"Don't Save"}
+              </button>
+              <button
+                type="button"
+                className="is-primary"
+                onClick={() => {
+                  const { path, command } = unsavedPrompt;
+                  setUnsavedPrompt(null);
+                  void buffers.save(path).then(() => {
+                    if (buffers.get(path)?.state === 'clean') applyNow(command);
+                  });
+                }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

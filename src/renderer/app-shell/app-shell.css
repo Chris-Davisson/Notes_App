@@ -60,6 +60,64 @@
   font-size: var(--font-size-xs);
 }
 
+.app-shell__state.is-unsaved {
+  margin-left: var(--space-2);
+  color: var(--color-warning);
+  font-weight: var(--font-weight-medium);
+}
+
+.app-shell__pill {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.app-shell__pill:hover {
+  color: var(--color-text);
+  border-color: var(--color-accent);
+}
+
+.app-shell__save-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: var(--space-2);
+}
+
+.app-shell__save-btn {
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+  border: var(--size-hairline) solid var(--color-accent-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.app-shell__undo-group {
+  display: inline-flex;
+  align-items: center;
+  margin-left: var(--space-2);
+}
+
+.app-shell__undo-group .app-shell__icon {
+  margin-left: var(--space-1);
+}
+
+.app-shell__icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+  pointer-events: none;
+}
+
 .app-shell__content {
   display: flex;
   flex-direction: column;

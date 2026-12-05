@@ -178,6 +178,36 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
         if (i !== undefined) set('nodes', i, rounded(command.node));
         break;
       }
+      case 'style': {
+        for (const id of command.nodeIds ?? []) patchNode(id, command.patch);
+        for (const id of command.edgeIds ?? []) {
+          const idx = edgeIndex.get(id);
+          if (idx === undefined) continue;
+          const edge = m.edges[idx] as CanvasEdge;
+          const next = withFields(edge, command.patch);
+          if (next !== edge) set('edges', idx, next);
+        }
+        break;
+      }
+      case 'reorder': {
+        const pick = new Set(command.nodeIds.filter((id) => nodeIndex.has(id)));
+        if (pick.size === 0) break;
+        const moving = m.nodes.filter((n) => isNode(n) && pick.has(n.id));
+        const remaining = m.nodes.filter((n) => !(isNode(n) && pick.has(n.id)));
+        let nextNodes: unknown[];
+        if (command.order === 'front') {
+          nextNodes = [...remaining, ...moving];
+        } else {
+          // Keep group nodes beneath cards when sending cards to the back.
+          let insertAt = 0;
+          while (insertAt < remaining.length && isNode(remaining[insertAt]) && (remaining[insertAt] as CanvasNode).type === 'group') insertAt++;
+          nextNodes = [...remaining.slice(0, insertAt), ...moving, ...remaining.slice(insertAt)];
+        }
+        for (let i = 0; i < m.nodes.length; i++) {
+          if (nextNodes[i] !== m.nodes[i]) set('nodes', i, nextNodes[i]);
+        }
+        break;
+      }
       case 'delete': {
         const gone = new Set(command.nodeIds.filter((id) => nodeIndex.has(id)));
         const edgeGone = new Set(command.edgeIds);

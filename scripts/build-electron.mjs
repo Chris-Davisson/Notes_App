@@ -23,7 +23,7 @@ const common = {
   format: 'cjs',
   target: 'node22',
   sourcemap: true,
-  external: ['electron', '@parcel/watcher', 'node-pty'],
+  external: ['electron', '@parcel/watcher', 'node-pty', 'node:sqlite'],
   logLevel: 'info',
 };
 

@@ -1,5 +1,5 @@
 import { acceptCompletion } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
 import { drawSelection, EditorView, keymap } from '@codemirror/view';
@@ -31,6 +31,7 @@ export interface MarkdownSurfaceOptions {
   ctx: RichContext;
   onText(text: string): void;
   onFocus?(): void;
+  onUpdate?(): void;
 }
 
 const LIST_LINE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
@@ -85,6 +86,7 @@ export class MarkdownSurface {
           opts.onFocus?.();
         }
         if (u.docChanged && u.transactions.some((t) => t.docChanged && !t.isUserEvent('external'))) opts.onText(u.state.sliceDoc());
+        if (u.docChanged || u.transactions.length > 0) opts.onUpdate?.();
       }),
       EditorView.domEventHandlers({ mousedown: (e, view) => this.clickLink(e, view) }),
     ];
@@ -165,6 +167,28 @@ export class MarkdownSurface {
   /** Runs a command on this editor (the palette's). */
   run(command: (target: EditorView) => boolean): boolean {
     return command(this.view);
+  }
+
+  canUndo(): boolean {
+    return !this.destroyed && !this.opts.readOnly && undoDepth(this.view.state) > 0;
+  }
+
+  canRedo(): boolean {
+    return !this.destroyed && !this.opts.readOnly && redoDepth(this.view.state) > 0;
+  }
+
+  undo(): boolean {
+    if (!this.canUndo()) return false;
+    const ok = undo(this.view);
+    if (ok) this.focus();
+    return ok;
+  }
+
+  redo(): boolean {
+    if (!this.canRedo()) return false;
+    const ok = redo(this.view);
+    if (ok) this.focus();
+    return ok;
   }
 
   destroy() {

@@ -146,4 +146,31 @@ describe('operation-stack', () => {
     await ops.move(p('b.md'), p('b2.md'));
     expect(ops.list().map((o) => o.label)).toEqual(['Rename b.md to b2.md', 'Rename a.md to a2.md']);
   });
+
+  it('redoes an undone move or restore and guards against changes made since undo', async () => {
+    const { ops, agent, exists } = await setup({ 'a.md': 'original' });
+    const [initial] = await history.list(p('a.md'));
+
+    // Move -> Undo -> Redo -> Undo round-trip
+    await ops.move(p('a.md'), p('notes/b.md'));
+    expect(await ops.redo('op1', false)).toEqual({ ok: false, reason: 'notUndone' });
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await exists('a.md')).toBe(true);
+    expect(await ops.redo('op1', false)).toEqual({ ok: true });
+    expect(await exists('notes/b.md')).toBe(true);
+    expect(ops.list()[0]).toMatchObject({ id: 'op1', undone: false });
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+
+    // Restore -> Undo -> agent edit -> Redo refuses unless forced
+    await writeFile(ws.abs('a.md'), 'changed');
+    const restored = await ops.restore(p('a.md'), initial!.hash);
+    const restoreId = (restored as { operation: OperationSummary }).operation.id;
+    expect(await ops.undo(restoreId, false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('changed');
+
+    await agent('a.md', 'edited after undo');
+    expect(await ops.redo(restoreId, false)).toEqual({ ok: false, reason: 'changedSince', changed: ['a.md'] });
+    expect(await ops.redo(restoreId, true)).toEqual({ ok: true });
+    expect(await readFile(ws.abs('a.md'), 'utf8')).toBe('original');
+  });
 });

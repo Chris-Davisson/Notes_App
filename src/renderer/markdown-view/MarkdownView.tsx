@@ -3,6 +3,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import { openExternal, type RichContext } from '../rich-editor/context';
 import { onReveal } from '../view-renderers/reveal';
+import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { holdMarkdownCommands } from './palette';
 import { MarkdownSurface } from './surface';
 import './markdown-view.css';
@@ -44,6 +45,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       open: (p) => services.open(p),
       openExternal,
     };
+    const undoListeners = new Set<() => void>();
     const surface = new MarkdownSurface({
       parent: host.current,
       text: buffer.text,
@@ -53,12 +55,23 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       autoFocus: false,
       ctx,
       onText: (text) => buffers.edit(path, text, 'user'),
+      onUpdate: () => undoListeners.forEach((fn) => fn()),
     });
     performance.mark('markdown:mounted');
     if (autoFocus) surface.focus();
     const place = viewKey ? places.get(viewKey) : undefined;
     if (place) surface.restorePlace(place);
     const releaseCommands = holdMarkdownCommands(services);
+    const releaseUndoRedo = registerUndoRedo(viewKey, {
+      canUndo: () => surface.canUndo(),
+      canRedo: () => surface.canRedo(),
+      undo: () => surface.undo(),
+      redo: () => surface.redo(),
+      subscribe: (cb) => {
+        undoListeners.add(cb);
+        return () => undoListeners.delete(cb);
+      },
+    });
     const stopReveal = onReveal(path, (line) => surface.revealLine(line));
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') surface.setText(event.newContent);
@@ -68,6 +81,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     onReady?.();
     return () => {
       if (viewKey) places.set(viewKey, surface.place());
+      releaseUndoRedo();
       unsubscribe();
       stopReveal();
       releaseCommands();

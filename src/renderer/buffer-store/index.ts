@@ -13,13 +13,15 @@ export interface BufferStoreOptions {
   api: Pick<NotesApi, 'invoke' | 'on'>;
   autosaveDebounceMs: number;
   caseInsensitive: boolean;
+  /** Initial save mode (`true` by default; `false` disables debounced autosave timers until `save` or `flushAll`). */
+  autoSave?: boolean;
   /**
    * Runs the moment a conflict is detected, before it is reported or anything
    * else happens: app-shell records the unsaved text as `local-unsaved` here
    * (VISION Clarification 4, "Conflict-bar fatigue"). Runs on every detection.
    */
   beforeConflict?: (buffer: Readonly<FileBuffer>) => Promise<void>;
-  /** Runs before Accept Disk replaces unsaved text; app-shell records it the same way. */
+  /** Runs before Accept Disk or Revert replaces unsaved text; app-shell records it the same way. */
   beforeDiscard?: (buffer: Readonly<FileBuffer>) => Promise<void>;
 }
 
@@ -40,10 +42,13 @@ export type BufferStoreHandle = BufferStore & {
    * otherwise. Behaves like an external change: clean reloads, dirty conflicts.
    */
   refresh(path: WsPath): Promise<void>;
+  /** Snapshots any dirty buffers via `beforeDiscard` without writing to disk (used on quit in Manual Save mode). */
+  stashUnsaved(): Promise<void>;
 };
 
 export function createBufferStore(options: BufferStoreOptions): BufferStoreHandle {
   const { api } = options;
+  let autoSaveEnabled = options.autoSave !== false;
   const entries = new Map<string, Entry>();
   const opening = new Map<string, Promise<FileBuffer>>();
   const listeners = new Map<string, Set<(event: BufferEvent) => void>>();
@@ -113,7 +118,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
         b.diskMtimeMs = result.stat.mtimeMs;
         b.state = b.text === text ? 'clean' : 'dirty';
         changed(e);
-        if (b.state === 'dirty') schedule(e);
+        if (b.state === 'dirty' && autoSaveEnabled) schedule(e);
       } else if (result.reason === 'conflict') {
         await conflict(e, result.disk);
       } else {
@@ -237,15 +242,68 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
       if (!e || e.buffer.state === 'readOnly' || text === e.buffer.text) return;
       e.buffer.text = text;
       if (origin !== 'user') return;
+      if (e.buffer.state === 'dirty' && text === e.buffer.diskText) {
+        clearTimer(e);
+        e.buffer.state = 'clean';
+        changed(e);
+        return;
+      }
       if (e.buffer.state === 'clean') e.buffer.state = 'dirty';
       changed(e);
-      schedule(e);
+      if (autoSaveEnabled) schedule(e);
+    },
+
+    async save(path) {
+      await runFlushers(path);
+      const e = entries.get(key(path));
+      if (!e) return;
+      await save(e);
+    },
+
+    async revert(path) {
+      await runFlushers(path);
+      const e = entries.get(key(path));
+      if (!e) return;
+      clearTimer(e);
+      const b = e.buffer;
+      if (b.text !== b.diskText) await snapshotUnsaved(options.beforeDiscard, b);
+      const old = b.text;
+      b.text = b.diskText;
+      if (b.state !== 'readOnly') b.state = 'clean';
+      if (old !== b.text) emit(b.path, { type: 'reloaded', path: b.path, oldContent: old, newContent: b.text });
+      changed(e);
+    },
+
+    isAutoSave() {
+      return autoSaveEnabled;
+    },
+
+    setAutoSave(enabled) {
+      if (autoSaveEnabled === enabled) return;
+      autoSaveEnabled = enabled;
+      for (const e of entries.values()) {
+        if (enabled) {
+          if (e.buffer.state === 'dirty') schedule(e);
+        } else {
+          clearTimer(e);
+        }
+      }
     },
 
     async flushAll() {
       await Promise.all([...entries.values()].map(async (e) => {
         await runFlushers(e.buffer.path);
         await save(e);
+      }));
+    },
+
+    async stashUnsaved() {
+      await Promise.all([...entries.values()].map(async (e) => {
+        await runFlushers(e.buffer.path);
+        clearTimer(e);
+        if (e.buffer.state === 'dirty' && e.buffer.text !== e.buffer.diskText) {
+          await snapshotUnsaved(options.beforeDiscard, e.buffer);
+        }
       }));
     },
 
@@ -291,7 +349,14 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
       await runFlushers(path);
       const e = entries.get(key(path));
       if (!e) return;
-      await save(e);
+      if (autoSaveEnabled) {
+        await save(e);
+      } else {
+        clearTimer(e);
+        if (e.buffer.state === 'dirty' && e.buffer.text !== e.buffer.diskText) {
+          await snapshotUnsaved(options.beforeDiscard, e.buffer);
+        }
+      }
       entries.delete(key(path));
       emit(path, { type: 'closed', path });
     },

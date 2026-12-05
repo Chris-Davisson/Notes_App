@@ -1,4 +1,4 @@
-/* Block: theme-engine (Settings tab). Every size and color comes from config/tokens.json. */
+/* Block: theme-engine (Settings & Self-Customization Studio). Every size and color comes from config/tokens.json. */
 
 .settings {
   flex: 1;
@@ -11,6 +11,33 @@
 .settings__section {
   max-width: var(--size-palette-width);
   margin-bottom: var(--space-6);
+}
+
+.settings__section--wide {
+  max-width: var(--size-preview-max);
+}
+
+.settings__banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-2);
+}
+
+.settings__banner-head .settings__heading {
+  margin: 0;
+}
+
+.settings__pill {
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-accent);
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border: var(--size-hairline) solid var(--color-accent);
+  border-radius: var(--radius-pill);
 }
 
 .settings__heading {
@@ -47,6 +74,7 @@
 }
 
 .settings__note {
+  margin: var(--space-2) 0;
   color: var(--color-text-faint);
 }
 
@@ -62,4 +90,202 @@
   background: none;
   border: none;
   cursor: pointer;
+}
+
+.settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 var(--space-3);
+}
+
+.settings__btn {
+  padding: var(--space-1) var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.settings__btn:hover:not(:disabled) {
+  background-color: var(--color-surface-hover);
+}
+
+.settings__btn:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+}
+
+.settings__btn--primary {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  font-weight: var(--font-weight-medium);
+}
+
+.settings__btn--danger {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+}
+
+.settings__theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-theme-card), 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.settings__theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  text-align: left;
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.settings__theme-card.is-active {
+  border-color: var(--color-accent);
+  outline: var(--size-hairline) solid var(--color-accent);
+}
+
+.settings__theme-name {
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+}
+
+.settings__theme-dots {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.settings__dot {
+  width: var(--size-card-port);
+  height: var(--size-card-port);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: 50%;
+}
+
+.settings__studio-box {
+  padding: var(--space-3);
+  margin-top: var(--space-2);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+}
+
+.settings__color-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--size-inspector-sidebar), 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.settings__color-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.settings__color-inputs {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.settings__color-inputs input[type='text'] {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.settings__log {
+  padding: var(--space-3);
+  margin-top: var(--space-2);
+  background-color: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.settings__log.is-ok {
+  border-color: var(--color-success);
+}
+
+.settings__log.is-err {
+  border-color: var(--color-danger);
+}
+
+.settings__log-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-xs);
+}
+
+.settings__log pre {
+  max-height: var(--size-sidebar-width);
+  margin: 0;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+}
+
+.settings__keymap {
+  display: flex;
+  flex-direction: column;
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.settings__keymap-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.settings__keymap-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.settings__kbd {
+  padding: calc(var(--space-1) / 2) var(--space-2);
+  font-family: var(--font-mono);
+  color: var(--color-accent);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.settings__recorder {
+  padding: var(--space-1) var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  color: var(--color-warning);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-warning);
+  border-radius: var(--radius-sm);
+  outline: none;
 }

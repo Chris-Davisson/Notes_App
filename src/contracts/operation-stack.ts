@@ -13,6 +13,8 @@ export interface OperationSummary {
   time: number;
   /** Every file the operation wrote or moved. For a move, the moved file or folder comes first. */
   touched: WsPath[];
+  /** Original path before a `move` operation, used to retarget open tabs on undo/redo. */
+  from?: WsPath;
   undone: boolean;
 }
 
@@ -20,6 +22,11 @@ export type UndoResult =
   | { ok: true }
   | { ok: false; reason: 'changedSince'; changed: WsPath[] }
   | { ok: false; reason: 'notFound' | 'alreadyUndone' | 'error'; message?: string };
+
+export type RedoResult =
+  | { ok: true }
+  | { ok: false; reason: 'changedSince'; changed: WsPath[] }
+  | { ok: false; reason: 'notFound' | 'notUndone' | 'error'; message?: string };
 
 export type OperationResult =
   | { ok: true; operation: OperationSummary }
@@ -41,6 +48,8 @@ export interface OperationInvoke {
   'ops:list': { args: []; result: OperationSummary[] };
   /** `force` applies the undo after the user has seen the files changed since. */
   'ops:undo': { args: [id: string, force: boolean]; result: UndoResult };
+  /** Reapplies an undone workspace operation after checking post-undo mtimes (unless `force`). */
+  'ops:redo': { args: [id: string, force: boolean]; result: RedoResult };
 }
 
 export interface OperationEvents {

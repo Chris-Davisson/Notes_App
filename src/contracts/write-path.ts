@@ -58,12 +58,86 @@ export type PdfPagesResult =
   | { ok: true; pages: { width: number; height: number }[] }
   | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
 
+/** A bounded byte slice of any file, for the universal binary, hex, WASM and 3D mesh views. */
+export type ReadBytesResult =
+  | { ok: true; bytes: Uint8Array; totalSize: number; mtimeMs: number }
+  | { ok: false; reason: 'notFound' | 'denied' | 'error'; message?: string };
+
+export interface ArchiveEntrySummary {
+  path: string;
+  isDir: boolean;
+  compressedSize: number;
+  uncompressedSize: number;
+  mtimeMs: number | null;
+  method: string;
+}
+
+export interface ArchiveSummary {
+  format: 'zip' | 'tar' | 'gzip';
+  totalEntries: number;
+  totalUncompressedBytes: number;
+  entries: ArchiveEntrySummary[];
+}
+
+export type OfficeBlock =
+  | { kind: 'heading'; level: number; text: string }
+  | { kind: 'paragraph'; text: string }
+  | { kind: 'list'; items: string[] }
+  | { kind: 'table'; rows: string[][] };
+
+export type OfficeSummary =
+  | { type: 'document'; title: string; blocks: OfficeBlock[]; markdown: string }
+  | { type: 'workbook'; sheets: { name: string; rows: string[][] }[] }
+  | { type: 'presentation'; slides: { number: number; title: string; bullets: string[]; notes: string }[] }
+  | { type: 'ebook'; title: string; creator: string; chapters: { id: string; title: string; paragraphs: string[] }[] };
+
+export type InspectArchiveResult =
+  | { ok: true; archive: ArchiveSummary; office: OfficeSummary | null }
+  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+
+export type ReadArchiveEntryResult =
+  | { ok: true; kind: 'text' | 'binary'; text?: string; bytes: Uint8Array }
+  | { ok: false; reason: 'notFound' | 'tooLarge' | 'unreadable' | 'denied' | 'error'; message?: string };
+
+export interface SqliteColumnSummary {
+  name: string;
+  type: string;
+  notNull: boolean;
+  pk: boolean;
+}
+
+export interface SqliteTableSummary {
+  name: string;
+  kind: 'table' | 'view';
+  rowCount: number;
+  sql: string;
+  columns: SqliteColumnSummary[];
+}
+
+export type InspectSqliteResult =
+  | { ok: true; tables: SqliteTableSummary[]; sizeBytes: number }
+  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+
+export type QuerySqliteResult =
+  | { ok: true; columns: string[]; rows: string[][]; durationMs: number; truncated: boolean }
+  | { ok: false; reason: 'notFound' | 'denied' | 'error'; message?: string };
+
 export interface WritePathInvoke {
   'fs:readText': { args: [path: WsPath]; result: ReadTextResult };
   /** Up to `maxBytes` of a text file, decoded. Unlike `fs:readText` it is not a buffer read, so history is not told. */
   'fs:readPreview': { args: [path: WsPath, maxBytes: number]; result: ReadPreviewResult };
   /** The page sizes of a PDF (`unreadable` when none are found). Not a buffer read. */
   'fs:pdfPages': { args: [path: WsPath]; result: PdfPagesResult };
+  /** Reads `[offset, offset + length)` of any file (clamped in main) for binary, hex, 3D and WASM inspection. */
+  'fs:readBytes': { args: [path: WsPath, offset: number, length: number]; result: ReadBytesResult };
+  /** Lists an archive (.zip, .tar, .tgz, .gz) and extracts structured Office/EPUB content when applicable. */
+  'fs:inspectArchive': { args: [path: WsPath]; result: InspectArchiveResult };
+  /** Reads a single entry inside an archive up to `archivePreviewLimitBytes`. */
+  'fs:readArchiveEntry': { args: [path: WsPath, entryPath: string]; result: ReadArchiveEntryResult };
+  /** Inspects a SQLite database file read-only (`node:sqlite`). */
+  'fs:inspectSqlite': { args: [path: WsPath]; result: InspectSqliteResult };
+  /** Runs a read-only SQL query against a SQLite database file. */
+  'fs:querySqlite': { args: [path: WsPath, sql: string, limit: number]; result: QuerySqliteResult };
   'fs:writeText': { args: [request: WriteTextRequest]; result: MutationResult };
   'fs:createFile': { args: [path: WsPath, text: string]; result: MutationResult };
   'fs:createFolder': { args: [path: WsPath]; result: MutationResult };

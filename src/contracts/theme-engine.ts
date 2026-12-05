@@ -31,6 +31,10 @@ export interface AppSettings {
   typography: Typography;
   /** The sidebar's width in CSS px, set by dragging its edge; null keeps the `size.sidebar-width` token. Within `config/behavior.json#sidebarWidthRange`. */
   sidebarWidth: number | null;
+  /** Whether edits save automatically after `autosaveDebounceMs` (`true` by default); `false` enables Manual Save mode. */
+  autoSave?: boolean;
+  /** Optional user hotkey overrides (`commandId → binding`); omitted when none are set. */
+  keymap?: Record<string, string>;
 }
 
 export interface SettingsInvoke {
@@ -39,6 +43,10 @@ export interface SettingsInvoke {
   'settings:set': { args: [patch: Partial<AppSettings>]; result: AppSettings };
   /** Custom themes in app data `themes/` (`folder`); files that do not validate are skipped. */
   'settings:listThemes': { args: []; result: { folder: string; themes: CustomTheme[] } };
+  /** Saves or updates a validated custom theme file in app data `themes/`. */
+  'settings:saveTheme': { args: [theme: CustomTheme]; result: { ok: boolean; themes: CustomTheme[] } };
+  /** Deletes a custom theme file in app data `themes/`. */
+  'settings:deleteTheme': { args: [id: string]; result: { ok: boolean; themes: CustomTheme[] } };
 }
 
 export interface SettingsEvents {

@@ -57,6 +57,18 @@ export const behaviorSchema = z
     terminalMaxSessions: count,
     /** Lines a terminal keeps above the screen. */
     terminalScrollback: count,
+    /** Bytes read per chunk in the universal binary/hex inspector. */
+    binaryChunkBytes: bytes,
+    /** Largest uncompressed entry previewed inline from an archive or Office container. */
+    archivePreviewLimitBytes: bytes,
+    /** Default row limit returned per SQLite table or read-only query preview. */
+    sqliteMaxRows: count,
+    /** Screen-pixel snap distance for smart alignment guides on boards. */
+    canvasSnapPx: z.number().nonnegative(),
+    /** World-unit offset applied when duplicating or pasting board cards. */
+    canvasCloneOffsetPx: z.number().positive(),
+    /** Camera animation duration when stepping between frames in Canvas Presentation Mode. */
+    presentationStepMs: ms,
   })
   .strict();
 

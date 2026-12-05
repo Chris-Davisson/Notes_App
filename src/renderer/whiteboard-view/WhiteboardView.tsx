@@ -5,6 +5,7 @@ import type { WhiteboardViewProps } from '../../contracts/views';
 import { behavior } from '../../shared/config';
 import { createCanvasDocument } from '../canvas-document';
 import { api } from '../ipc';
+import { registerUndoRedo } from '../view-renderers/undo-redo';
 import type { Preview } from './context';
 import type { Viewport } from './geometry';
 import { InfiniteCanvas } from './InfiniteCanvas';
@@ -24,14 +25,32 @@ const isViewport = (v: unknown): v is Viewport =>
  * Block: whiteboard-view (renderer). A `.canvas` file as a board: the
  * canvas-document over its buffer, and the ported infinite canvas drawing it.
  */
-export const WhiteboardView = memo(function WhiteboardView({ path, buffers, workspaceId, files, autoFocus, onOpen, onBundle, createNote, renderCardEditor, renderTextEditor, renderPage, colorizeCode, onReady }: WhiteboardViewProps) {
+export const WhiteboardView = memo(function WhiteboardView({ path, buffers, workspaceId, files, viewKey, autoFocus, onOpen, onBundle, createNote, renderCardEditor, renderTextEditor, renderPage, colorizeCode, onReady }: WhiteboardViewProps) {
   // The effect owns the document, so StrictMode's double mount disposes the first one.
   const [doc, setDoc] = useState<CanvasDocument | null>(null);
   useEffect(() => {
     const d = createCanvasDocument({ path, buffers });
     setDoc(d);
-    return () => d.dispose();
-  }, [path, buffers]);
+    const releaseUndoRedo = registerUndoRedo(viewKey, {
+      canUndo: () => d.snapshot().canUndo,
+      canRedo: () => d.snapshot().canRedo,
+      undo: () => {
+        if (!d.snapshot().canUndo) return false;
+        d.undo();
+        return true;
+      },
+      redo: () => {
+        if (!d.snapshot().canRedo) return false;
+        d.redo();
+        return true;
+      },
+      subscribe: d.subscribe,
+    });
+    return () => {
+      releaseUndoRedo();
+      d.dispose();
+    };
+  }, [path, buffers, viewKey]);
   const snap = useSyncExternalStore(doc?.subscribe ?? noSubscribe, () => doc?.snapshot() ?? LOADING);
 
   const [saved, setSaved] = useState<Viewport | null | undefined>(undefined);
@@ -52,6 +71,11 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
   const pdfPages = useCallback(async (file: WsPath) => {
     const r = await api.invoke('fs:pdfPages', file);
     return r.ok ? r.pages : null;
+  }, []);
+
+  const outgoingTargets = useCallback(async (file: WsPath) => {
+    const refs = await api.invoke('refs:outgoing', file);
+    return refs.flatMap((r) => (r.target ? [r.target] : []));
   }, []);
 
   // A board that cannot be drawn still counts as shown.
@@ -91,6 +115,7 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
       colorizeCode={colorizeCode}
       readPreview={readPreview}
       pdfPages={pdfPages}
+      outgoingTargets={outgoingTargets}
       saveViewport={saveViewport}
       onReady={onReady}
     />

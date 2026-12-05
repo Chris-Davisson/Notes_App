@@ -80,6 +80,11 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
       saveExpanded();
       notify();
     },
+    expandSubtree(path, open) {
+      model.setSubtreeExpanded(path, open);
+      saveExpanded();
+      notify();
+    },
     reveal(path) {
       model.reveal(path);
       saveExpanded();
@@ -110,6 +115,13 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
         case 'duplicate':
           check(await api.invoke('fs:copy', command.path, wsDuplicateName(command.path, (c) => model.get(c) !== undefined)), command);
           break;
+        case 'copyInto': {
+          const wanted = wsJoin(command.targetDir, wsBasename(command.path));
+          const dest = model.get(wanted) !== undefined ? wsDuplicateName(wanted, (c) => model.get(c) !== undefined) : wanted;
+          check(await api.invoke('fs:copy', command.path, dest), command);
+          if (command.targetDir) model.reveal(dest);
+          break;
+        }
         case 'trash':
           check(await api.invoke('fs:trash', command.path), command);
           break;

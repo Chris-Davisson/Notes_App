@@ -26,6 +26,9 @@ describe('app settings', () => {
     expect((await store.set({ sidebarWidth: 0 })).sidebarWidth).toBe(narrowest);
     expect((await store.set({ sidebarWidth: null })).sidebarWidth).toBeNull();
     expect((await store.set({ typography: { uiFont: 'x; } body { color: red', monoFont: null, scale: 1 } })).typography.uiFont).toBeNull();
+    expect((await store.set({ autoSave: false })).autoSave).toBe(false);
+    expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).autoSave).toBe(false);
+    expect((await store.set({ autoSave: true })).autoSave).toBeUndefined();
   });
 
   it('lists custom themes, keeping only overrides of existing tokens with plain values', async () => {
@@ -37,5 +40,19 @@ describe('app settings', () => {
     expect(themes).toEqual([{ id: 'dusk', name: 'Dusk', base: 'dark', tokens: { color: { accent: '#ff8800' }, radius: { md: '10px' } } }]);
     expect((await store.set({ theme: 'dusk' })).theme).toBe('dusk');
     expect(validTheme('x', null)).toBeNull();
+
+    // Saves and deletes custom themes, and persists non-empty keymap overrides.
+    const saved = await store.saveTheme({ id: 'aurora', name: 'Aurora', base: 'obsidian', tokens: { color: { accent: '#22d3ee' } } });
+    expect(saved.ok).toBe(true);
+    expect(saved.themes.map((t) => t.id)).toEqual(['aurora', 'dusk']);
+
+    const withKeys = await store.set({ theme: 'aurora', keymap: { openFile: 'Mod+K' } });
+    expect(withKeys.keymap).toEqual({ openFile: 'Mod+K' });
+    const clearedKeys = await store.set({ keymap: {} });
+    expect(clearedKeys.keymap).toBeUndefined();
+
+    const deleted = await store.deleteTheme('aurora');
+    expect(deleted.ok).toBe(true);
+    expect((await store.get()).theme).toBe(getConfig().tokens.defaultTheme);
   });
 });

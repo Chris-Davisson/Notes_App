@@ -6,7 +6,7 @@ import type { WsPath } from '../contracts/paths';
 import type { BoardNeighbour } from '../contracts/reference-index';
 import type { FileChange } from '../contracts/watcher';
 import type { ScanSummary } from '../contracts/workspace-scanner';
-import type { MutationHooks } from '../contracts/write-path';
+import type { MutationHooks, MutationResult } from '../contracts/write-path';
 import { behavior } from '../shared/config';
 import { createIgnoreMatcher } from '../shared/ignore';
 import type { Access } from './access';
@@ -18,6 +18,7 @@ import { createReferenceIndex, type ReferenceIndex } from './reference-index';
 import { createTextIndex, type TextIndex, type TextIndexChannel } from './text-index';
 import { buildBundle } from './context-bundler';
 import { boardNeighbours } from './reference-index/boards';
+import { synthesizeArchitectureCanvas } from './self-host';
 import { createWatcher, type WatcherHandle } from './watcher';
 import { Scanner } from './workspace-scanner';
 import { createWritePath, type WritePath } from './write-path';
@@ -244,6 +245,22 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   });
   handle('fs:readPreview', (path, maxBytes) => current().writePath.readPreview(path, maxBytes));
   handle('fs:pdfPages', (path) => current().writePath.pdfPages(path));
+  handle('fs:readBytes', (path, offset, length) => current().writePath.readBytes(path, offset, length));
+  handle('fs:inspectArchive', (path) => current().writePath.inspectArchive(path, behavior('archivePreviewLimitBytes')));
+  handle('fs:readArchiveEntry', (path, entryPath) => current().writePath.readArchiveEntry(path, entryPath, behavior('archivePreviewLimitBytes')));
+  handle('fs:inspectSqlite', (path) => current().writePath.inspectSqlite(path));
+  handle('fs:querySqlite', (path, sql, limit) => current().writePath.querySqlite(path, sql, limit || behavior('sqliteMaxRows')));
+  handle('app:generateSelfCanvas', async (targetPath): Promise<MutationResult> => {
+    const s = current();
+    const root = access.root;
+    if (!root) return { ok: false, reason: 'denied', message: 'No workspace is open' };
+    const text = await synthesizeArchitectureCanvas(root);
+    const existing = await s.writePath.readText(targetPath);
+    if (existing.ok) {
+      return s.writePath.writeText({ path: targetPath, text, bom: existing.content.bom, expectedMtimeMs: existing.content.mtimeMs });
+    }
+    return s.writePath.createFile(targetPath, text);
+  });
   handle('fs:writeText', (request) => current().writePath.writeText(request));
   handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
   handle('fs:createFolder', (path) => current().writePath.createFolder(path));
@@ -323,6 +340,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   handle('ops:restore', (path, hash) => current().ops.restore(path, hash));
   handle('ops:list', () => current().ops.list());
   handle('ops:undo', (id, force) => current().ops.undo(id, force));
+  handle('ops:redo', (id, force) => current().ops.redo(id, force));
 
   return {
     open,
@@ -343,6 +361,7 @@ export function registerAccessHandlers(
   appState: AppState,
   benchWorkspace: string | null,
   historyRoot: string,
+  selfSourceRoot: string | null = null,
 ): void {
   handle('access:openWorkspaceDialog', async () => {
     const win = BrowserWindow.getFocusedWindow();
@@ -355,6 +374,7 @@ export function registerAccessHandlers(
     const folder = benchWorkspace ?? (await access.lastWorkspacePath());
     return folder ? host.open(folder) : null;
   });
+  handle('access:openSelfSource', async () => (selfSourceRoot ? host.open(selfSourceRoot) : null));
   handle('access:getWorkspace', () => access.workspace);
   handle('access:listReattachCandidates', () => access.reattachCandidates());
   handle('access:reattach', async (workspaceId) => {

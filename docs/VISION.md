@@ -121,12 +121,18 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced (Phase 3 decision 1) |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Shift+E focus tree | Default hotkey per command id |
 | `terminalShell` | empty | The terminal's shell; empty: PowerShell on Windows, the login shell elsewhere (Phase 7 decision 3) |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once (Phase 7 decision 5) |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |
 | `bundleMaxBytes` | 400,000 bytes | Size past which a context bundle cuts its linked files to excerpts; the starting files stay whole (Phase 6 decision 10) |
 | `webReloadDebounceMs` | 100 ms | Quiet time after a Live Web page's files change before it reloads, and before unsaved buffer text is pushed to it (Phase 5 decisions 2, 6) |
+| `binaryChunkBytes` | 64 KB | Chunk size read at a time by the binary and hex inspector |
+| `archivePreviewLimitBytes` | 1 MB | Largest uncompressed entry previewed inline from an archive or Office container |
+| `sqliteMaxRows` | 500 | Default row limit returned per SQLite table or read-only query preview |
+| `canvasSnapPx` | 8 px | Screen-pixel snap threshold for smart alignment guides on boards |
+| `canvasCloneOffsetPx` | 32 px | World-unit offset applied when duplicating or pasting board cards |
+| `presentationStepMs` | 280 ms | Camera flight duration when stepping between frames in Canvas Presentation Mode |
 
 **Where the Effort Goes:** Obsidian already covers plain Markdown vaults, a live file tree, split panes, and JSON Canvas (Obsidian created the format). Matching it there is table stakes, not the point. Design and build time should concentrate on what Obsidian does not do: live HTML cards on boards, notes that agents and you edit safely at once, and the LLM context tools.
 

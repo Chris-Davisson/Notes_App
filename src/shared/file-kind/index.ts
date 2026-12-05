@@ -6,12 +6,36 @@ import type { WsPath } from '../../contracts/paths';
  * media-protocol's allowlist. Not a block: a shared lookup for whiteboard-view
  * and view-renderers.
  */
-export type FileKind = 'note' | 'text' | 'image' | 'video' | 'audio' | 'html' | 'board' | 'csv' | 'pdf' | 'other';
+export type FileKind =
+  | 'note'
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'html'
+  | 'board'
+  | 'csv'
+  | 'pdf'
+  | 'font'
+  | 'archive'
+  | 'office'
+  | 'sqlite'
+  | 'model3d'
+  | 'notebook'
+  | 'diagram'
+  | 'wasm'
+  | 'data'
+  | 'other';
 
 const BY_EXTENSION: Record<string, FileKind> = {
   md: 'note',
   markdown: 'note',
+  mdx: 'note',
   csv: 'csv',
+  tsv: 'csv',
+  psv: 'csv',
+  jsonl: 'csv',
+  ndjson: 'csv',
   canvas: 'board',
   html: 'html',
   htm: 'html',
@@ -35,13 +59,57 @@ const BY_EXTENSION: Record<string, FileKind> = {
   ogg: 'audio',
   oga: 'audio',
   flac: 'audio',
+  aac: 'audio',
+  opus: 'audio',
   pdf: 'pdf',
-  zip: 'other',
+  ttf: 'font',
+  otf: 'font',
+  woff: 'font',
+  woff2: 'font',
+  zip: 'archive',
+  tar: 'archive',
+  tgz: 'archive',
+  gz: 'archive',
+  jar: 'archive',
+  whl: 'archive',
+  vsix: 'archive',
+  apk: 'archive',
+  ipa: 'archive',
+  docx: 'office',
+  odt: 'office',
+  xlsx: 'office',
+  pptx: 'office',
+  epub: 'office',
+  sqlite: 'sqlite',
+  sqlite3: 'sqlite',
+  db: 'sqlite',
+  db3: 'sqlite',
+  obj: 'model3d',
+  stl: 'model3d',
+  ply: 'model3d',
+  ipynb: 'notebook',
+  excalidraw: 'diagram',
+  mermaid: 'diagram',
+  mmd: 'diagram',
+  wasm: 'wasm',
+  geojson: 'data',
+  ics: 'data',
+  vcf: 'data',
+  eml: 'data',
   exe: 'other',
   dll: 'other',
+  so: 'other',
+  dylib: 'other',
+  bin: 'other',
+  dat: 'other',
+  class: 'other',
+  o: 'other',
+  pyc: 'other',
+  dmg: 'other',
+  iso: 'other',
 };
 
-/** Anything not listed is read as text; a binary file shows as `other` once its preview read says so. */
+/** Anything not listed is read as text; a binary file shows in the universal binary inspector once its read says so. */
 export function fileKindOf(path: WsPath | string): FileKind {
   const name = path.slice(path.lastIndexOf('/') + 1);
   const dot = name.lastIndexOf('.');

@@ -109,6 +109,19 @@ export class TreeModel {
     this.cache = null;
   }
 
+  /** Expands or collapses `path` and all nested folders beneath it (`''` targets every folder). */
+  setSubtreeExpanded(path: WsPath, open: boolean): void {
+    const rootKey = this.key(path);
+    for (const [k, stat] of this.entries) {
+      if (stat.kind !== 'dir') continue;
+      if (rootKey === '' || k === rootKey || k.startsWith(`${rootKey}/`)) {
+        if (open) this.expanded.add(k);
+        else this.expanded.delete(k);
+      }
+    }
+    this.cache = null;
+  }
+
   /** Expands every ancestor of `path`. */
   reveal(path: WsPath): void {
     for (let dir = wsDirname(path); dir !== ''; dir = wsDirname(dir)) this.expanded.add(this.key(dir));

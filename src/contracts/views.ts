@@ -79,6 +79,8 @@ export interface WhiteboardViewProps {
   buffers: BufferStore;
   workspaceId: string;
   files: WhiteboardFiles;
+  /** Tab key for header undo/redo registration. */
+  viewKey?: string;
   /** Keyboard focus goes to the board on mount. */
   autoFocus: boolean;
   /** Opens a file in the active pane (a file card's Open). */

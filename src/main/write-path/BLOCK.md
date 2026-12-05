@@ -20,6 +20,8 @@ Written from the contract, not ported (`graph_app` was not available then); comp
 
 `fs:pdfPages` (board Fit to PDF) reads a PDF and returns its page sizes from its page dictionaries, including those in Flate-compressed object streams (`src/shared/pdf-pages`); `unreadable` when it finds none. Not a buffer read either.
 
+`fs:readBytes`, `fs:inspectArchive`, `fs:readArchiveEntry`, `fs:inspectSqlite` and `fs:querySqlite` provide read-only binary slices (`binaryChunkBytes`), archive and Office/EPUB container inspection (`archivePreviewLimitBytes`, `src/shared/binary-formats`), and read-only `node:sqlite` inspection (`sqliteMaxRows`), all resolved strictly through `access`.
+
 ## Dependencies
 
 access, watcher, history and reference-index (the hooks, composed in `src/main/workspace.ts`), config
@@ -30,4 +32,4 @@ none
 
 ## Tests
 
-`write-path.test.ts`: BOM/EOL byte for byte, read-only large files, binary, previews cut at a whole character, mtime conflict, EPERM/EBUSY retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied, permission bits kept, a symlinked file written through to its target. `src/main/workspace.test.ts` covers the IPC wiring.
+`write-path.test.ts`: BOM/EOL byte for byte, read-only large files, binary, previews cut at a whole character, mtime conflict, EPERM/EBUSY retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied, permission bits kept, a symlinked file written through to its target. `inspect.test.ts`: bounded byte slices, ZIP/DOCX inspection, read-only SQLite queries, and self-host architecture `.canvas` synthesis. `src/main/workspace.test.ts` covers the IPC wiring.

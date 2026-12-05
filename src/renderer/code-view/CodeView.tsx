@@ -3,6 +3,7 @@ import type { FileBuffer } from '../../contracts/buffer-store';
 import type { CodeViewProps } from '../../contracts/views';
 import { languageFor, monaco, editorOptions } from './monaco';
 import { onReveal } from '../view-renderers/reveal';
+import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { applyReload } from './reload';
 import './code-view.css';
 
@@ -18,11 +19,32 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     if (!host.current || !buffer) return;
     const model = monaco.editor.createModel(buffer.text, languageFor(path));
     model.setEOL(buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
-    const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: buffer.state === 'readOnly' });
+    let isReadOnly = buffer.state === 'readOnly';
+    const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: isReadOnly });
     const guard = { applying: false };
+    let minAltVersion = model.getAlternativeVersionId();
+    let maxAltVersion = minAltVersion;
+    const undoListeners = new Set<() => void>();
+    const notifyUndo = () => undoListeners.forEach((fn) => fn());
 
-    const changes = model.onDidChangeContent(() => {
-      if (!guard.applying) buffers.edit(path, model.getValue(), 'user');
+    const changes = model.onDidChangeContent((e) => {
+      const alt = model.getAlternativeVersionId();
+      if (guard.applying) {
+        minAltVersion = alt;
+        maxAltVersion = alt;
+        notifyUndo();
+        return;
+      }
+      if (e.isUndoing) {
+        minAltVersion = Math.min(minAltVersion, alt);
+      } else if (e.isRedoing) {
+        maxAltVersion = Math.max(maxAltVersion, alt);
+      } else {
+        maxAltVersion = alt;
+        if (alt < minAltVersion) minAltVersion = alt;
+      }
+      buffers.edit(path, model.getValue(), 'user');
+      notifyUndo();
     });
     const target = {
       saveViewState: () => editor.saveViewState(),
@@ -34,10 +56,32 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       if (event.type === 'reloaded') {
         applyReload(target, event.newContent, guard);
       } else if (event.type === 'changed') {
-        editor.updateOptions({ readOnly: (event.buffer as FileBuffer).state === 'readOnly' });
+        isReadOnly = (event.buffer as FileBuffer).state === 'readOnly';
+        editor.updateOptions({ readOnly: isReadOnly });
         // Another view of the same buffer edited it (a second pane, a board): this editor follows, keeping its place.
         if (event.buffer.text !== model.getValue()) applyReload(target, event.buffer.text, guard);
+        notifyUndo();
       }
+    });
+    const releaseUndoRedo = registerUndoRedo(viewKey, {
+      canUndo: () => !isReadOnly && model.getAlternativeVersionId() > minAltVersion,
+      canRedo: () => !isReadOnly && model.getAlternativeVersionId() < maxAltVersion,
+      undo: () => {
+        if (isReadOnly || model.getAlternativeVersionId() <= minAltVersion) return false;
+        editor.trigger('header', 'undo', null);
+        editor.focus();
+        return true;
+      },
+      redo: () => {
+        if (isReadOnly || model.getAlternativeVersionId() >= maxAltVersion) return false;
+        editor.trigger('header', 'redo', null);
+        editor.focus();
+        return true;
+      },
+      subscribe: (cb) => {
+        undoListeners.add(cb);
+        return () => undoListeners.delete(cb);
+      },
     });
     const saved = viewKey ? viewStates.get(viewKey) : undefined;
     if (saved) editor.restoreViewState(saved);
@@ -49,6 +93,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     });
     onReady?.();
     return () => {
+      releaseUndoRedo();
       stopReveal();
       const state = editor.saveViewState();
       if (viewKey && state) viewStates.set(viewKey, state);

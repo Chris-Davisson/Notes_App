@@ -4,11 +4,19 @@ import type { OperationSummary } from '../../contracts/operation-stack';
 import type { WsPath } from '../../contracts/paths';
 import { api } from '../ipc';
 
-/** Recent Operations (VISION Clarification 8): every workspace operation with Undo, newest first. */
-export function RecentOperations({ onUndone, onShowHistory }: { onUndone(op: OperationSummary): void; onShowHistory(path: WsPath): void }) {
+/** Recent Operations (VISION Clarification 8): every workspace operation with Undo and Redo, newest first. */
+export function RecentOperations({
+  onUndone,
+  onRedone,
+  onShowHistory,
+}: {
+  onUndone(op: OperationSummary): void;
+  onRedone?(op: OperationSummary): void;
+  onShowHistory(path: WsPath): void;
+}) {
   const [ops, setOps] = useState<OperationSummary[]>([]);
   const [expanded, setExpanded] = useState(false);
-  const [confirm, setConfirm] = useState<{ op: OperationSummary; changed: WsPath[] } | null>(null);
+  const [confirm, setConfirm] = useState<{ op: OperationSummary; action: 'undo' | 'redo'; changed: WsPath[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -21,13 +29,18 @@ export function RecentOperations({ onUndone, onShowHistory }: { onUndone(op: Ope
     };
   }, []);
 
-  const undo = async (op: OperationSummary, force: boolean) => {
+  const runAction = async (action: 'undo' | 'redo', op: OperationSummary, force: boolean) => {
     setError(null);
     setConfirm(null);
-    const result = await api.invoke('ops:undo', op.id, force);
-    if (result.ok) onUndone(op);
-    else if (result.reason === 'changedSince') setConfirm({ op, changed: result.changed });
-    else setError(`Undo failed: ${result.message ?? result.reason}`);
+    const result = await api.invoke(action === 'undo' ? 'ops:undo' : 'ops:redo', op.id, force);
+    if (result.ok) {
+      if (action === 'undo') onUndone(op);
+      else onRedone?.(op);
+    } else if (result.reason === 'changedSince') {
+      setConfirm({ op, action, changed: result.changed });
+    } else {
+      setError(`${action === 'undo' ? 'Undo' : 'Redo'} failed: ${result.message ?? result.reason}`);
+    }
   };
 
   if (ops.length === 0) return null;
@@ -44,23 +57,28 @@ export function RecentOperations({ onUndone, onShowHistory }: { onUndone(op: Ope
                 {op.label}
               </span>
               {op.undone ? (
-                <span className="recent-ops__done">Undone</span>
+                <>
+                  <span className="recent-ops__done">Undone</span>
+                  <button type="button" className="app-shell__link" onClick={() => void runAction('redo', op, false)}>
+                    Redo
+                  </button>
+                </>
               ) : (
-                <button type="button" className="app-shell__link" onClick={() => void undo(op, false)}>
+                <button type="button" className="app-shell__link" onClick={() => void runAction('undo', op, false)}>
                   Undo
                 </button>
               )}
               {confirm?.op.id === op.id && (
                 <div className="recent-ops__confirm" role="alert">
-                  <span>Changed since this operation:</span>
+                  <span>{confirm.action === 'undo' ? 'Changed since this operation:' : 'Changed since this undo:'}</span>
                   {confirm.changed.map((p) => (
                     <button key={p} type="button" className="app-shell__link" onClick={() => onShowHistory(p)}>
                       {p}
                     </button>
                   ))}
                   <span className="recent-ops__actions">
-                    <button type="button" className="app-shell__link" onClick={() => void undo(op, true)}>
-                      Undo anyway
+                    <button type="button" className="app-shell__link" onClick={() => void runAction(confirm.action, op, true)}>
+                      {confirm.action === 'undo' ? 'Undo anyway' : 'Redo anyway'}
                     </button>
                     <button type="button" className="app-shell__link" onClick={() => setConfirm(null)}>
                       Cancel

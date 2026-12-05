@@ -29,9 +29,13 @@ export interface CommandRegistry {
   /** Adds commands; returns the function that removes them. */
   register(commands: readonly Command[]): () => void;
   list(): Command[];
+  /** Every registered command, including ones currently disabled in the active context (for Settings keymap editing). */
+  listAll?(): Command[];
   run(id: string): boolean;
   /** The binding for a command, as shown in the palette. */
   bindingOf(id: string): string | undefined;
+  /** Updates the active keymap bindings at run time. */
+  setKeymap?(keymap: Readonly<Record<string, string>>): void;
   /** Runs the command bound to this key event; true when one ran. */
   dispatch(event: KeyInput): boolean;
   subscribe(listener: () => void): () => void;

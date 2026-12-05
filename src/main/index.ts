@@ -14,6 +14,7 @@ import { AppState } from './app-state';
 import { registerPrivilegedSchemes } from './schemes';
 import { emit, handle, onSend, setIpcWindow } from './ipc';
 import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
+import { findSelfSourceRoot, inspectSelfStatus, runSelfBuild } from './self-host';
 import { SettingsStore } from './settings';
 import { chooseShell, createTerminalHost, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
 import { workerChannel } from './text-index';
@@ -39,7 +40,9 @@ function benchWorkspaceArg(): string | null {
 let workspaceHost: WorkspaceHost | null = null;
 let webSandbox: WebSandbox | null = null;
 let workspaceIdNow: () => string | null = () => null;
+let workspaceRootNow: () => string | null = () => null;
 let terminals: TerminalHost | null = null;
+let selfSourceRoot: string | null = null;
 
 /** node-pty loads with the first terminal, never on the start path (Phase 7 decision 7). */
 let spawnPty: SpawnPty | null = null;
@@ -60,12 +63,23 @@ const YOUTUBE_REFERER = 'https://dev.davisson.notesapp/';
 const pathsOf = (changes: FileChange[]): WsPath[] => changes.map((c) => (c.type === 'delete' ? c.path : c.stat.path));
 
 function registerAppHandlers(): void {
+  selfSourceRoot = findSelfSourceRoot([app.getAppPath(), __dirname, process.cwd()]);
   handle('app:getInfo', () => ({
     name: app.getName(),
     version: app.getVersion(),
     platform: (process.platform === 'win32' || process.platform === 'darwin' ? process.platform : 'linux') as AppInfo['platform'],
     caseInsensitivePaths: caseInsensitive,
+    selfSourceAvailable: selfSourceRoot !== null,
   }));
+  handle('app:selfStatus', () => inspectSelfStatus(selfSourceRoot, workspaceRootNow(), caseInsensitive));
+  handle('app:selfBuild', (mode) => runSelfBuild(selfSourceRoot, mode));
+  handle('app:reloadRenderer', async () => {
+    const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    if (!win) return;
+    await flushRenderer(win);
+    flushes.delete(win);
+    win.webContents.reload();
+  });
   const userData = app.getPath('userData');
   const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'));
   handle('settings:get', () => settings.get());
@@ -75,6 +89,16 @@ function registerAppHandlers(): void {
     return next;
   });
   handle('settings:listThemes', () => settings.listThemes());
+  handle('settings:saveTheme', async (theme) => {
+    const res = await settings.saveTheme(theme);
+    if (res.ok) emit('settings:changed', await settings.get());
+    return res;
+  });
+  handle('settings:deleteTheme', async (id) => {
+    const res = await settings.deleteTheme(id);
+    if (res.ok) emit('settings:changed', await settings.get());
+    return res;
+  });
 }
 
 /**
@@ -92,6 +116,7 @@ async function registerWorkspace(): Promise<void> {
   const userData = app.getPath('userData');
   const access = await Access.create({ registryFile: join(userData, 'workspaces.json'), caseInsensitive });
   workspaceIdNow = () => access.workspace?.id ?? null;
+  workspaceRootNow = () => access.root;
   protocol.handle(MEDIA_SCHEME, createMediaHandler({ workspaceId: () => access.workspace?.id ?? null, resolve: (path) => access.resolve(path) }));
   const sandbox = createWebSandbox({
     workspaceId: () => access.workspace?.id ?? null,
@@ -134,7 +159,7 @@ async function registerWorkspace(): Promise<void> {
   });
   workspaceHost = host;
   onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));
-  registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), historyRoot);
+  registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), historyRoot, selfSourceRoot);
 }
 
 /** Asks the renderer to flush pending edits and autosaves, up to `closeFlushTimeoutMs`. Once per window. */

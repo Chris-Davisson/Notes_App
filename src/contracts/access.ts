@@ -27,6 +27,8 @@ export interface AccessInvoke {
   'access:listReattachCandidates': { args: []; result: ReattachCandidate[] };
   /** Binds the open (unregistered) folder to an existing workspace id. */
   'access:reattach': { args: [workspaceId: string]; result: WorkspaceInfo };
+  /** Opens Notes App's own source repository as the active workspace for live self-editing. */
+  'access:openSelfSource': { args: []; result: WorkspaceInfo | null };
 }
 
 export interface AccessEvents {

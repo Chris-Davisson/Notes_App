@@ -1,14 +1,51 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import type { CanvasData, CanvasDocument, CanvasFileNode, CanvasGroupNode, CanvasNode as Node, CanvasRect, CanvasSide, CanvasTextNode } from '../../contracts/canvas';
-import { TREE_DRAG_TYPE } from '../../contracts/file-tree';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
+import type { CanvasData, CanvasDocument, CanvasEdge, CanvasFileNode, CanvasGroupNode, CanvasNode as Node, CanvasRect, CanvasSide, CanvasTextNode } from '../../contracts/canvas';
+import { TREE_DRAG_TYPE, TREE_MULTI_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
 import type { WhiteboardFiles } from '../../contracts/views';
+import {
+  alignNodes,
+  buildCanvasTemplate,
+  canvasToMarkdown,
+  canvasToSvg,
+  cloneSubgraph,
+  distributeNodes,
+  layoutGrid,
+  layoutLayered,
+  layoutRadial,
+  presentationFramesOf,
+  snapRect,
+  type AlignMode,
+  type CanvasTemplateId,
+  type SnapGuide,
+} from '../../shared/canvas-layout';
 import { behavior } from '../../shared/config';
 import { fileKindOf } from '../../shared/file-kind';
 import { youtubeEmbedUrl } from '../../shared/youtube';
-import { toWsPath, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
+import { toWsPath, wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
+import {
+  BoardMinimap,
+  EmptyBoardLaunchpad,
+  PresentationBar,
+  QuickSpawnMenu,
+  SelectionHud,
+  type QuickSpawnState,
+} from './BoardChrome';
 import { CanvasNode, Chrome, nodeStyle, type CardHandlers } from './CanvasNode';
 import { GroupCard } from './cards/GroupCard';
 import { ConnectorLayer, type DraftEdge, type EdgeHandlers } from './ConnectorLayer';
@@ -18,15 +55,9 @@ import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
 import { pdfCardFit, type PageSize } from './pdf-fit';
 
-/**
- * The board surface, ported from StrataCanvas `InfiniteCanvas.tsx` (VISION §2)
- * onto canvas-document. Pan and zoom live in local state, so a gesture
- * re-renders this component and nothing else; only cards near the viewport
- * are mounted (`cullingMarginPx`), and below `lowDetailZoom` they are plain
- * blocks, except live cards (pages, PDFs, video, YouTube), which keep their
- * content down to `liveCardZoom` (Phase 5 decision 27). A gesture changes nothing in the document until it ends: drags and
- * resizes draw from local overrides, then land as one command.
- */
+/** Cross-board in-app clipboard so copying cards + edges works across `.canvas` tabs. */
+let boardClipboard: { nodes: Node[]; edges: CanvasEdge[] } | null = null;
+
 export interface InfiniteCanvasProps {
   doc: CanvasDocument;
   data: CanvasData;
@@ -49,6 +80,8 @@ export interface InfiniteCanvasProps {
   readPreview(path: WsPath): Promise<Preview>;
   /** A PDF's page sizes in points, or null when they cannot be read. */
   pdfPages(path: WsPath): Promise<PageSize[] | null>;
+  /** Outgoing file references for building a workspace link graph on the board. */
+  outgoingTargets?(path: WsPath): Promise<WsPath[]>;
   saveViewport(vp: Viewport): void;
   onReady(): void;
 }
@@ -56,26 +89,22 @@ export interface InfiniteCanvasProps {
 type Interaction =
   | { mode: 'none' }
   | { mode: 'pan'; lastX: number; lastY: number }
-  | { mode: 'pending'; startX: number; startY: number }
-  | { mode: 'drag'; startX: number; startY: number; origins: Map<string, CanvasRect> }
+  | { mode: 'pending'; startX: number; startY: number; clone: boolean }
+  | { mode: 'drag'; startX: number; startY: number; origins: Map<string, CanvasRect>; cloned?: { nodes: Node[]; edges: CanvasEdge[] } }
   /** `start` is the press in world space, so a board scrolled mid-resize keeps the handle under the pointer. */
   | { mode: 'resize'; start: Point; lastX: number; lastY: number; id: string; handle: ResizeHandle; initial: CanvasRect; current: CanvasRect | null }
   | { mode: 'marquee'; start: Point }
   | { mode: 'connect'; from: string; side: CanvasSide };
 
-/** Controls inside a card that take the pointer themselves and never start a drag. */
 const INTERACTIVE = 'button, input, textarea, select, a[href], audio, video[controls], [data-no-drag]';
-/** Wheel tuning, from StrataCanvas: a pinch reports small deltas, a mouse wheel notch large ones. */
 const PINCH_INTENSITY = 0.01;
 const WHEEL_INTENSITY = 0.0015;
 const WHEEL_STEP = 50;
 const WHEEL_LINE = 16;
 const ZOOM_STEP_LIMIT = 2;
 const GESTURE_GAP_MS = 250;
-/** Pointer slack when dropping a connection onto a card. */
 const CONNECT_SLACK = 10;
 const ZOOM_BUTTON_STEP = 1.25;
-/** A new video card: twice a new card's width, 16:9 below its header. */
 const VIDEO_CARD_SCALE = 2;
 const VIDEO_ASPECT = 16 / 9;
 const LIVE_KINDS = new Set(['html', 'pdf', 'video']);
@@ -87,14 +116,8 @@ export function isLiveCard(n: Node): boolean {
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
-/** Culling works in zoom steps of this factor, so a zoom gesture re-culls a few times, not on every event. */
 const CULL_ZOOM_STEP = 1.25;
 
-/**
- * The world rect to mount cards in: the viewport grown by at least
- * `margin` screen pixels, snapped outward to a grid one margin wide at a
- * coarse zoom step. Same numbers while a gesture stays inside one cell.
- */
 export function cullRect(vp: Viewport, size: { width: number; height: number } | null, margin: number): [number, number, number, number] | null {
   if (!size) return null;
   if (margin <= 0) {
@@ -109,10 +132,8 @@ export function cullRect(vp: Viewport, size: { width: number; height: number } |
   return [left, top, right - left, bottom - top];
 }
 
-/** The fewest share of `detailCardBudget` a board counts as, so an empty board's margin stays finite. */
 const MIN_SPARSENESS = 1 / 16;
 
-/** Cards (groups not counted) as a share of `budget`, from MIN_SPARSENESS to 1: the detail zooms scale by it, the culling margin by its inverse. */
 export function sparsenessOf(nodes: readonly Node[], budget: number): number {
   let cards = 0;
   for (const n of nodes) if (n.type !== 'group') cards++;
@@ -139,6 +160,9 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       minCard: behavior('minCardSize'),
       upgradesPerFrame: behavior('cardUpgradesPerFrame'),
       detailCardBudget: behavior('detailCardBudget'),
+      snapPx: behavior('canvasSnapPx'),
+      cloneOffset: behavior('canvasCloneOffsetPx'),
+      presentMs: behavior('presentationStepMs'),
       grid: lengthToken('size', 'canvas-grid'),
       groupPadding: lengthToken('size', 'group-padding'),
     }),
@@ -150,6 +174,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const [vp, setVp] = useState<Viewport>(props.initialViewport ?? { x: 0, y: 0, zoom: 1 });
   const vpRef = useRef(vp);
   const fitted = useRef(props.initialViewport !== null);
+  const flightRef = useRef<number | null>(null);
 
   const applyViewport = useCallback(
     (next: Viewport) => {
@@ -159,6 +184,35 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       setVp(v);
     },
     [config],
+  );
+
+  const flyToViewport = useCallback(
+    (target: Viewport) => {
+      if (flightRef.current !== null) cancelAnimationFrame(flightRef.current);
+      const startVp = vpRef.current;
+      const t0 = performance.now();
+      const duration = Math.max(1, config.presentMs);
+      const tick = (now: number) => {
+        const raw = Math.min(1, (now - t0) / duration);
+        const ease = 1 - (1 - raw) ** 3;
+        applyViewport({
+          x: startVp.x + (target.x - startVp.x) * ease,
+          y: startVp.y + (target.y - startVp.y) * ease,
+          zoom: startVp.zoom + (target.zoom - startVp.zoom) * ease,
+        });
+        if (raw < 1) flightRef.current = requestAnimationFrame(tick);
+        else flightRef.current = null;
+      };
+      flightRef.current = requestAnimationFrame(tick);
+    },
+    [applyViewport, config.presentMs],
+  );
+
+  useEffect(
+    () => () => {
+      if (flightRef.current !== null) cancelAnimationFrame(flightRef.current);
+    },
+    [],
   );
 
   useLayoutEffect(() => {
@@ -180,7 +234,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     applyViewport(content ? fitViewport(content, size, config.minZoom, 1) : { x: size.width / 2, y: size.height / 2, zoom: 1 });
   }, [size, config, applyViewport]);
 
-  // A board with no saved viewport opens fitted to its content.
   useLayoutEffect(() => {
     if (!fitted.current && size) {
       fitted.current = true;
@@ -188,17 +241,22 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     }
   }, [size, fit]);
 
-  /* --------------------------------------------------------------- selection */
+  /* --------------------------------------------------------------- selection & UI state */
   const [selected, setSelected] = useState<ReadonlySet<string>>(EMPTY_SET);
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [entered, setEntered] = useState<string | null>(null);
   const [editingEdge, setEditingEdge] = useState<string | null>(null);
   const [overrides, setOverrides] = useState<ReadonlyMap<string, CanvasRect> | null>(null);
+  const [snapGuides, setSnapGuides] = useState<readonly SnapGuide[]>([]);
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [showMinimap, setShowMinimap] = useState(false);
+  const [presentIndex, setPresentIndex] = useState<number | null>(null);
+  const [quickSpawn, setQuickSpawn] = useState<QuickSpawnState | null>(null);
+  const [openMenu, setOpenMenu] = useState<'layout' | 'export' | null>(null);
   const [draft, setDraft] = useState<DraftEdge | null>(null);
   const [marquee, setMarquee] = useState<CanvasRect | null>(null);
   const [locate, setLocate] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  /** The Add video field's text, or null while it is closed. */
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
   const dataRef = useRef(data);
@@ -209,11 +267,15 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   enteredRef.current = entered;
   const readOnlyRef = useRef(readOnly);
   readOnlyRef.current = readOnly;
+  const snapRef = useRef(snapEnabled);
+  snapRef.current = snapEnabled;
 
-  const nodes = useMemo(() => (overrides ? data.nodes.map((n) => (overrides.has(n.id) ? { ...n, ...overrides.get(n.id)! } : n)) : data.nodes), [data.nodes, overrides]);
+  const nodes = useMemo(
+    () => (overrides ? data.nodes.map((n) => (overrides.has(n.id) ? { ...n, ...overrides.get(n.id)! } : n)) : data.nodes),
+    [data.nodes, overrides],
+  );
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  // An undo, redo or reload can take a selected or entered node away.
   useEffect(() => {
     const ids = new Set(data.nodes.map((n) => n.id));
     if ([...selected].some((id) => !ids.has(id))) setSelected(new Set([...selected].filter((id) => ids.has(id))));
@@ -228,9 +290,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   }, [doc]);
 
   /* ---------------------------------------------------------------- culling */
-  // The culled area is the viewport plus `cullingMarginPx`, widened to a coarse grid and a coarse zoom step,
-  // so it (and everything computed from it) changes every few hundred pixels of a gesture instead of every event.
-  // A sparse board (fewer cards than `detailCardBudget`) keeps detail further out and mounts cards further away.
   const sparseness = sparsenessOf(data.nodes, config.detailCardBudget);
   const [cx, cy, cw, ch] = cullRect(vp, size, config.margin / sparseness) ?? [];
   const view = useMemo<CanvasRect | null>(() => (cx === undefined ? null : { x: cx, y: cy!, width: cw!, height: ch! }), [cx, cy, cw, ch]);
@@ -249,10 +308,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     return { groups, cards };
   }, [nodes, view, entered, selected, overrides]);
 
-  /*
-   * Cards mount as placeholders and turn to full detail a few per frame (`cardUpgradesPerFrame`), so a zoom out never mounts hundreds at once.
-   * Below `lowDetailZoom` only live cards stay or turn detailed; below `liveCardZoom` none do.
-   */
   const upgraded = useRef(new Set<string>());
   const [upgradeTick, setUpgradeTick] = useState(0);
   useEffect(() => {
@@ -273,7 +328,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     return () => cancelAnimationFrame(frame);
   });
 
-  // First paint: the pane is ready (`coldStart` when a board is the restored file).
   const onReady = props.onReady;
   useEffect(() => {
     const frame = requestAnimationFrame(onReady);
@@ -293,12 +347,16 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     return { x: (clientX - (rect?.left ?? 0) - v.x) / v.zoom, y: (clientY - (rect?.top ?? 0) - v.y) / v.zoom };
   }, []);
 
-  /** Nodes that move with a drag: the selection, plus everything inside a selected group. */
+  const toScreenLocal = useCallback((clientX: number, clientY: number): Point => {
+    const rect = container.current?.getBoundingClientRect();
+    return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+  }, []);
+
   const dragSet = useCallback((ids: ReadonlySet<string>): Map<string, CanvasRect> => {
     const all = dataRef.current.nodes;
     const out = new Map<string, CanvasRect>();
     const add = (n: Node) => {
-      if (out.has(n.id)) return;
+      if (out.has(n.id) || n['x-locked'] === true) return;
       out.set(n.id, { x: n.x, y: n.y, width: n.width, height: n.height });
       if (n.type === 'group') for (const m of all) if (m.id !== n.id && containsCenter(n, m)) add(m);
     };
@@ -306,7 +364,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     return out;
   }, []);
 
-  /** The resized card with its handle at the pointer's world position (the pointer may not have moved: the board may have scrolled under it). */
   const resizeToPointer = useCallback(
     (s: Extract<Interaction, { mode: 'resize' }>) => {
       const p = toWorld(s.lastX, s.lastY);
@@ -328,14 +385,41 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
           s.lastY = e.clientY;
           return;
         }
-        case 'pending':
+        case 'pending': {
           if (Math.hypot(e.clientX - s.startX, e.clientY - s.startY) < config.dragThreshold) return;
-          interaction.current = { mode: 'drag', startX: s.startX, startY: s.startY, origins: dragSet(selectedRef.current) };
+          if (s.clone) {
+            const cloned = cloneSubgraph(dataRef.current.nodes, dataRef.current.edges, selectedRef.current, { x: 0, y: 0 }, newId);
+            if (cloned.nodes.length > 0 && doc.apply({ type: 'add', nodes: cloned.nodes, edges: cloned.edges })) {
+              const nextSel = new Set(cloned.nodes.map((n) => n.id));
+              setSelected(nextSel);
+              const origins = new Map<string, CanvasRect>();
+              for (const n of cloned.nodes) origins.set(n.id, { x: n.x, y: n.y, width: n.width, height: n.height });
+              interaction.current = { mode: 'drag', startX: s.startX, startY: s.startY, origins, cloned };
+              return;
+            }
+          }
+          const origins = dragSet(selectedRef.current);
+          if (origins.size === 0) {
+            interaction.current = { mode: 'none' };
+            return;
+          }
+          interaction.current = { mode: 'drag', startX: s.startX, startY: s.startY, origins };
           return;
+        }
         case 'drag': {
-          // From the gesture's total travel, so rounding never drifts a card from the pointer.
-          const dx = (e.clientX - s.startX) / zoom;
-          const dy = (e.clientY - s.startY) / zoom;
+          let dx = (e.clientX - s.startX) / zoom;
+          let dy = (e.clientY - s.startY) / zoom;
+          if (snapRef.current && !e.shiftKey && s.origins.size === 1 && dataRef.current.nodes.length <= 200) {
+            const [[dragId, origin]] = [...s.origins.entries()] as [[string, CanvasRect]];
+            const rawRect: CanvasRect = { ...origin, x: origin.x + dx, y: origin.y + dy };
+            const others = dataRef.current.nodes.filter((n) => n.id !== dragId);
+            const snapped = snapRect(rawRect, others, config.snapPx / zoom);
+            dx = snapped.x - origin.x;
+            dy = snapped.y - origin.y;
+            setSnapGuides(snapped.guides);
+          } else {
+            setSnapGuides([]);
+          }
           const next = new Map<string, CanvasRect>();
           for (const [id, o] of s.origins) next.set(id, { ...o, x: Math.round(o.x + dx), y: Math.round(o.y + dy) });
           setOverrides(next);
@@ -359,7 +443,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
           return;
       }
     },
-    [applyViewport, config, dragSet, resizeToPointer, toWorld],
+    [applyViewport, config, doc, dragSet, resizeToPointer, toWorld],
   );
 
   const endRef = useRef<(e: PointerEvent) => void>(() => {});
@@ -370,10 +454,17 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', endRef.current);
       window.removeEventListener('pointercancel', endRef.current);
+      setSnapGuides([]);
       if (s.mode === 'drag') {
         const zoom = vpRef.current.zoom;
-        const dx = (e.clientX - s.startX) / zoom;
-        const dy = (e.clientY - s.startY) / zoom;
+        let dx = (e.clientX - s.startX) / zoom;
+        let dy = (e.clientY - s.startY) / zoom;
+        if (snapRef.current && !e.shiftKey && s.origins.size === 1 && dataRef.current.nodes.length <= 200) {
+          const [[dragId, origin]] = [...s.origins.entries()] as [[string, CanvasRect]];
+          const snapped = snapRect({ ...origin, x: origin.x + dx, y: origin.y + dy }, dataRef.current.nodes.filter((n) => n.id !== dragId), config.snapPx / zoom);
+          dx = snapped.x - origin.x;
+          dy = snapped.y - origin.y;
+        }
         const positions: Record<string, Point> = {};
         for (const [id, o] of s.origins) positions[id] = { x: o.x + dx, y: o.y + dy };
         doc.apply({ type: 'move', positions });
@@ -387,14 +478,18 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         setDraft(null);
         const p = toWorld(e.clientX, e.clientY);
         const all = dataRef.current.nodes;
-        // Topmost card first, then groups.
         const target =
           [...all].reverse().find((n) => n.type !== 'group' && n.id !== s.from && containsPoint(n, p, CONNECT_SLACK)) ??
           [...all].reverse().find((n) => n.type === 'group' && n.id !== s.from && containsPoint(n, p, CONNECT_SLACK));
-        if (target) doc.apply({ type: 'connect', edge: { id: newId(), fromNode: s.from, fromSide: s.side, toNode: target.id, toSide: nearestSide(target, p) } });
+        if (target) {
+          doc.apply({ type: 'connect', edge: { id: newId(), fromNode: s.from, fromSide: s.side, toNode: target.id, toSide: nearestSide(target, p) } });
+        } else if (!readOnlyRef.current) {
+          // Dropped on empty space: open Quick-Spawn menu at drop point!
+          setQuickSpawn({ fromNode: s.from, fromSide: s.side, world: p, screen: toScreenLocal(e.clientX, e.clientY) });
+        }
       }
     },
-    [doc, onMove, toWorld],
+    [config.snapPx, doc, onMove, toScreenLocal, toWorld],
   );
   endRef.current = onUp;
 
@@ -428,8 +523,9 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       onPress(e, id) {
         if (e.button !== 0) return;
         e.stopPropagation();
+        setQuickSpawn(null);
+        setOpenMenu(null);
         const target = e.target as Element;
-        // Inside the entered card, the body belongs to its editor.
         if (enteredRef.current === id && target.closest('[data-card-body]')) return;
         if (enteredRef.current && enteredRef.current !== id) exit();
         const current = selectedRef.current;
@@ -443,17 +539,20 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         if (!current.has(id)) select(new Set([id]));
         else setSelectedEdge(null);
         if (readOnlyRef.current || target.closest(INTERACTIVE)) return;
-        begin({ mode: 'pending', startX: e.clientX, startY: e.clientY });
+        begin({ mode: 'pending', startX: e.clientX, startY: e.clientY, clone: e.altKey });
       },
       onResizeStart(e, id, handle) {
         if (e.button !== 0 || readOnlyRef.current) return;
         e.stopPropagation();
         const n = dataRef.current.nodes.find((m) => m.id === id);
-        if (n) begin({ mode: 'resize', start: toWorld(e.clientX, e.clientY), lastX: e.clientX, lastY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
+        if (n && n['x-locked'] !== true) {
+          begin({ mode: 'resize', start: toWorld(e.clientX, e.clientY), lastX: e.clientX, lastY: e.clientY, id, handle, initial: { x: n.x, y: n.y, width: n.width, height: n.height }, current: null });
+        }
       },
       onConnectStart(e, id, side) {
         if (e.button !== 0 || readOnlyRef.current) return;
         e.stopPropagation();
+        setQuickSpawn(null);
         begin({ mode: 'connect', from: id, side });
         setDraft({ from: id, side, to: toWorld(e.clientX, e.clientY) });
       },
@@ -478,6 +577,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       onEdgePress(e, id) {
         if (e.button !== 0) return;
         e.stopPropagation();
+        setQuickSpawn(null);
+        setOpenMenu(null);
         if (enteredRef.current) exit();
         setSelected(EMPTY_SET);
         setSelectedEdge(id);
@@ -503,6 +604,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const onBackgroundDown = (e: ReactPointerEvent) => {
     if (e.button !== 0 && e.button !== 1) return;
     container.current?.focus({ preventScroll: true });
+    setQuickSpawn(null);
+    setOpenMenu(null);
     if (enteredRef.current) exit();
     if (e.button === 0 && e.shiftKey) {
       const start = toWorld(e.clientX, e.clientY);
@@ -521,8 +624,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     const el = container.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      // The wheel while a resize handle is held scrolls the board (never zooms it) and the resize follows the pointer,
-      // so a card can be stretched past the edge of the view.
       const s = interaction.current;
       if (s.mode === 'resize') {
         e.preventDefault();
@@ -533,14 +634,12 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         return;
       }
       const zoomKey = e.ctrlKey || e.metaKey;
-      // The entered card scrolls itself; Ctrl/Cmd+wheel still zooms the board.
       if (!zoomKey && (e.target as Element | null)?.closest?.('.is-entered [data-card-body]')) return;
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const unit = e.deltaMode === 1 ? WHEEL_LINE : e.deltaMode === 2 ? rect.height : 1;
       const dx = e.deltaX * unit;
       const dy = e.deltaY * unit;
-      // A wheel sends large whole vertical steps; a trackpad small or diagonal ones. A gesture that looked like a trackpad stays one.
       const g = gesture.current;
       const now = performance.now();
       if (now - g.last > GESTURE_GAP_MS) g.trackpad = false;
@@ -567,7 +666,12 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     applyViewport(zoomAt(v, { x: size.width / 2, y: size.height / 2 }, Math.min(Math.max(v.zoom * factor, config.minZoom), config.maxZoom)));
   };
 
-  /* ------------------------------------------------------------------ edits */
+  /* ------------------------------------------------------------------ edits & spatial ops */
+  const viewCenter = useCallback(
+    (): Point => (size ? toWorld((container.current?.getBoundingClientRect().left ?? 0) + size.width / 2, (container.current?.getBoundingClientRect().top ?? 0) + size.height / 2) : { x: 0, y: 0 }),
+    [size, toWorld],
+  );
+
   const addCardAt = useCallback(
     (center: Point, node: Partial<Node> & Pick<Node, 'type'>) => {
       const { width, height } = config.newCard;
@@ -586,7 +690,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     }
   };
 
-  /** Add video (Phase 5 decision 34): a YouTube link node, 16:9 below its header, at the view's centre. */
   const addVideo = (raw: string) => {
     if (!youtubeEmbedUrl(raw)) {
       setNotice('Not a YouTube video link');
@@ -600,8 +703,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     if (doc.apply({ type: 'add', nodes: [{ id, type: 'link', url: raw.trim(), x: center.x - width / 2, y: center.y - height / 2, width, height }] })) select(new Set([id]));
     container.current?.focus({ preventScroll: true });
   };
-
-  const viewCenter = (): Point => (size ? toWorld((container.current?.getBoundingClientRect().left ?? 0) + size.width / 2, (container.current?.getBoundingClientRect().top ?? 0) + size.height / 2) : { x: 0, y: 0 });
 
   const deleteSelection = () => {
     const nodeIds = [...selectedRef.current];
@@ -618,13 +719,193 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     if (doc.apply({ type: 'group', group: { id, type: 'group', label: 'Group', ...box } })) select(new Set([id]));
   };
 
-  const selectedText = useMemo(() => {
-    if (selected.size !== 1) return null;
-    const n = nodeMap.get([...selected][0]!);
-    return n?.type === 'text' ? n : null;
-  }, [selected, nodeMap]);
+  const duplicateSelection = () => {
+    if (readOnly || selectedRef.current.size === 0) return;
+    const off = config.cloneOffset;
+    const cloned = cloneSubgraph(dataRef.current.nodes, dataRef.current.edges, selectedRef.current, { x: off, y: off }, newId);
+    if (cloned.nodes.length > 0 && doc.apply({ type: 'add', nodes: cloned.nodes, edges: cloned.edges })) {
+      select(new Set(cloned.nodes.map((n) => n.id)));
+    }
+  };
 
-  /** Extract to Note File (Phase 2 decision 4): the note beside the board, the card swapped for a file card in one command. */
+  const copySelection = (cut = false) => {
+    if (selectedRef.current.size === 0) return;
+    boardClipboard = cloneSubgraph(dataRef.current.nodes, dataRef.current.edges, selectedRef.current, { x: 0, y: 0 }, newId);
+    if (cut && !readOnly) deleteSelection();
+  };
+
+  const pasteClipboard = () => {
+    if (readOnly || !boardClipboard || boardClipboard.nodes.length === 0) return false;
+    const box = boundsOf(boardClipboard.nodes, 0);
+    const center = viewCenter();
+    const dx = box ? center.x - (box.x + box.width / 2) : config.cloneOffset;
+    const dy = box ? center.y - (box.y + box.height / 2) : config.cloneOffset;
+    const fresh = cloneSubgraph(boardClipboard.nodes, boardClipboard.edges, new Set(boardClipboard.nodes.map((n) => n.id)), { x: dx, y: dy }, newId);
+    if (doc.apply({ type: 'add', nodes: fresh.nodes, edges: fresh.edges })) {
+      select(new Set(fresh.nodes.map((n) => n.id)));
+      return true;
+    }
+    return false;
+  };
+
+  const branchFromSelected = (direction: 'right' | 'below' = 'right') => {
+    if (readOnly || selectedRef.current.size !== 1) return;
+    const source = dataRef.current.nodes.find((n) => selectedRef.current.has(n.id));
+    if (!source) return;
+    const { width, height } = config.newCard;
+    const id = newId();
+    const x = direction === 'right' ? source.x + source.width + 80 : source.x;
+    const y = direction === 'right' ? source.y + (source.height - height) / 2 : source.y + source.height + 64;
+    const edge: CanvasEdge = {
+      id: newId(),
+      fromNode: source.id,
+      fromSide: direction === 'right' ? 'right' : 'bottom',
+      toNode: id,
+      toSide: direction === 'right' ? 'left' : 'top',
+      ...(source.color ? { color: source.color } : {}),
+    };
+    if (doc.apply({ type: 'add', nodes: [{ id, type: 'text', text: '', x: Math.round(x), y: Math.round(y), width, height, ...(source.color ? { color: source.color } : {}) }], edges: [edge] })) {
+      select(new Set([id]));
+      setEntered(id);
+    }
+  };
+
+  const runLayout = (kind: 'LR' | 'TB' | 'radial' | 'grid') => {
+    setOpenMenu(null);
+    if (readOnly) return;
+    const subset = selectedRef.current.size >= 2 ? dataRef.current.nodes.filter((n) => selectedRef.current.has(n.id)) : dataRef.current.nodes;
+    const positions =
+      kind === 'LR' || kind === 'TB'
+        ? layoutLayered(subset, dataRef.current.edges, kind)
+        : kind === 'radial'
+          ? layoutRadial(subset, dataRef.current.edges)
+          : layoutGrid(subset);
+    if (Object.keys(positions).length > 0) doc.apply({ type: 'move', positions });
+  };
+
+  const runAlign = (mode: AlignMode) => {
+    if (readOnly || selectedRef.current.size < 2) return;
+    const picked = dataRef.current.nodes.filter((n) => selectedRef.current.has(n.id));
+    const positions = alignNodes(picked, mode);
+    if (Object.keys(positions).length > 0) doc.apply({ type: 'move', positions });
+  };
+
+  const runDistribute = (axis: 'x' | 'y') => {
+    if (readOnly || selectedRef.current.size < 3) return;
+    const picked = dataRef.current.nodes.filter((n) => selectedRef.current.has(n.id));
+    const positions = distributeNodes(picked, axis);
+    if (Object.keys(positions).length > 0) doc.apply({ type: 'move', positions });
+  };
+
+  const applyTemplate = (templateId: CanvasTemplateId) => {
+    if (readOnly) return;
+    const built = buildCanvasTemplate(templateId, viewCenter(), newId);
+    if (doc.apply({ type: 'add', nodes: built.nodes, edges: built.edges })) {
+      requestAnimationFrame(fit);
+    }
+  };
+
+  const populateWorkspaceGraph = async () => {
+    if (readOnly) return;
+    const candidates = files
+      .files()
+      .filter((f) => f !== props.path && (fileKindOf(f) === 'note' || fileKindOf(f) === 'html' || fileKindOf(f) === 'board'))
+      .slice(0, 24);
+    if (candidates.length === 0) {
+      setNotice('No notes or pages found in this workspace yet.');
+      return;
+    }
+    const idFor = new Map<WsPath, string>();
+    const newNodes: Node[] = candidates.map((f, idx) => {
+      const id = newId();
+      idFor.set(f, id);
+      return {
+        id,
+        type: 'file',
+        file: f,
+        x: (idx % 5) * 320,
+        y: Math.floor(idx / 5) * 220,
+        width: 260,
+        height: 160,
+        color: fileKindOf(f) === 'board' ? '6' : fileKindOf(f) === 'html' ? '5' : '4',
+      };
+    });
+    const newEdges: CanvasEdge[] = [];
+    const seenPairs = new Set<string>();
+    for (const f of candidates) {
+      const targets = props.outgoingTargets ? await props.outgoingTargets(f).catch(() => []) : [];
+      for (const t of targets) {
+        const targetId = idFor.get(t);
+        const sourceId = idFor.get(f);
+        if (sourceId && targetId && sourceId !== targetId) {
+          const pair = `${sourceId}->${targetId}`;
+          if (!seenPairs.has(pair)) {
+            seenPairs.add(pair);
+            newEdges.push({ id: newId(), fromNode: sourceId, toNode: targetId });
+          }
+        }
+      }
+    }
+    const laidOut = layoutLayered(newNodes, newEdges, 'LR');
+    const positioned = newNodes.map((n) => (laidOut[n.id] ? { ...n, x: laidOut[n.id]!.x, y: laidOut[n.id]!.y } : n));
+    if (doc.apply({ type: 'add', nodes: positioned, edges: newEdges })) {
+      requestAnimationFrame(fit);
+    }
+  };
+
+  const exportBoard = async (format: 'svg' | 'md') => {
+    setOpenMenu(null);
+    const stem = wsBasename(props.path).replace(/\.canvas$/i, '');
+    const wanted = wsJoin(wsDirname(props.path), `${stem}.${format}`);
+    const target = files.stat(wanted) ? wsDuplicateName(wanted, (c) => files.stat(c) !== undefined) : wanted;
+
+    let content: string;
+    if (format === 'svg') {
+      const styles = getComputedStyle(document.documentElement);
+      const tok = (k: string) => styles.getPropertyValue(k).trim();
+      content = canvasToSvg(dataRef.current, {
+        bg: tok('--color-canvas-bg'),
+        cardBg: tok('--color-card-bg'),
+        cardBorder: tok('--color-card-border'),
+        groupBg: tok('--color-group-bg'),
+        groupBorder: tok('--color-group-border'),
+        text: tok('--color-text'),
+        muted: tok('--color-text-muted'),
+        edge: tok('--color-edge'),
+        presets: {
+          '1': tok('--color-canvas-1'),
+          '2': tok('--color-canvas-2'),
+          '3': tok('--color-canvas-3'),
+          '4': tok('--color-canvas-4'),
+          '5': tok('--color-canvas-5'),
+          '6': tok('--color-canvas-6'),
+        },
+      });
+    } else {
+      content = canvasToMarkdown(stem, dataRef.current);
+    }
+
+    if (await props.createNote(target, content)) props.onOpen(target);
+    else setNotice(`Could not export ${target}`);
+  };
+
+  const selectedNodes = useMemo(() => data.nodes.filter((n) => selected.has(n.id)), [data.nodes, selected]);
+  const selectedEdgeObj = useMemo(() => (selectedEdge ? (data.edges.find((e) => e.id === selectedEdge) ?? null) : null), [data.edges, selectedEdge]);
+  const selectedText = useMemo(() => (selectedNodes.length === 1 && selectedNodes[0]!.type === 'text' ? selectedNodes[0] : null), [selectedNodes]);
+
+  const presentationFrames = useMemo(() => presentationFramesOf(data), [data]);
+  const stepPresentation = useCallback(
+    (nextIdx: number) => {
+      if (!size || presentationFrames.length === 0) return;
+      const clamped = Math.max(0, Math.min(presentationFrames.length - 1, nextIdx));
+      setPresentIndex(clamped);
+      const frame = presentationFrames[clamped]!;
+      const padded: CanvasRect = { x: frame.rect.x - 40, y: frame.rect.y - 40, width: frame.rect.width + 80, height: frame.rect.height + 80 };
+      flyToViewport(fitViewport(padded, size, config.minZoom, 1.4));
+    },
+    [size, presentationFrames, flyToViewport, config.minZoom],
+  );
+
   const extract = async (node: CanvasTextNode) => {
     const wanted = wsJoin(wsDirname(props.path), `${noteName(node.text)}.md`);
     const taken = (p: WsPath) => files.stat(p) !== undefined;
@@ -637,7 +918,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     doc.apply({ type: 'replace', node: { ...rest, type: 'file', file: path } as CanvasFileNode });
   };
 
-  /** Fit to PDF: a PDF card grows or shrinks to show every page, narrowing only when the viewer would leave space beside them. */
   const pdfPages = props.pdfPages;
   const fitToContent = useCallback(
     async (id: string) => {
@@ -656,31 +936,45 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       }
       const now = dataRef.current.nodes.find((m) => m.id === id);
       if (!now) return;
-      // The body's size as drawn, so the header and borders count whatever the tokens say.
       const body = container.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"] .wb-file__body`);
       const border = lengthToken('size', 'hairline');
       const bodyWidth = body?.clientWidth || now.width - border * 2;
       const chrome = body ? now.height - body.clientHeight : lengthToken('size', 'card-header') + border * 2;
-      const fitted = pdfCardFit(bodyWidth, pages, chrome);
-      const width = Math.max(config.minCard.width, now.width - bodyWidth + fitted.bodyWidth);
-      const height = Math.max(config.minCard.height, fitted.height);
+      const fittedRect = pdfCardFit(bodyWidth, pages, chrome);
+      const width = Math.max(config.minCard.width, now.width - bodyWidth + fittedRect.bodyWidth);
+      const height = Math.max(config.minCard.height, fittedRect.height);
       if (width !== now.width || height !== now.height) doc.apply({ type: 'resize', id, rect: { x: now.x, y: now.y, width, height } });
     },
     [doc, config, pdfPages],
   );
-
   fitToContentRef.current = fitToContent;
 
   const onKeyDown = (e: KeyboardEvent) => {
     const mod = e.ctrlKey || e.metaKey;
-    const inField = (e.target as Element).closest('input, textarea');
+    const inField = (e.target as Element).closest('input, textarea, .is-entered [data-card-body]');
     if (e.key === 'Escape') {
       e.preventDefault();
-      if (enteredRef.current) exit();
+      if (quickSpawn) setQuickSpawn(null);
+      else if (presentIndex !== null) setPresentIndex(null);
+      else if (enteredRef.current) exit();
       else select(EMPTY_SET);
       return;
     }
     if (inField) return;
+
+    if (presentIndex !== null) {
+      if (e.key === 'ArrowRight' || e.key === ' ') {
+        e.preventDefault();
+        stepPresentation(presentIndex + 1);
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepPresentation(presentIndex - 1);
+        return;
+      }
+    }
+
     const key = e.key.toLowerCase();
     if (mod && key === 'z') {
       e.preventDefault();
@@ -695,6 +989,30 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     } else if (mod && key === 'g') {
       e.preventDefault();
       if (!readOnly) groupSelection();
+    } else if (mod && key === 'd') {
+      e.preventDefault();
+      duplicateSelection();
+    } else if (mod && key === 'c' && selected.size > 0) {
+      e.preventDefault();
+      copySelection(false);
+    } else if (mod && key === 'x' && selected.size > 0) {
+      e.preventDefault();
+      copySelection(true);
+    } else if (mod && key === 'v' && boardClipboard) {
+      e.preventDefault();
+      pasteClipboard();
+    } else if (e.key === ']' && selected.size > 0 && !readOnly) {
+      e.preventDefault();
+      doc.apply({ type: 'reorder', nodeIds: [...selected], order: 'front' });
+    } else if (e.key === '[' && selected.size > 0 && !readOnly) {
+      e.preventDefault();
+      doc.apply({ type: 'reorder', nodeIds: [...selected], order: 'back' });
+    } else if (e.key === 'Tab' && selected.size === 1 && !readOnly) {
+      e.preventDefault();
+      branchFromSelected('right');
+    } else if (e.key === 'Enter' && e.shiftKey && selected.size === 1 && !readOnly) {
+      e.preventDefault();
+      branchFromSelected('below');
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && !readOnly) {
       e.preventDefault();
       deleteSelection();
@@ -704,26 +1022,76 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     }
   };
 
+  const onPaste = (e: ClipboardEvent) => {
+    if (readOnly || (e.target as Element).closest('input, textarea, .is-entered [data-card-body]')) return;
+    const pasted = e.clipboardData.getData('text/plain').trim();
+    if (!pasted) {
+      if (boardClipboard) {
+        e.preventDefault();
+        pasteClipboard();
+      }
+      return;
+    }
+    e.preventDefault();
+    if (youtubeEmbedUrl(pasted)) {
+      addVideo(pasted);
+      return;
+    }
+    if (/^https?:\/\/\S+$/i.test(pasted)) {
+      const id = addCardAt(viewCenter(), { type: 'link', url: pasted });
+      if (id) select(new Set([id]));
+      return;
+    }
+    const id = addCardAt(viewCenter(), { type: 'text', text: pasted });
+    if (id) select(new Set([id]));
+  };
+
   const onDoubleClick = (e: MouseEvent) => {
     if (readOnly || (e.target as Element).closest('.wb-card, .wb-group__label, .wb-edge-label, .wb-edge__hit, .wb-chrome')) return;
     addTextCard(toWorld(e.clientX, e.clientY));
   };
 
-  // A file from the tree becomes a card; the pane around the board does not also take the drop.
   const onDragOver = (e: DragEvent) => {
-    if (readOnly || !e.dataTransfer.types.includes(TREE_DRAG_TYPE)) return;
+    if (readOnly || (!e.dataTransfer.types.includes(TREE_DRAG_TYPE) && !e.dataTransfer.types.includes(TREE_MULTI_DRAG_TYPE))) return;
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = 'link';
   };
   const onDrop = (e: DragEvent) => {
-    const file = e.dataTransfer.getData(TREE_DRAG_TYPE) as WsPath;
-    if (!file || readOnly) return;
+    if (readOnly) return;
+    const rawMulti = e.dataTransfer.getData(TREE_MULTI_DRAG_TYPE);
+    const single = e.dataTransfer.getData(TREE_DRAG_TYPE) as WsPath;
+    const candidates = rawMulti ? (rawMulti.split('\n').filter(Boolean) as WsPath[]) : single ? [single] : [];
+    const validFiles = candidates.filter((f) => files.stat(f)?.kind === 'file');
+    if (validFiles.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (files.stat(file)?.kind !== 'file') return;
-    const id = addCardAt(toWorld(e.clientX, e.clientY), { type: 'file', file });
-    if (id) select(new Set([id]));
+    const dropAt = toWorld(e.clientX, e.clientY);
+    if (validFiles.length === 1) {
+      const id = addCardAt(dropAt, { type: 'file', file: validFiles[0]! });
+      if (id) select(new Set([id]));
+      return;
+    }
+    const { width, height } = config.newCard;
+    const cols = Math.ceil(Math.sqrt(validFiles.length));
+    const gapX = 32;
+    const gapY = 32;
+    const addedNodes: Node[] = validFiles.map((file, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      return {
+        id: newId(),
+        type: 'file',
+        file,
+        x: Math.round(dropAt.x + col * (width + gapX) - width / 2),
+        y: Math.round(dropAt.y + row * (height + gapY) - height / 2),
+        width,
+        height,
+      };
+    });
+    if (doc.apply({ type: 'add', nodes: addedNodes })) {
+      select(new Set(addedNodes.map((n) => n.id)));
+    }
   };
 
   /* ------------------------------------------------------------------ render */
@@ -748,7 +1116,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const gap = config.grid * vp.zoom;
   const locating = locate ? nodeMap.get(locate) : undefined;
 
-  // The same element objects while nothing they show changed, so a pan re-renders no card.
   const groupElements = useMemo(
     () =>
       visible.groups.map((g) => (
@@ -783,7 +1150,6 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
           handlers={cardHandlers}
         />
       )),
-    // upgradeTick: the upgraded set (a ref) grew.
     [visible.cards, selected, entered, lowDetail, liveDetail, upgradeTick, single, readOnly, cardHandlers],
   );
 
@@ -799,76 +1165,265 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         onPointerDown={onBackgroundDown}
         onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
         <div className="wb-world" style={{ transform: `translate3d(${vp.x}px, ${vp.y}px, 0) scale(${vp.zoom})` }}>
           <div className="wb-groups">{groupElements}</div>
-          {view && <ConnectorLayer edges={data.edges} nodes={nodeMap} view={view} selectedEdge={selectedEdge} editingEdge={editingEdge} draft={draft} lowDetail={lowDetail} handlers={edgeHandlers} />}
+          {view && (
+            <ConnectorLayer
+              edges={data.edges}
+              nodes={nodeMap}
+              view={view}
+              selectedEdge={selectedEdge}
+              editingEdge={editingEdge}
+              draft={draft}
+              guides={snapGuides}
+              lowDetail={lowDetail}
+              handlers={edgeHandlers}
+            />
+          )}
           <div className="wb-cards">{cardElements}</div>
           {marquee && <div className="wb-marquee" style={{ transform: `translate(${marquee.x}px, ${marquee.y}px)`, width: `${marquee.width}px`, height: `${marquee.height}px` }} />}
         </div>
 
-        <div className="wb-toolbar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
-          {!readOnly && (
-            <button type="button" onClick={() => addTextCard(viewCenter())} title="Add a card (double-click the board)">
-              + Card
+        {presentIndex === null && (
+          <div className="wb-toolbar" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+            {!readOnly && (
+              <button type="button" onClick={() => addTextCard(viewCenter())} title="Add a card (double-click the board)">
+                + Card
+              </button>
+            )}
+            {!readOnly && videoUrl === null && (
+              <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">
+                + Video
+              </button>
+            )}
+            {!readOnly && videoUrl !== null && (
+              <input
+                className="wb-toolbar__input"
+                data-testid="video-url"
+                autoFocus
+                placeholder="YouTube link, then Enter"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                onBlur={() => !videoUrl && setVideoUrl(null)}
+                onKeyDown={(e) => {
+                  e.stopPropagation();
+                  if (e.key === 'Enter') addVideo(videoUrl);
+                  else if (e.key === 'Escape') setVideoUrl(null);
+                }}
+              />
+            )}
+            {!readOnly && (
+              <button type="button" disabled={selected.size === 0} onClick={groupSelection} title="Group the selection (Ctrl+G)">
+                Group
+              </button>
+            )}
+            <button type="button" data-testid="bundle-selection" disabled={selected.size === 0} onClick={() => props.onBundle([...selected])} title="Copy the selected cards, their files and the edges between them as context for an LLM">
+              Bundle
             </button>
-          )}
-          {!readOnly && videoUrl === null && (
-            <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">
-              + Video
+            {!readOnly && selectedText && (
+              <button type="button" data-testid="extract-note" onClick={() => void extract(selectedText)} title="Move this card's text into a note file beside the board">
+                Extract to Note
+              </button>
+            )}
+            {!readOnly && data.nodes.length > 1 && (
+              <div className="wb-dropdown-anchor">
+                <button type="button" onClick={() => setOpenMenu((m) => (m === 'layout' ? null : 'layout'))} title="Auto-layout cards">
+                  Layout ▾
+                </button>
+                {openMenu === 'layout' && (
+                  <div className="wb-dropdown">
+                    <button type="button" onClick={() => runLayout('LR')}>
+                      Layered Flow (Left → Right)
+                    </button>
+                    <button type="button" onClick={() => runLayout('TB')}>
+                      Layered Flow (Top → Bottom)
+                    </button>
+                    <button type="button" onClick={() => runLayout('radial')}>
+                      Radial Mind-Map
+                    </button>
+                    <button type="button" onClick={() => runLayout('grid')}>
+                      Tidy Grid Pack
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {data.nodes.length > 0 && (
+              <div className="wb-dropdown-anchor">
+                <button type="button" onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))} title="Export board to SVG or Markdown">
+                  Export ▾
+                </button>
+                {openMenu === 'export' && (
+                  <div className="wb-dropdown">
+                    <button type="button" onClick={() => void exportBoard('svg')}>
+                      Export Vector .svg
+                    </button>
+                    <button type="button" onClick={() => void exportBoard('md')}>
+                      Export Canvas Doc .md
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            <span className="wb-toolbar__gap" />
+            <button type="button" disabled={!props.canUndo} onClick={() => doc.undo()} title="Undo (Ctrl+Z)">
+              Undo
             </button>
-          )}
-          {!readOnly && videoUrl !== null && (
-            <input
-              className="wb-toolbar__input"
-              data-testid="video-url"
-              autoFocus
-              placeholder="YouTube link, then Enter"
-              value={videoUrl}
-              onChange={(e) => setVideoUrl(e.target.value)}
-              onBlur={() => !videoUrl && setVideoUrl(null)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === 'Enter') addVideo(videoUrl);
-                else if (e.key === 'Escape') setVideoUrl(null);
-              }}
-            />
-          )}
-          {!readOnly && (
-            <button type="button" disabled={selected.size === 0} onClick={groupSelection} title="Group the selection (Ctrl+G)">
-              Group
+            <button type="button" disabled={!props.canRedo} onClick={() => doc.redo()} title="Redo (Ctrl+Shift+Z)">
+              Redo
             </button>
-          )}
-          <button type="button" data-testid="bundle-selection" disabled={selected.size === 0} onClick={() => props.onBundle([...selected])} title="Copy the selected cards, their files and the edges between them as context for an LLM">
-            Bundle
-          </button>
-          {!readOnly && selectedText && (
-            <button type="button" data-testid="extract-note" onClick={() => void extract(selectedText)} title="Move this card's text into a note file beside the board">
-              Extract to Note
+            <span className="wb-toolbar__gap" />
+            <button type="button" className={snapEnabled ? 'is-active' : undefined} onClick={() => setSnapEnabled((s) => !s)} title="Toggle smart alignment snap guides">
+              Snap
             </button>
-          )}
-          <span className="wb-toolbar__gap" />
-          <button type="button" disabled={!props.canUndo} onClick={() => doc.undo()} title="Undo (Ctrl+Z)">
-            Undo
-          </button>
-          <button type="button" disabled={!props.canRedo} onClick={() => doc.redo()} title="Redo (Ctrl+Shift+Z)">
-            Redo
-          </button>
-          <span className="wb-toolbar__gap" />
-          <button type="button" onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
-            −
-          </button>
-          <span className="wb-toolbar__zoom">{`${Math.round(vp.zoom * 100)}%`}</span>
-          <button type="button" onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
-            +
-          </button>
-          <button type="button" onClick={fit} title="Fit the board">
-            Fit
-          </button>
-          {readOnly && <span className="wb-toolbar__note">Read-only</span>}
-        </div>
+            <button type="button" className={showMinimap ? 'is-active' : undefined} onClick={() => setShowMinimap((m) => !m)} title="Toggle bird's-eye minimap">
+              Map
+            </button>
+            {presentationFrames.length > 0 && (
+              <button type="button" onClick={() => stepPresentation(0)} title="Present groups/sections as an interactive spatial deck">
+                Present
+              </button>
+            )}
+            <span className="wb-toolbar__gap" />
+            <button type="button" onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
+              −
+            </button>
+            <span className="wb-toolbar__zoom">{`${Math.round(vp.zoom * 100)}%`}</span>
+            <button type="button" onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
+              +
+            </button>
+            <button type="button" onClick={fit} title="Fit the board">
+              Fit
+            </button>
+            {readOnly && <span className="wb-toolbar__note">Read-only</span>}
+          </div>
+        )}
+
+        {!readOnly && presentIndex === null && !overrides && (selectedNodes.length > 0 || selectedEdgeObj) && (
+          <SelectionHud
+            selectedNodes={selectedNodes}
+            selectedEdge={selectedEdgeObj}
+            onColor={(color) =>
+              doc.apply({
+                type: 'style',
+                ...(selectedEdgeObj ? { edgeIds: [selectedEdgeObj.id] } : { nodeIds: selectedNodes.map((n) => n.id) }),
+                patch: { color },
+              })
+            }
+            onEdgeStyle={(patch) => selectedEdgeObj && doc.apply({ type: 'style', edgeIds: [selectedEdgeObj.id], patch })}
+            onEditEdgeLabel={() => selectedEdgeObj && edgeHandlers.onEdgeEdit(selectedEdgeObj.id)}
+            onDuplicate={duplicateSelection}
+            onReorder={(order) => doc.apply({ type: 'reorder', nodeIds: selectedNodes.map((n) => n.id), order })}
+            onToggleLock={() => {
+              const cur = selectedNodes[0];
+              if (!cur) return;
+              doc.apply({ type: 'style', nodeIds: [cur.id], patch: { 'x-locked': cur['x-locked'] === true ? undefined : true } });
+            }}
+            onBranch={() => branchFromSelected('right')}
+            onAlign={runAlign}
+            onDistribute={runDistribute}
+            onLayout={runLayout}
+          />
+        )}
+
+        {quickSpawn && (
+          <QuickSpawnMenu
+            state={quickSpawn}
+            files={() => files.files()}
+            onSpawnText={(title) => {
+              const qs = quickSpawn;
+              setQuickSpawn(null);
+              const { width, height } = config.newCard;
+              const id = newId();
+              const node: CanvasTextNode = {
+                id,
+                type: 'text',
+                text: title ? `### ${title}\n` : '',
+                x: Math.round(qs.world.x - width / 2),
+                y: Math.round(qs.world.y - height / 2),
+                width,
+                height,
+              };
+              const edge: CanvasEdge = {
+                id: newId(),
+                fromNode: qs.fromNode,
+                fromSide: qs.fromSide,
+                toNode: id,
+                toSide: nearestSide(node, qs.world),
+              };
+              if (doc.apply({ type: 'add', nodes: [node], edges: [edge] })) {
+                select(new Set([id]));
+                setEntered(id);
+              }
+            }}
+            onSpawnNewNote={async (title) => {
+              const qs = quickSpawn;
+              setQuickSpawn(null);
+              const wanted = wsJoin(wsDirname(props.path), `${noteName(title)}.md`);
+              const target = files.stat(wanted) ? wsDuplicateName(wanted, (c) => files.stat(c) !== undefined) : wanted;
+              if (!(await props.createNote(target, `# ${title}\n`))) {
+                setNotice(`Could not create ${target}`);
+                return;
+              }
+              const { width, height } = config.newCard;
+              const id = newId();
+              const node: CanvasFileNode = {
+                id,
+                type: 'file',
+                file: target,
+                x: Math.round(qs.world.x - width / 2),
+                y: Math.round(qs.world.y - height / 2),
+                width,
+                height,
+              };
+              const edge: CanvasEdge = { id: newId(), fromNode: qs.fromNode, fromSide: qs.fromSide, toNode: id };
+              if (doc.apply({ type: 'add', nodes: [node], edges: [edge] })) select(new Set([id]));
+            }}
+            onSpawnFile={(file) => {
+              const qs = quickSpawn;
+              setQuickSpawn(null);
+              const { width, height } = config.newCard;
+              const id = newId();
+              const node: CanvasFileNode = {
+                id,
+                type: 'file',
+                file,
+                x: Math.round(qs.world.x - width / 2),
+                y: Math.round(qs.world.y - height / 2),
+                width,
+                height,
+              };
+              const edge: CanvasEdge = { id: newId(), fromNode: qs.fromNode, fromSide: qs.fromSide, toNode: id };
+              if (doc.apply({ type: 'add', nodes: [node], edges: [edge] })) select(new Set([id]));
+            }}
+            onClose={() => setQuickSpawn(null)}
+          />
+        )}
+
+        {showMinimap && (
+          <BoardMinimap
+            data={data}
+            vp={vp}
+            size={size}
+            onJump={(worldCenter) => {
+              if (!size) return;
+              const z = vpRef.current.zoom;
+              applyViewport({ x: size.width / 2 - worldCenter.x * z, y: size.height / 2 - worldCenter.y * z, zoom: z });
+            }}
+          />
+        )}
+
+        {presentIndex !== null && (
+          <PresentationBar frames={presentationFrames} index={presentIndex} onSelect={stepPresentation} onExit={() => setPresentIndex(null)} />
+        )}
+
+        {!readOnly && data.nodes.length === 0 && (
+          <EmptyBoardLaunchpad onTemplate={applyTemplate} onPopulateWorkspaceGraph={() => void populateWorkspaceGraph()} />
+        )}
 
         {notice && (
           <div className="wb-notice" role="alert" onPointerDown={(e) => e.stopPropagation()} onClick={() => setNotice(null)}>

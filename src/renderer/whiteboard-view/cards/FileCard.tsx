@@ -2,9 +2,19 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { CanvasFileNode } from '../../../contracts/canvas';
 import { mediaUrl } from '../../../contracts/media-protocol';
 import type { WsPath } from '../../../contracts/paths';
-import { toWsPath, wsBasename } from '../../../shared/workspace-path';
-import { useBoard, type Preview } from '../context';
+import {
+  delimiterForPath,
+  parseDelimited,
+  parseExcalidraw,
+  parseJsonLinesTable,
+  parseMermaid,
+} from '../../../shared/binary-formats';
+import { parseCanvas } from '../../../shared/canvas-format';
 import { fileKindOf } from '../../../shared/file-kind';
+import { extensionOf } from '../../../shared/mime';
+import { toWsPath, wsBasename } from '../../../shared/workspace-path';
+import { colorOf } from '../CanvasNode';
+import { useBoard, type Preview } from '../context';
 import { renderMarkdown } from '../markdown';
 
 const asWsPath = (file: string): WsPath | null => {
@@ -15,12 +25,18 @@ const asWsPath = (file: string): WsPath | null => {
   }
 };
 
+function formatCardBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /**
- * A JSON Canvas file node. Notes show a formatted preview, code a coloured
- * one, media streams through `canvas-file://`, web pages run live in their
- * Live Web frame and PDFs show in Chromium's viewer (Phase 5 decisions 30–32).
- * Live content takes input only while the card is entered. A missing target
- * keeps its place and offers Locate.
+ * A JSON Canvas file node. Supports rich visual previews across every file kind:
+ * formatted notes, coloured code, live web pages, PDFs, images/video/audio,
+ * nested `.canvas` spatial portals, mini CSV/JSONL tables, inline Excalidraw &
+ * Mermaid diagrams, Jupyter notebooks, and structured summary badges for
+ * SQLite, Office, 3D meshes, archives, fonts, and WASM binaries.
  */
 export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boolean }) {
   const board = useBoard();
@@ -28,11 +44,14 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
   const stat = useSyncExternalStore(board.files.subscribe, () => (path ? board.files.stat(path) : undefined));
   const name = path ? wsBasename(path) : node.file;
   const kind = fileKindOf(node.file);
+  const ext = (extensionOf(node.file) ?? '').toUpperCase();
   const missing = !path || !stat || stat.kind !== 'file';
+  const locked = node['x-locked'] === true;
 
   return (
     <div className="wb-file">
       <div className="wb-file__header" title={node.file}>
+        {locked && <span className="wb-file__lock" title="Card position locked">🔒</span>}
         <span className="wb-file__name">{name}</span>
         {!missing && kind === 'pdf' && (
           <button type="button" className="wb-file__action" data-no-drag data-testid="fit-pdf" title="Resize the card to show every page (or double-click a resize handle)" onClick={() => board.onFit(node.id)}>
@@ -70,29 +89,48 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
           {board.renderPage(path)}
         </div>
       ) : kind === 'pdf' ? (
-        // No `sandbox` attribute: a sandboxed frame cannot host the viewer (Phase 5 decision 17).
-        // `navpanes=0`: no thumbnail sidebar, which the viewer opens in a wide frame, so the pages always fill the width (pdf-fit.ts).
         <div className="wb-file__body wb-file__live" data-card-body>
           <iframe className="wb-file__frame" src={`${mediaUrl(board.workspaceId, path, stat.mtimeMs)}#navpanes=0`} title={name} referrerPolicy="no-referrer" data-testid="card-pdf" />
         </div>
-      ) : entered && (kind === 'note' || kind === 'text' || kind === 'csv') ? (
-        // An entered note or .txt card is the rich editor (Phase 4 decision 12), a code card Monaco (Phase 3 decision 8), on the file's buffer.
+      ) : kind === 'board' ? (
+        <SubBoardPreview path={path} mtimeMs={stat.mtimeMs} />
+      ) : kind === 'diagram' ? (
+        <DiagramCardPreview path={path} mtimeMs={stat.mtimeMs} />
+      ) : entered && (kind === 'note' || kind === 'text' || kind === 'csv' || kind === 'notebook' || kind === 'data') ? (
         <div className="wb-file__body wb-file__editor" data-card-body data-testid="card-editor">
           {board.renderCardEditor(path)}
         </div>
-      ) : kind === 'note' || kind === 'text' || kind === 'csv' ? (
+      ) : kind === 'csv' ? (
+        <CsvCardPreview path={path} mtimeMs={stat.mtimeMs} />
+      ) : kind === 'note' || kind === 'text' || kind === 'notebook' || kind === 'data' ? (
         <TextPreview path={path} mtimeMs={stat.mtimeMs} as={kind === 'note' ? 'markdown' : /\.txt$/i.test(path) ? 'lines' : 'code'} />
       ) : (
-        <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
-          {kind === 'board' ? 'Board' : 'No preview'}
+        <div className="wb-file__body wb-file__body--center wb-file__rich-badge" data-card-body>
+          <span className="wb-file__badge-pill">{ext || kind.toUpperCase()}</span>
+          <span className="wb-file__badge-desc">
+            {kind === 'sqlite'
+              ? 'SQLite 3 Database'
+              : kind === 'office'
+                ? 'Office / E-Book Container'
+                : kind === 'archive'
+                  ? 'Compressed Archive'
+                  : kind === 'model3d'
+                    ? '3D Mesh Asset'
+                    : kind === 'font'
+                      ? 'Font Typeface'
+                      : kind === 'wasm'
+                        ? 'WebAssembly Module'
+                        : 'Binary File'}
+          </span>
+          <span className="wb-file__url">{formatCardBytes(stat.size)}</span>
         </div>
       )}
     </div>
   );
 }
 
-function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as: 'markdown' | 'lines' | 'code' }) {
-  const { previews, workspaceId, files } = useBoard();
+function useCardTextPreview(path: WsPath, mtimeMs: number): Preview | undefined {
+  const { previews } = useBoard();
   const [preview, setPreview] = useState<Preview | undefined>(() => previews.get(path, mtimeMs));
   useEffect(() => {
     let live = true;
@@ -103,6 +141,135 @@ function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as:
       live = false;
     };
   }, [previews, path, mtimeMs]);
+  return preview;
+}
+
+/** Nested `.canvas` spatial portal: draws the sub-board's groups, colored cards, and edges. */
+function SubBoardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }) {
+  const preview = useCardTextPreview(path, mtimeMs);
+  const parsed = useMemo(() => (preview?.ok ? parseCanvas(preview.text, { fileRefs: false }) : null), [preview]);
+
+  if (!preview) return <div className="wb-file__body" data-card-body />;
+  if (!parsed?.ok || parsed.canvas.data.nodes.length === 0) {
+    return (
+      <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
+        Empty Board
+      </div>
+    );
+  }
+
+  const { nodes, edges } = parsed.canvas.data;
+  const pad = 40;
+  const minX = Math.min(...nodes.map((n) => n.x)) - pad;
+  const minY = Math.min(...nodes.map((n) => n.y)) - pad;
+  const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + pad;
+  const maxY = Math.max(...nodes.map((n) => n.y + n.height)) + pad;
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+  return (
+    <div className="wb-file__body wb-file__portal" data-card-body>
+      <svg className="wb-file__portal-svg" viewBox={`${minX} ${minY} ${Math.max(100, maxX - minX)} ${Math.max(80, maxY - minY)}`}>
+        {edges.map((e) => {
+          const a = nodeMap.get(e.fromNode);
+          const b = nodeMap.get(e.toNode);
+          if (!a || !b) return null;
+          return (
+            <line
+              key={e.id}
+              x1={a.x + a.width / 2}
+              y1={a.y + a.height / 2}
+              x2={b.x + b.width / 2}
+              y2={b.y + b.height / 2}
+              className="wb-file__portal-edge"
+            />
+          );
+        })}
+        {nodes.map((n) => (
+          <rect
+            key={n.id}
+            x={n.x}
+            y={n.y}
+            width={n.width}
+            height={n.height}
+            rx={n.type === 'group' ? 14 : 8}
+            className={n.type === 'group' ? 'wb-file__portal-group' : 'wb-file__portal-card'}
+            style={n.color ? { stroke: colorOf(n.color) } : undefined}
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+function DiagramCardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }) {
+  const preview = useCardTextPreview(path, mtimeMs);
+  const parsed = useMemo(() => {
+    if (!preview?.ok) return null;
+    return path.toLowerCase().endsWith('.excalidraw') ? parseExcalidraw(preview.text) : parseMermaid(preview.text);
+  }, [preview, path]);
+
+  if (!preview) return <div className="wb-file__body" data-card-body />;
+  if (!parsed) {
+    return (
+      <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
+        Diagram
+      </div>
+    );
+  }
+  const { bounds, shapes } = parsed.diagram;
+  return (
+    <div className="wb-file__body wb-file__portal" data-card-body>
+      <svg className="wb-file__portal-svg" viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}>
+        {shapes.map((s) => {
+          if (s.kind === 'rect' || s.kind === 'ellipse' || s.kind === 'diamond') {
+            return <rect key={s.id} x={s.x} y={s.y} width={s.width} height={s.height} rx="6" className="wb-file__portal-card" />;
+          }
+          if (s.points && s.points.length >= 2) {
+            const d = s.points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${s.x + p.x} ${s.y + p.y}`).join(' ');
+            return <path key={s.id} d={d} className="wb-file__portal-edge" />;
+          }
+          return null;
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function CsvCardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }) {
+  const preview = useCardTextPreview(path, mtimeMs);
+  const rows = useMemo(() => {
+    if (!preview?.ok) return [];
+    const sep = delimiterForPath(path);
+    const parsed = sep === 'jsonl' ? parseJsonLinesTable(preview.text).rows : parseDelimited(preview.text, sep);
+    return parsed.slice(0, 8).map((r) => r.slice(0, 5));
+  }, [preview, path]);
+
+  if (!preview) return <div className="wb-file__body" data-card-body />;
+  if (!preview.ok || rows.length === 0) {
+    return (
+      <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
+        Empty Table
+      </div>
+    );
+  }
+  return (
+    <div className="wb-file__body wb-file__mini-table-wrap" data-card-body>
+      <table className="wb-file__mini-table">
+        <tbody>
+          {rows.map((r, ri) => (
+            <tr key={ri}>
+              {r.map((c, ci) => (ri === 0 ? <th key={ci}>{c}</th> : <td key={ci}>{c}</td>))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as: 'markdown' | 'lines' | 'code' }) {
+  const { workspaceId, files } = useBoard();
+  const preview = useCardTextPreview(path, mtimeMs);
 
   if (!preview) return <div className="wb-file__body" data-card-body />;
   if (!preview.ok) {
@@ -119,7 +286,6 @@ function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as:
       </div>
     );
   }
-  // A .txt note: one paragraph per line, as the rich editor shows it (Phase 4 decision 7).
   if (as === 'lines') {
     return (
       <div className="wb-file__body rich-doc rich-doc--card" data-card-body>
@@ -135,10 +301,6 @@ function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as:
 /** At most this many lines of a code card are coloured and drawn; a card never shows more. */
 const MAX_CODE_LINES = 300;
 
-/**
- * A code card (Phase 5 decision 32, ported from StrataCanvas `CodePreview.tsx`):
- * plain text at once, then the lines Monaco coloured in Code view's theme.
- */
 function CodePreview({ path, text }: { path: WsPath; text: string }) {
   const { colorizeCode } = useBoard();
   const head = useMemo(() => text.split(/\r?\n/).slice(0, MAX_CODE_LINES), [text]);
@@ -159,7 +321,6 @@ function CodePreview({ path, text }: { path: WsPath; text: string }) {
     <div className="wb-file__body wb-file__code" data-card-body data-colored={colored ? 'true' : undefined}>
       {colored
         ? colored.map((html, i) => (
-            // Monaco's colorizer escapes the source text; its markup is only <span class="mtkN">.
             <div key={i} className="wb-file__code-line" dangerouslySetInnerHTML={{ __html: html || '&nbsp;' }} />
           ))
         : head.map((line, i) => (

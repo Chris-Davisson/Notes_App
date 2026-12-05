@@ -1,6 +1,6 @@
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
-import { history } from 'prosemirror-history';
+import { history, redo, redoDepth, undo, undoDepth } from 'prosemirror-history';
 import { Fragment, Node as PmNode, Slice } from 'prosemirror-model';
 import { type Command as PmCommand, EditorState, Plugin, type Transaction } from 'prosemirror-state';
 import { EditorView } from 'prosemirror-view';
@@ -45,6 +45,7 @@ export interface SurfaceOptions {
   /** The editor painted for the first time. */
   onPainted(): void;
   onFocusChange?(focused: boolean): void;
+  onStateChange?(): void;
 }
 
 export interface Held {
@@ -145,12 +146,14 @@ export class RichSurface {
     if (!roundTrip.ok) {
       this.gated = false;
       this.view?.setProps({ editable: () => false });
+      this.o.onStateChange?.();
       this.o.onGateFailed(roundTrip.detail);
       return;
     }
     const first = !this.gated;
     this.gated = true;
     this.view?.setProps({ editable: () => true });
+    this.o.onStateChange?.();
     // Focus waits for the gate: a read-only editor cannot take the caret (`enterCardRich` counts until it has it).
     if (first && this.o.autoFocus) this.view?.focus();
   }
@@ -242,6 +245,7 @@ export class RichSurface {
     const view = this.view;
     if (!view) return;
     view.updateState(view.state.apply(tr));
+    this.o.onStateChange?.();
     if (!tr.docChanged || tr.getMeta(SYNC)) return;
     this.dirty = true;
     this.schedule();
@@ -374,6 +378,24 @@ export class RichSurface {
   can(command: PmCommand): boolean {
     const view = this.view;
     return !!view && view.editable && command(view.state, undefined, view);
+  }
+
+  canUndo(): boolean {
+    const view = this.view;
+    return !!view && !this.destroyed && this.gated && undoDepth(view.state) > 0;
+  }
+
+  canRedo(): boolean {
+    const view = this.view;
+    return !!view && !this.destroyed && this.gated && redoDepth(view.state) > 0;
+  }
+
+  undo(): boolean {
+    return this.run(undo);
+  }
+
+  redo(): boolean {
+    return this.run(redo);
   }
 
   focus(): void {

@@ -24,7 +24,13 @@ export const MEDIA_TYPES: Readonly<Record<string, string>> = {
   ogg: 'audio/ogg',
   oga: 'audio/ogg',
   flac: 'audio/flac',
+  aac: 'audio/aac',
+  opus: 'audio/ogg',
   pdf: 'application/pdf',
+  woff: 'font/woff',
+  woff2: 'font/woff2',
+  ttf: 'font/ttf',
+  otf: 'font/otf',
 };
 
 /** Text a page loads: served whole from memory and from an open buffer's unsaved text (Phase 5 decision 2). */

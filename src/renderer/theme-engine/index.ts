@@ -44,6 +44,10 @@ export interface ThemeEngine {
   cycle(): Promise<void>;
   /** Re-reads the themes folder (a theme file was added or edited). */
   reloadThemes(): Promise<void>;
+  /** Saves a custom theme to app data and refreshes the theme list. */
+  saveTheme?(theme: CustomTheme): Promise<boolean>;
+  /** Deletes a custom theme from app data and refreshes the theme list. */
+  deleteTheme?(id: string): Promise<boolean>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -96,6 +100,21 @@ export function createThemeEngine(api: Pick<NotesApi, 'invoke' | 'on'>, tokens: 
     async reloadThemes() {
       await loadThemes();
       apply();
+    },
+    async saveTheme(theme) {
+      const res = await api.invoke('settings:saveTheme', theme);
+      customs = res.themes;
+      listing = { folder: listing.folder, presets, customs };
+      apply();
+      return res.ok;
+    },
+    async deleteTheme(id) {
+      const res = await api.invoke('settings:deleteTheme', id);
+      customs = res.themes;
+      listing = { folder: listing.folder, presets, customs };
+      settings = await api.invoke('settings:get');
+      apply();
+      return res.ok;
     },
     subscribe(listener) {
       listeners.add(listener);

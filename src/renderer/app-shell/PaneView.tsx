@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
+import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
 import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
 import type { FileStat, WsPath } from '../../contracts/paths';
@@ -10,6 +11,7 @@ import { activeTab } from '../pane-layout/model';
 import { needsBuffer, VIEW_LABELS, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
 import { requestReveal } from '../view-renderers/reveal';
+import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
 
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
@@ -36,19 +38,24 @@ export interface PaneViewProps {
   onRepair(source: WsPath, raw: string, target: WsPath): void;
   workspaceId: string;
   terminals: TerminalSessions;
+  registry?: CommandRegistry;
+  onRefreshTree?(): Promise<void>;
+  autoSave?: boolean;
+  onToggleAutoSave?(): void;
 }
 
 /**
  * One pane's header and its active tab's view: the file and its view-mode
- * switch, the buffer's state, History, and the conflict bar.
+ * switch, undo/redo, save/revert controls, History, and the conflict bar.
  */
 export function PaneView(props: PaneViewProps) {
-  const { pane, active, services, buffers, fatigue, dispatch } = props;
+  const { pane, active, services, buffers, fatigue, dispatch, autoSave = true } = props;
   const tab = activeTab(pane);
   const content = tab?.content;
   const path = content?.type === 'file' ? content.path : null;
   const [readyTab, setReadyTab] = useState<string | null>(null);
   const buffer = useBuffer(buffers, path);
+  const undoRedo = useUndoRedo(tab?.id);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
   const collapsed = useSyncExternalStore(fatigue.subscribe, () => (path ? fatigue.isCollapsed(path) : false));
 
@@ -78,6 +85,7 @@ export function PaneView(props: PaneViewProps) {
 
   const rule = path ? viewRuleFor(path) : null;
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
+  const isDirtyManual = !autoSave && buffer?.state === 'dirty' && path !== null;
   return (
     <>
       <div className="app-shell__header">
@@ -85,7 +93,66 @@ export function PaneView(props: PaneViewProps) {
           {content ? titleOf(content) : 'No file open'}
         </span>
         {collapsed && bar(true)}
-        {buffer && <span className="app-shell__state">{stateLabel(buffer)}</span>}
+        {!autoSave && content?.type === 'file' && buffer && buffer.state !== 'readOnly' && (
+          <button
+            type="button"
+            className="app-shell__pill"
+            data-testid="manual-save-badge"
+            title="Manual Save mode — click to switch back to Auto-Save"
+            onClick={props.onToggleAutoSave}
+          >
+            Manual
+          </button>
+        )}
+        {buffer && <span className={`app-shell__state${isDirtyManual ? ' is-unsaved' : ''}`}>{stateLabel(buffer, autoSave)}</span>}
+        {isDirtyManual && (
+          <span className="app-shell__save-actions">
+            <button
+              type="button"
+              className="app-shell__save-btn"
+              data-testid="pane-save"
+              title="Save file now (Mod+S)"
+              onClick={() => void buffers.save(path)}
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              className="app-shell__link"
+              data-testid="pane-revert"
+              title="Discard unsaved edits and revert to disk (keeps unsaved draft in History)"
+              onClick={() => void buffers.revert(path)}
+            >
+              Revert
+            </button>
+          </span>
+        )}
+        {undoRedo.available && (
+          <span className="app-shell__undo-group" role="group" aria-label="Undo and Redo">
+            <button
+              type="button"
+              className="app-shell__icon"
+              data-testid="pane-undo"
+              disabled={!undoRedo.canUndo}
+              title="Undo (Mod+Z)"
+              aria-label="Undo"
+              onClick={() => getUndoRedo(tab?.id)?.undo()}
+            >
+              ↶
+            </button>
+            <button
+              type="button"
+              className="app-shell__icon"
+              data-testid="pane-redo"
+              disabled={!undoRedo.canRedo}
+              title="Redo (Mod+Shift+Z / Ctrl+Y)"
+              aria-label="Redo"
+              onClick={() => getUndoRedo(tab?.id)?.redo()}
+            >
+              ↷
+            </button>
+          </span>
+        )}
         {content?.type === 'file' && rule && rule.allowed.length > 1 && (
           <span className="app-shell__views" role="group" aria-label="View">
             {rule.allowed.map((v) => (
@@ -162,7 +229,12 @@ export function PaneView(props: PaneViewProps) {
         )}
         {content?.type === 'settings' && (
           <Suspense fallback={null}>
-            <SettingsView workspaceId={props.workspaceId} />
+            <SettingsView
+              workspaceId={props.workspaceId}
+              registry={props.registry}
+              onOpenFile={(p) => services.open(p)}
+              onRefreshTree={props.onRefreshTree}
+            />
           </Suspense>
         )}
         {tab && content?.type === 'search' && (
@@ -211,9 +283,10 @@ function useBuffer(buffers: BufferStore, path: WsPath | null): FileBuffer | unde
   return path ? buffers.get(path) : undefined;
 }
 
-function stateLabel(buffer: FileBuffer): string {
+function stateLabel(buffer: FileBuffer, autoSave: boolean): string {
   switch (buffer.state) {
     case 'dirty':
+      return autoSave ? 'Saving…' : 'Unsaved';
     case 'saving':
       return 'Saving…';
     case 'conflict':

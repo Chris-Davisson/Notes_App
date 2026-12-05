@@ -35,6 +35,8 @@
   "keymap": {
     "openFile": "Mod+P",
     "commandPalette": "Mod+Shift+P",
+    "saveFile": "Mod+S",
+    "saveAll": "Mod+Alt+S",
     "splitRight": "Mod+\\",
     "splitDown": "Mod+Shift+\\",
     "closeTab": "Mod+W",
@@ -49,11 +51,18 @@
     "switchTheme": "Mod+Alt+T",
     "openSettings": "Mod+,",
     "newTerminal": "Ctrl+`",
-    "searchWorkspace": "Mod+Shift+F"
+    "searchWorkspace": "Mod+Shift+F",
+    "focusTree": "Mod+Shift+E"
   },
   "webReloadDebounceMs": 100,
   "terminalShell": "",
   "terminalMaxSessions": 8,
   "terminalScrollback": 5000,
-  "bundleMaxBytes": 400000
+  "bundleMaxBytes": 400000,
+  "binaryChunkBytes": 65536,
+  "archivePreviewLimitBytes": 1048576,
+  "sqliteMaxRows": 500,
+  "canvasSnapPx": 8,
+  "canvasCloneOffsetPx": 32,
+  "presentationStepMs": 280
 }

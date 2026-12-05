@@ -1,3 +1,6 @@
+import type { WsPath } from './paths';
+import type { MutationResult } from './write-path';
+
 /** App bootstrap channels. Not a block: the process glue every block runs inside. */
 export interface AppInfo {
   name: string;
@@ -5,6 +8,25 @@ export interface AppInfo {
   platform: 'win32' | 'darwin' | 'linux';
   /** True on Windows and default macOS volumes: WsPath keys are case-folded. */
   caseInsensitivePaths: boolean;
+  /** True when Notes App's own source workspace is available for live self-editing. */
+  selfSourceAvailable?: boolean;
+}
+
+export interface SelfStatus {
+  available: boolean;
+  isSelfWorkspace: boolean;
+  rootLabel: string;
+  blockCount: number;
+  contractCount: number;
+  themeCount: number;
+  nodeVersion: string;
+  electronVersion: string;
+}
+
+export interface SelfBuildResult {
+  ok: boolean;
+  durationMs: number;
+  log: string;
 }
 
 /** Workspace app-state key: rewrite links on in-app moves without asking (Phase 2 decision 3; shown in Settings, Phase 3 decision 5). */
@@ -15,6 +37,14 @@ export interface AppInvoke {
   /** Small per-workspace UI state (expanded folders, last open file). JSON values only. */
   'appState:get': { args: [workspaceId: string, key: string]; result: unknown };
   'appState:set': { args: [workspaceId: string, key: string, value: unknown]; result: void };
+  /** Introspects Notes App's own live runtime and self-source availability. */
+  'app:selfStatus': { args: []; result: SelfStatus };
+  /** Synthesizes an interactive `.canvas` architecture board of the workspace's blocks and contracts. */
+  'app:generateSelfCanvas': { args: [targetPath: WsPath]; result: MutationResult };
+  /** Verifies (`check`) or compiles (`build`) Notes App's own source tree from main. */
+  'app:selfBuild': { args: [mode: 'check' | 'build']; result: SelfBuildResult };
+  /** Flushes open buffers and reloads the app window so self-edits take effect live. */
+  'app:reloadRenderer': { args: []; result: void };
 }
 
 /**

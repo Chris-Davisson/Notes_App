@@ -9,7 +9,7 @@ export const APP_CSP = [
   "script-src 'self'",
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline'",
-  "font-src 'self' data:",
+  "font-src 'self' data: canvas-file:",
   "img-src 'self' data: blob: canvas-file:",
   "media-src canvas-file:",
   "frame-src workspace-web: canvas-file: http: https:",
