@@ -3,8 +3,8 @@ import { getUndoRedo, registerUndoRedo, snapshotUndoRedo } from './undo-redo';
 
 describe('per-tab undo/redo registry', () => {
   it('registers, tracks state transitions, triggers undo/redo, and cleans up on unmount', () => {
-    let past: string[] = [];
-    let future: string[] = [];
+    const past: string[] = [];
+    const future: string[] = [];
     let cur = 'initial';
     const subs = new Set<() => void>();
     const notify = () => subs.forEach((fn) => fn());

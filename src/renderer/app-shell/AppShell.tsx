@@ -149,42 +149,6 @@ export function AppShell() {
           )}
         </div>
       </main>
-      {unsavedPrompt && (
-        <div className="move-prompt__backdrop" onClick={() => setUnsavedPrompt(null)}>
-          <div className="move-prompt" role="dialog" aria-modal="true" data-testid="unsaved-prompt" onClick={(e) => e.stopPropagation()}>
-            <div className="move-prompt__title">{`Save changes to ${wsBasename(unsavedPrompt.path)}?`}</div>
-            <p>{`Manual Save is active and ${unsavedPrompt.path} has unsaved edits. Choosing "Don't Save" still keeps a backup snapshot in File History.`}</p>
-            <div className="move-prompt__actions">
-              <button type="button" onClick={() => setUnsavedPrompt(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const { path, command } = unsavedPrompt;
-                  setUnsavedPrompt(null);
-                  void buffers.revert(path).then(() => applyNow(command));
-                }}
-              >
-                {"Don't Save"}
-              </button>
-              <button
-                type="button"
-                className="is-primary"
-                onClick={() => {
-                  const { path, command } = unsavedPrompt;
-                  setUnsavedPrompt(null);
-                  void buffers.save(path).then(() => {
-                    if (buffers.get(path)?.state === 'clean') applyNow(command);
-                  });
-                }}
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

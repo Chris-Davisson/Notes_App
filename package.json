@@ -24,7 +24,8 @@
     "bench:generate": "tsx scripts/generate-bench.ts",
     "bench": "npm run build && tsx scripts/bench/run.ts",
     "docs:check": "tsx scripts/docs-check/run.ts",
-    "package:win": "npm run build && electron-builder --win dir"
+    "package:win": "npm run build && electron-builder --win dir",
+    "package:mac": "npm run build && electron-builder --mac dir --arm64"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -91,7 +92,8 @@
     "productName": "Notes App",
     "directories": { "output": "release" },
     "files": ["dist/**", "dist-electron/**", "package.json"],
-    "asarUnpack": ["node_modules/@parcel/watcher*/**", "dist-electron/text-index-worker.cjs"],
-    "win": { "target": "dir" }
+    "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs"],
+    "win": { "target": "dir" },
+    "mac": { "target": "dir", "category": "public.app-category.productivity", "identity": "-" }
   }
 }
