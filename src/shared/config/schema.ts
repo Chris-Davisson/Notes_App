@@ -35,6 +35,10 @@ export const behaviorSchema = z
     canvasMaxZoom: z.number().min(1),
     dragThresholdPx: z.number().nonnegative(),
     newCardSize: cardSize,
+    /** A new outline shape or block on a board. */
+    newShapeSize: cardSize,
+    /** A new sticky note on a board. */
+    newStickySize: cardSize,
     minCardSize: cardSize,
     bundleMaxBytes: bytes,
     cardPreviewBytes: bytes,

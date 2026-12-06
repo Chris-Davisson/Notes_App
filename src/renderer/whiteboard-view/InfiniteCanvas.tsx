@@ -54,6 +54,7 @@ import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, neare
 import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
 import { pdfCardFit, type PageSize } from './pdf-fit';
+import { SHAPE_KEY, SHAPES, type ShapeSpec } from './shapes';
 
 /** Cross-board in-app clipboard so copying cards + edges works across `.canvas` tabs. */
 let boardClipboard: { nodes: Node[]; edges: CanvasEdge[] } | null = null;
@@ -157,6 +158,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       maxZoom: behavior('canvasMaxZoom'),
       dragThreshold: behavior('dragThresholdPx'),
       newCard: behavior('newCardSize'),
+      newShape: behavior('newShapeSize'),
+      newSticky: behavior('newStickySize'),
       minCard: behavior('minCardSize'),
       upgradesPerFrame: behavior('cardUpgradesPerFrame'),
       detailCardBudget: behavior('detailCardBudget'),
@@ -252,7 +255,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const [showMinimap, setShowMinimap] = useState(false);
   const [presentIndex, setPresentIndex] = useState<number | null>(null);
   const [quickSpawn, setQuickSpawn] = useState<QuickSpawnState | null>(null);
-  const [openMenu, setOpenMenu] = useState<'layout' | 'export' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'layout' | 'export' | 'shape' | null>(null);
   const [draft, setDraft] = useState<DraftEdge | null>(null);
   const [marquee, setMarquee] = useState<CanvasRect | null>(null);
   const [locate, setLocate] = useState<string | null>(null);
@@ -688,6 +691,19 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       select(new Set([id]));
       setEntered(id);
     }
+  };
+
+  const addShape = (spec: ShapeSpec) => {
+    setOpenMenu(null);
+    const { width, height } = spec.shape === 'sticky' ? config.newSticky : config.newShape;
+    const center = viewCenter();
+    const id = newId();
+    const node = { id, type: 'text', text: '', x: center.x - width / 2, y: center.y - height / 2, width, height, color: spec.color, [SHAPE_KEY]: spec.shape } as Node;
+    if (doc.apply({ type: 'add', nodes: [node] })) {
+      select(new Set([id]));
+      if (spec.shape === 'sticky') setEntered(id);
+    }
+    container.current?.focus({ preventScroll: true });
   };
 
   const addVideo = (raw: string) => {
@@ -1194,6 +1210,22 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
               <button type="button" onClick={() => addTextCard(viewCenter())} title="Add a card (double-click the board)">
                 + Card
               </button>
+            )}
+            {!readOnly && (
+              <div className="wb-dropdown-anchor">
+                <button type="button" data-testid="add-shape" onClick={() => setOpenMenu((m) => (m === 'shape' ? null : 'shape'))} title="Add a sticky note, block or outline shape (put outlines over an image to annotate it)">
+                  + Shape ▾
+                </button>
+                {openMenu === 'shape' && (
+                  <div className="wb-dropdown">
+                    {SHAPES.map((spec) => (
+                      <button key={spec.shape} type="button" data-testid={`add-shape-${spec.shape}`} onClick={() => addShape(spec)}>
+                        {spec.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
             {!readOnly && videoUrl === null && (
               <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">

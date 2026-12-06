@@ -9,6 +9,7 @@ import type { ScanConsumer, ScannedEntry } from '../../contracts/workspace-scann
 import type { MutationHooks, WriteSource } from '../../contracts/write-path';
 import { type IgnoreMatcher, isWriteTemp } from '../../shared/ignore';
 import { decode } from '../../shared/text-codec';
+import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { entryLine, isHash, parseLog, parseSnapshot, pathLine, retain, serializeLog, serializeSnapshot } from './log';
 
@@ -413,6 +414,9 @@ export function createHistory(options: HistoryOptions): History {
     try {
       const s = await lstat(absolute);
       if (!s.isFile() || s.size > options.textSizeLimitBytes) return null;
+      // Word and RTF documents are kept in history as the Markdown the editor shows.
+      const format = richDocFormat(absolute);
+      if (format) return (await loadRichDocs()).richDocToMarkdown(format, new Uint8Array(await readFile(absolute)));
       const decoded = decode(await readFile(absolute));
       return decoded.kind === 'text' ? decoded.text : null;
     } catch {

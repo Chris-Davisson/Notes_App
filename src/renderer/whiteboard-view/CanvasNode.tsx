@@ -4,6 +4,7 @@ import { FileCard } from './cards/FileCard';
 import { LinkCard } from './cards/LinkCard';
 import { TextCard } from './cards/TextCard';
 import type { ResizeHandle } from './geometry';
+import { isOutline, shapeOf, type CardShape } from './shapes';
 
 /** Every callback takes ids and is stable, so panning, zooming or dragging one card never re-renders the others (ported from StrataCanvas `CanvasNode.tsx`). */
 export interface CardHandlers {
@@ -52,11 +53,22 @@ interface Props {
 
 /** One card: text, file or link. Groups render in their own layer (GroupNode). */
 export const CanvasNode = memo(function CanvasNode({ node, selected, entered, placeholder, editable, handlers }: Props) {
-  const cls = ['wb-card', `wb-card--${node.type}`, selected && 'is-selected', entered && 'is-entered', placeholder && 'is-placeholder', node.color !== undefined && 'has-color']
+  const shape = shapeOf(node);
+  const cls = [
+    'wb-card',
+    `wb-card--${node.type}`,
+    shape && `wb-card--shape wb-shape--${shape}`,
+    isOutline(shape) && 'wb-card--outline',
+    selected && 'is-selected',
+    entered && 'is-entered',
+    placeholder && 'is-placeholder',
+    node.color !== undefined && 'has-color',
+  ]
     .filter(Boolean)
     .join(' ');
   return (
     <div className={cls} data-node-id={node.id} style={nodeStyle(node)} onPointerDown={(e) => handlers.onPress(e, node.id)} onDoubleClick={() => handlers.onEnter(node.id)}>
+      {isOutline(shape) && <ShapeOutline shape={shape} width={node.width} height={node.height} />}
       {!placeholder && (
         <>
           {node.type === 'text' && <TextCard node={node} entered={entered} onEditText={handlers.onEditText} />}
@@ -68,6 +80,22 @@ export const CanvasNode = memo(function CanvasNode({ node, selected, entered, pl
     </div>
   );
 });
+
+/** An outline shape's stroke at the card's own size; a wide clear stroke under it is the hit area. */
+function ShapeOutline({ shape, width: w, height: h }: { shape: Exclude<CardShape, 'sticky' | 'block'>; width: number; height: number }) {
+  const path =
+    shape === 'rect'
+      ? `M0 0H${w}V${h}H0Z`
+      : shape === 'diamond'
+        ? `M${w / 2} 0L${w} ${h / 2}L${w / 2} ${h}L0 ${h / 2}Z`
+        : `M0 ${h / 2}A${w / 2} ${h / 2} 0 1 0 ${w} ${h / 2}A${w / 2} ${h / 2} 0 1 0 0 ${h / 2}Z`;
+  return (
+    <svg className="wb-shape" viewBox={`0 0 ${w} ${h}`} aria-hidden>
+      <path className="wb-shape__hit" d={path} />
+      <path className="wb-shape__line" d={path} />
+    </svg>
+  );
+}
 
 /** Connection ports and resize handles, shared with groups. */
 export function Chrome({ id, handlers }: { id: string; handlers: CardHandlers }) {

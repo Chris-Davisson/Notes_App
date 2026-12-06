@@ -24,6 +24,8 @@
   "canvasMaxZoom": 2.5,
   "dragThresholdPx": 3,
   "newCardSize": { "width": 300, "height": 180 },
+  "newShapeSize": { "width": 200, "height": 140 },
+  "newStickySize": { "width": 200, "height": 200 },
   "minCardSize": { "width": 120, "height": 60 },
   "cardPreviewBytes": 16384,
   "cardUpgradesPerFrame": 16,

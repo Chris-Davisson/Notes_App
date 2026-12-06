@@ -26,6 +26,7 @@ import { pdfPageSizes } from '../../shared/pdf-pages';
 import { decode, encode } from '../../shared/text-codec';
 import { wsPathKey } from '../../shared/workspace-path';
 import { AccessError } from '../access';
+import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { toFileStat } from '../fs-stat';
 
 /**
@@ -140,6 +141,14 @@ export function createWritePath(options: WritePathOptions) {
     if (code === 'ENOENT') return { ok: false, reason: 'notFound', message: String(error) };
     if (code === 'EEXIST') return { ok: false, reason: 'exists' };
     return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) };
+  }
+
+  /** A file's bytes for buffer text: UTF-8, or for a Word or RTF document its format, built over the file as it is now. */
+  async function encodeFor(path: WsPath, absolute: string, text: string, bom: boolean, exists: boolean): Promise<Uint8Array> {
+    const format = richDocFormat(path);
+    if (!format) return encode(text, bom);
+    const original = exists ? new Uint8Array(await fs.readFile(absolute)) : null;
+    return (await loadRichDocs()).markdownToRichDoc(format, text, original);
   }
 
   async function guard(run: () => Promise<MutationResult>): Promise<MutationResult> {
@@ -403,6 +412,13 @@ export function createWritePath(options: WritePathOptions) {
           const bytes = await fs.readFile(absolute);
           const after = await fs.lstat(absolute);
           if (after.mtimeMs !== before.mtimeMs && attempt === 0) continue;
+          const format = richDocFormat(path);
+          if (format) {
+            // A Word or RTF document reads as Markdown; writeText converts it back.
+            const text = (await loadRichDocs()).richDocToMarkdown(format, new Uint8Array(bytes));
+            if (text === null) return { ok: false, reason: 'binary' };
+            return { ok: true, content: { path, text, bom: false, eol: 'lf', size: after.size, mtimeMs: after.mtimeMs } };
+          }
           const decoded = decode(bytes);
           if (decoded.kind === 'binary') return { ok: false, reason: 'binary' };
           return {
@@ -436,7 +452,7 @@ export function createWritePath(options: WritePathOptions) {
           if (current?.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
           if (current) await hooks.beforeOverwrite(path);
           else await fs.mkdir(dirname(absolute), { recursive: true });
-          const s = await atomicWrite(path, absolute, encode(request.text, request.bom), current?.mode, !linked);
+          const s = await atomicWrite(path, absolute, await encodeFor(path, absolute, request.text, request.bom, !!current), current?.mode, !linked);
           await hooks.afterWrite(path, request.text, request.source ?? 'app');
           changed([{ type: current ? 'update' : 'create', stat: s }]);
           return { ok: true, stat: s };
@@ -450,7 +466,7 @@ export function createWritePath(options: WritePathOptions) {
           const absolute = await options.access.resolve(path, 'new');
           if (await stat(absolute)) return { ok: false, reason: 'exists' };
           await fs.mkdir(dirname(absolute), { recursive: true });
-          const s = await atomicWrite(path, absolute, encode(text, false));
+          const s = await atomicWrite(path, absolute, await encodeFor(path, absolute, text, false, false));
           await hooks.afterWrite(path, text, 'app');
           changed([{ type: 'create', stat: s }]);
           return { ok: true, stat: s };

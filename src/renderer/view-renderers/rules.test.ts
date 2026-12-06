@@ -3,9 +3,10 @@ import { needsBuffer, viewRuleFor } from './rules';
 
 describe('default view by extension (Clarification 3 + Universal Studios)', () => {
   it.each([
-    ['notes/a.md', 'markdown', ['markdown', 'code', 'rich']],
-    ['a.markdown', 'markdown', ['markdown', 'code', 'rich']],
-    ['A.TXT', 'markdown', ['markdown', 'code']],
+    ['notes/a.md', 'rich', ['rich', 'markdown', 'code']],
+    ['a.markdown', 'rich', ['rich', 'markdown', 'code']],
+    ['A.TXT', 'markdown', ['markdown', 'rich', 'code']],
+    ['letter.rtf', 'rich', ['rich', 'markdown']],
     ['site/index.html', 'web', ['web', 'code']],
     ['p.htm', 'web', ['web', 'code']],
     ['plan.canvas', 'board', ['board', 'code']],
@@ -24,7 +25,7 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
     ['song.mp3', 'media', ['media']],
     ['doc.pdf', 'media', ['media']],
     ['app.zip', 'media', ['media']],
-    ['report.docx', 'media', ['media']],
+    ['report.docx', 'rich', ['rich', 'markdown', 'media']],
     ['finance.xlsx', 'media', ['media']],
     ['deck.pptx', 'media', ['media']],
     ['book.epub', 'media', ['media']],

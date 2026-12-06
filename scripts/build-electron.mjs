@@ -6,7 +6,7 @@
 // put all of remark into main.cjs, which every start reads and compiles.
 import { build } from 'esbuild';
 
-const LAZY_MARKDOWN = /(^|\/)(references\/rewrite|md-bridge\/links)$/;
+const LAZY_MARKDOWN = /(^|\/)(references\/rewrite|md-bridge\/links|rich-docs\/index)$/;
 
 const lazyMarkdown = {
   name: 'lazy-markdown',
@@ -39,7 +39,7 @@ await Promise.all([
   build({
     ...common,
     stdin: {
-      contents: "export * from './src/shared/references/rewrite';\nexport * from './src/shared/md-bridge/links';\n",
+      contents: "export * from './src/shared/references/rewrite';\nexport * from './src/shared/md-bridge/links';\nexport * from './src/main/rich-docs/index';\n",
       resolveDir: process.cwd(),
       sourcefile: 'md-entry.ts',
       loader: 'ts',

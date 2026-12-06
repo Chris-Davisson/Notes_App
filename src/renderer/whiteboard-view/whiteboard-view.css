@@ -963,3 +963,80 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-muted);
 }
+
+/* ---------------------------------------------------------------- shapes (shapes.ts) */
+
+.wb-card--shape {
+  --shape-color: var(--node-color, var(--color-accent));
+}
+
+.wb-card.wb-card--shape.has-color {
+  border-top-width: var(--size-hairline);
+}
+
+.wb-card.wb-shape--sticky {
+  background-color: color-mix(in srgb, var(--shape-color) 35%, var(--color-card-bg));
+  border-color: color-mix(in srgb, var(--shape-color) 60%, var(--color-card-bg));
+  border-radius: var(--radius-sm);
+}
+
+.wb-card.wb-shape--block {
+  background-color: color-mix(in srgb, var(--shape-color) 75%, var(--color-card-bg));
+  border-color: var(--shape-color);
+  border-radius: var(--radius-sm);
+}
+
+.wb-card.wb-card--outline,
+.wb-card.wb-card--outline.has-color,
+.wb-card.wb-card--outline.is-placeholder,
+.wb-card.wb-card--outline.is-placeholder.has-color {
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Inside an unselected outline, presses reach the card underneath; the stroke, the label and the chrome still take them. */
+.wb-card--outline:not(.is-selected, .is-entered) {
+  pointer-events: none;
+}
+
+.wb-card--outline .wb-port,
+.wb-card--outline .wb-handle,
+.wb-card--outline .wb-text {
+  pointer-events: auto;
+}
+
+.wb-card--outline:not(.is-entered) .wb-text:not(:has(*)) {
+  pointer-events: none;
+}
+
+.wb-card--shape .wb-text:not(.wb-text--editing) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.wb-shape {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.wb-shape path {
+  fill: none;
+}
+
+.wb-shape__line {
+  stroke: var(--shape-color);
+  stroke-width: var(--size-card-border);
+}
+
+.wb-shape__hit {
+  stroke: transparent;
+  stroke-width: calc(var(--size-card-border) * 6);
+  pointer-events: stroke;
+}

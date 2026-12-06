@@ -113,6 +113,8 @@ The app has one philosophy: it is assembled from building blocks. Every feature 
 | `canvasMinZoom` / `canvasMaxZoom` | 0.15 / 2.5 | Board zoom range |
 | `dragThresholdPx` | 3 px | Pointer travel before a press on a card becomes a drag |
 | `newCardSize` | 300 × 180 | Size of a new card on a board |
+| `newShapeSize` | 200 × 140 | Size of a new outline shape or block on a board |
+| `newStickySize` | 200 × 200 | Size of a new sticky note on a board |
 | `minCardSize` | 120 × 60 | Smallest size a card can be resized to |
 | `cardPreviewBytes` | 16 KB | How much of a file a board's file card reads for its preview |
 | `cardUpgradesPerFrame` | 16 | Cards that turn from placeholder to full detail per frame, so a zoom out never mounts hundreds in one frame |
@@ -336,6 +338,7 @@ A block's `BLOCK.md` skeleton exists from Phase 0; its contract lands at the sta
 | `workspace-scanner` | main | 1 | One startup read of every text file; streams contents to consumers |
 | `watcher` | main | 1 | Recursive workspace watch, ignore globs, self-write suppression |
 | `write-path` | main | 1 | The only mutation funnel: `mtime` check → history record → atomic write/rename/delete with Windows retry → watcher suppression |
+| `rich-docs` | main | — | Word (`.docx`) and RTF documents read and written as Markdown by write-path, so the rich editor edits them (added 2026-12-05) |
 | `history` | main | 1b | Content-addressed versions, JSONL logs, baseline, coalescing, retention |
 | `operation-stack` | main | 1b | Workspace-level undoable operations with `mtime`-checked undo |
 | `buffer-store` | renderer | 1 | One `FileBuffer` per open path; dirty state; autosave; reload events |

@@ -4,15 +4,20 @@ import { fileKindOf } from '../../shared/file-kind';
 import { extensionOf } from '../../shared/mime';
 
 /**
- * Default view by extension (VISION Clarification 3): `.md` and `.txt` →
- * Markdown (Phase 8 decision 1); `.html` → Live Web; `.canvas` → Whiteboard;
+ * Default view by extension (VISION Clarification 3): `.md` → Rich, with
+ * Markdown and Code a click away; `.txt` → Markdown, Rich offered; `.docx` and
+ * `.rtf` → Rich, read and written as Markdown by write-path (`src/main/rich-docs`);
+ * `.html` → Live Web; `.canvas` → Whiteboard;
  * tabular, notebooks, diagrams, structured data, 3D meshes, archives, Office
  * docs, SQLite databases, fonts, WASM, media and PDF → Data/Media (`Preview`);
  * code and `.json` → Code/Raw (with `Preview` switchable on `.json` for the
  * interactive tree/GeoJSON explorer).
  */
-const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'code', 'rich'] };
-const TEXT: ViewRule = { default: 'markdown', allowed: ['markdown', 'code'] };
+const NOTE: ViewRule = { default: 'rich', allowed: ['rich', 'markdown', 'code'] };
+const TEXT: ViewRule = { default: 'markdown', allowed: ['markdown', 'rich', 'code'] };
+/** Word documents keep the read-only Office preview as a third view. */
+const WORD: ViewRule = { default: 'rich', allowed: ['rich', 'markdown', 'media'] };
+const RTF: ViewRule = { default: 'rich', allowed: ['rich', 'markdown'] };
 const WEB: ViewRule = { default: 'web', allowed: ['web', 'code'] };
 const BOARD: ViewRule = { default: 'board', allowed: ['board', 'code'] };
 const MEDIA_TEXT: ViewRule = { default: 'media', allowed: ['media', 'code'] };
@@ -28,6 +33,8 @@ export function viewRuleFor(path: WsPath | string): ViewRule {
   const ext = extensionOf(path) ?? '';
   if (kind === 'note') return NOTE;
   if (ext === 'txt') return TEXT;
+  if (ext === 'docx') return WORD;
+  if (ext === 'rtf') return RTF;
   if (kind === 'html') return WEB;
   if (kind === 'board') return BOARD;
   if (kind === 'csv' || kind === 'notebook' || kind === 'diagram' || kind === 'data' || ext === 'svg') return MEDIA_TEXT;

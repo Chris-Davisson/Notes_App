@@ -14,6 +14,8 @@ The only mutation funnel: mtime check, history record, atomic write/rename/delet
 
 Written from the contract, not ported (`graph_app` was not available then); compared with StrataCanvas `electron/main.ts` on 2026-12-04 (Phase 1 doc, StrataCanvas comparison). A save keeps the replaced file's permission bits. A file reached through a symlink is read and written at its target, inside the workspace, so the link stays a link and the mtime check is the target's; no self-change expectation is set for that write, so the watcher reports the target's change. The self-change expectation is set before the final rename: a rename keeps the temp file's mtime, so the watcher cannot see the app's own write first.
 
+Word and RTF documents (`.docx`, `.rtf`) read as Markdown and are written back in their format over the file as it is (rich-docs, `src/main/rich-docs/BLOCK.md`).
+
 `WriteTextRequest.source` is `app`, `restore`, or `rewrite` (an operation's link rewrite, Phase 2), for history.
 
 `fs:readPreview` (Phase 2, board file cards) reads at most the bytes asked for, cut back to a whole UTF-8 character. It is not a buffer read, so unlike `fs:readText` it does not tell history.
