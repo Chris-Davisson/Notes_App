@@ -1,0 +1,263 @@
+/* Block: app-shell. OneNote-style 2-column Binder sidebar (Sections -> Pages). Every size and color comes from config/tokens.json. */
+
+.binder {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  font-size: var(--font-size-sm);
+}
+
+.binder__columns {
+  display: grid;
+  grid-template-columns: var(--size-binder-sections) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.binder__sections,
+.binder__pages {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.binder__sections {
+  background-color: var(--color-surface);
+  border-right: var(--size-hairline) solid var(--color-border);
+}
+
+.binder__pages {
+  background-color: var(--color-bg);
+}
+
+.binder__col-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding-right: var(--space-2);
+}
+
+.binder__col-title {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.binder__filter {
+  flex-shrink: 0;
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+  background: none;
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.binder__filter:hover,
+.binder__filter.is-active {
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-color: var(--color-accent);
+}
+
+.binder__list {
+  margin: 0;
+  padding: 0 var(--space-1);
+  list-style: none;
+}
+
+.binder__sections > .binder__list {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.binder__page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.binder__group {
+  margin-bottom: var(--space-2);
+}
+
+.binder__group-label {
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.binder__section,
+.binder__page {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--size-row-height);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  color: var(--color-text-muted);
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.binder__section {
+  border-left: var(--size-binder-stripe) solid var(--section-accent, var(--color-accent));
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin-bottom: var(--size-hairline);
+}
+
+.binder__section:hover,
+.binder__page:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+.binder__section.is-active {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+  background-color: var(--color-surface-raised);
+}
+
+.binder__page.is-active {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+  background-color: var(--color-surface-raised);
+}
+
+.binder__page.is-asset {
+  color: var(--color-text-faint);
+}
+
+.binder__section-name,
+.binder__page-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.binder__count,
+.binder__badge {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+.binder__badge {
+  padding: 0 var(--space-1);
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.binder__empty {
+  padding: var(--space-4) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+.binder__add {
+  flex-shrink: 0;
+  margin: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  background-color: transparent;
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.binder__add:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+.binder__add--primary {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent);
+  border-color: var(--color-accent-strong);
+}
+
+.binder__add--primary:hover {
+  color: var(--color-accent-text);
+  background-color: var(--color-accent-strong);
+}
+
+.binder__input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.binder__error {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  color: var(--color-danger);
+  background-color: var(--color-danger-bg);
+  border-top: var(--size-hairline) solid var(--color-danger);
+  cursor: pointer;
+}
+
+.binder__menu {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  min-width: var(--size-tab-width);
+  padding: var(--space-1);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.binder__menu button {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  text-align: left;
+  color: var(--color-text);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.binder__menu button:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.binder__menu button.is-danger {
+  color: var(--color-danger);
+}

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { checkDocs, numbersIn } from './check';
+import { checkDocs } from './check';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const COPIED = ['ARCHITECTURE.md', 'README.md', 'docs', 'src', 'scripts', 'config', 'fixtures', 'eslint-rules', '.github', 'bench/README.md'];
@@ -34,15 +34,10 @@ describe('docs:check', () => {
     expect(checkDocs(ROOT)).toEqual([]);
   });
 
-  it('reads decision lists and ranges', () => {
-    expect(numbersIn('9, 20 and 35')).toEqual([9, 20, 35]);
-    expect(numbersIn('26–29')).toEqual([26, 27, 28, 29]);
-  });
-
   it('catches a config key missing from VISION, and one VISION lists that is gone', () => {
     edit('docs/VISION.md', (t) => t.replace(/^\| `liveCardZoom` \|.*\n/m, '').replace('| `cullingMarginPx` |', '| `cullingMarginPx` / `goneKeyMs` |'));
     expect(messages()).toEqual(
-      expect.arrayContaining([expect.stringContaining('`liveCardZoom` is in config/behavior.json but not in the Initial Config Values table'), expect.stringContaining('lists `goneKeyMs`')]),
+      expect.arrayContaining([expect.stringContaining('`liveCardZoom` is in config/behavior.json but not in the Config Values table'), expect.stringContaining('lists `goneKeyMs`')]),
     );
   });
 
@@ -53,24 +48,18 @@ describe('docs:check', () => {
   });
 
   it('catches block drift: a Draft marker on an implemented block, a block VISION lacks', () => {
-    edit('src/main/access/BLOCK.md', (t) => t.replace('> **Owning phase', '> **Draft. Owning phase'));
+    edit('src/main/access/BLOCK.md', (t) => t.replace('> **Process:', '> **Draft. Process:'));
     edit('docs/VISION.md', (t) => t.replace(/^\| `web-view` \|.*\n/m, ''));
     expect(messages()).toEqual(expect.arrayContaining([expect.stringContaining('still marked Draft'), expect.stringContaining('`web-view` is not in VISION')]));
   });
 
-  it('catches a missing path, a decision that does not exist, and a config key that went away', () => {
-    edit('src/renderer/web-view/BLOCK.md', (t) => `${t}\n- See \`src/renderer/web-view/gone.ts\` (Phase 5 decision 99); tuned by \`snapshotMaxScale\`.\n`);
+  it('catches a missing path and a config key that went away', () => {
+    edit('src/renderer/web-view/BLOCK.md', (t) => `${t}\n- See \`src/renderer/web-view/gone.ts\`; tuned by \`snapshotMaxScale\`.\n`);
     expect(messages()).toEqual(
       expect.arrayContaining([
         expect.stringContaining('`src/renderer/web-view/gone.ts` does not exist'),
-        expect.stringContaining('Phase 5 has no decision 99'),
         expect.stringContaining('`snapshotMaxScale` looks like a config key'),
       ]),
     );
-  });
-
-  it('catches a phase whose status disagrees with the README table', () => {
-    edit('docs/phases/phase-7-terminal.md', (t) => t.replace('**Status: READY.**', '**Status: DONE.**'));
-    expect(messages()).toEqual(expect.arrayContaining([expect.stringContaining('says DONE, so its row should start "Done"')]));
   });
 });

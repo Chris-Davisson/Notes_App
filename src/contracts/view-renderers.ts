@@ -8,16 +8,18 @@ import type { WhiteboardFiles } from './views';
 
 /**
  * Block: view-renderers (renderer). Any pane renders `(filePath, viewMode)`
- * (VISION Clarification 3).
+ * (`docs/VISION.md` Clarification 3).
  *
- * - `markdown`: Markdown (`.md`, `.txt`), the file's own text with a live preview (Phase 8).
- * - `rich`: Rich Note (`.md`), the rich editor (Phase 4); switchable, no longer a default (Phase 8 decision 6).
- * - `web`: Live Web (`.html`), the page in a sandboxed `workspace-web://` frame (Phase 5).
- * - `code`: Code/Raw, Monaco on the file's buffer.
- * - `media`: Data/Media: images and SVG, video, audio, CSV as a table; PDF in Chromium's viewer (Phase 5 decision 17).
- * - `board`: Whiteboard (`.canvas`).
+ * - `markdown`: Markdown (`.md`/`.markdown`/`.mdx` default; switchable on `.docx`, `.rtf`, `.kanban`), live preview over raw text.
+ * - `rich`: Rich Note (`.docx`, `.rtf` via `rich-docs`), ProseMirror over `md-bridge`.
+ * - `web`: Live Web (`.html`, `.htm`), offline sandboxed `workspace-web://` frame.
+ * - `code`: Plain Text / Code, Monaco on the file's buffer (sole view for `.txt` and code; `Text` on `.md`, `Code` elsewhere).
+ * - `media`: Data/Media studios: images/SVG, video, audio, PDF (Chromium's viewer), CSV/JSON/Jupyter/diagram/3D/archive/Office/SQLite/font/WASM/hex.
+ * - `board`: Whiteboard (`.canvas`), infinite spatial canvas over JSON Canvas 1.0.
+ * - `page`: Notebook Page (`.page`), OneNote-style paper sheet over JSON Canvas 1.0.
+ * - `kanban`: Kanban Board (`.kanban`, or Obsidian-format `.md` with `kanban-plugin:` frontmatter).
  */
-export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board';
+export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban';
 
 /** The view a path opens in, and the views it can switch to (the default first). */
 export interface ViewRule {
@@ -34,6 +36,8 @@ export interface ViewServices {
   open(path: WsPath, view?: ViewMode): void;
   /** Creates a text file (Extract to Note File); false when it could not. */
   createNote(path: WsPath, text: string): Promise<boolean>;
+  /** Renames a file in place (inline Notebook Page title editing); false when cancelled or invalid. */
+  renameFile?(path: WsPath, newName: string): Promise<boolean>;
   /** The editor a board's entered file card mounts: Markdown for notes and `.txt` (`enterCardRich`, Phase 8 decision 5), Monaco otherwise (`enterCardMonaco`). */
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor for a board's entered text card (Phase 4 decision 12). `boardPath` resolves its links and images. */

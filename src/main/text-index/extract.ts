@@ -6,7 +6,7 @@ import { parseCanvas } from '../../shared/canvas-format';
  * other text file as it is.
  */
 export function searchableText(path: string, text: string): string {
-  if (/\.canvas$/i.test(path)) return boardText(text);
+  if (/\.(?:canvas|page)$/i.test(path)) return boardText(text);
   if (/\.html?$/i.test(path)) return pageText(text);
   return text;
 }

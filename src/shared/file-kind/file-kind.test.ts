@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { fileKindOf } from '.';
+import { fileKindOf, isCanvasPath } from '.';
 
 describe('fileKindOf', () => {
   it('names a file by its extension, case-insensitively, defaulting to text', () => {
     expect(fileKindOf('a/b/Note.MD')).toBe('note');
     expect(fileKindOf('board.canvas')).toBe('board');
+    expect(fileKindOf('Lecture 1.page')).toBe('page');
+    expect(fileKindOf('Sprint.kanban')).toBe('kanban');
+    expect(isCanvasPath('board.canvas')).toBe(true);
+    expect(isCanvasPath('Lecture 1.page')).toBe(true);
+    expect(isCanvasPath('Sprint.kanban')).toBe(false);
+    expect(isCanvasPath('note.md')).toBe(false);
     expect(fileKindOf('page.htm')).toBe('html');
     expect(fileKindOf('pic.SVG')).toBe('image');
     expect(fileKindOf('clip.webm')).toBe('video');

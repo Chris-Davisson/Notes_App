@@ -17,6 +17,7 @@ import { TREE_DRAG_TYPE, TREE_MULTI_DRAG_TYPE } from '../../contracts/file-tree'
 import type { WsPath } from '../../contracts/paths';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
 import type { WhiteboardFiles } from '../../contracts/views';
+import type { WebMount } from '../../contracts/web-sandbox';
 import {
   alignNodes,
   buildCanvasTemplate,
@@ -51,6 +52,7 @@ import { GroupCard } from './cards/GroupCard';
 import { ConnectorLayer, type DraftEdge, type EdgeHandlers } from './ConnectorLayer';
 import { BoardContext, createPreviewCache, type BoardServices, type Preview } from './context';
 import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, nearestSide, resized, visibleRect, zoomAt, type Point, type ResizeHandle, type Viewport } from './geometry';
+import { extractInlineWebPage } from './inline-web';
 import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
 import { pdfCardFit, type PageSize } from './pdf-fit';
@@ -81,6 +83,8 @@ export interface InfiniteCanvasProps {
   readPreview(path: WsPath): Promise<Preview>;
   /** A PDF's page sizes in points, or null when they cannot be read. */
   pdfPages(path: WsPath): Promise<PageSize[] | null>;
+  mountInlineWeb(html: string): Promise<WebMount>;
+  unmountInlineWeb(token: string): Promise<void>;
   /** Outgoing file references for building a workspace link graph on the board. */
   outgoingTargets?(path: WsPath): Promise<WsPath[]>;
   saveViewport(vp: Viewport): void;
@@ -109,11 +113,14 @@ const ZOOM_BUTTON_STEP = 1.25;
 const VIDEO_CARD_SCALE = 2;
 const VIDEO_ASPECT = 16 / 9;
 const LIVE_KINDS = new Set(['html', 'pdf', 'video']);
+const INLINE_WEB_WIDTH = 480;
+const INLINE_WEB_HEIGHT = 340;
 
-/** Cards whose content stays live down to `liveCardZoom`: pages, PDFs, video files, YouTube links (Phase 5 decision 27). */
+/** Cards whose content stays live down to `liveCardZoom`: pages, inline HTML widgets, PDFs, video files, YouTube links (Phase 5 decision 27). */
 export function isLiveCard(n: Node): boolean {
   if (n.type === 'file') return LIVE_KINDS.has(fileKindOf(n.file));
-  return n.type === 'link' && youtubeEmbedUrl(n.url) !== null;
+  if (n.type === 'link') return youtubeEmbedUrl(n.url) !== null;
+  return n.type === 'text' && extractInlineWebPage(n.text) !== null;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -677,7 +684,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
 
   const addCardAt = useCallback(
     (center: Point, node: Partial<Node> & Pick<Node, 'type'>) => {
-      const { width, height } = config.newCard;
+      const width = node.width ?? config.newCard.width;
+      const height = node.height ?? config.newCard.height;
       const id = newId();
       const added = doc.apply({ type: 'add', nodes: [{ id, x: center.x - width / 2, y: center.y - height / 2, width, height, ...node } as Node] });
       return added ? id : null;
@@ -1058,6 +1066,11 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       if (id) select(new Set([id]));
       return;
     }
+    if (extractInlineWebPage(pasted)) {
+      const id = addCardAt(viewCenter(), { type: 'text', text: pasted, width: INLINE_WEB_WIDTH, height: INLINE_WEB_HEIGHT });
+      if (id) select(new Set([id]));
+      return;
+    }
     const id = addCardAt(viewCenter(), { type: 'text', text: pasted });
     if (id) select(new Set([id]));
   };
@@ -1123,9 +1136,11 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       renderCardEditor: props.renderCardEditor,
       renderTextEditor: props.renderTextEditor,
       renderPage: props.renderPage,
+      mountInlineWeb: props.mountInlineWeb,
+      unmountInlineWeb: props.unmountInlineWeb,
       colorizeCode: props.colorizeCode,
     }),
-    [workspaceId, files, props.readPreview, props.onOpen, props.path, props.renderCardEditor, props.renderTextEditor, props.renderPage, props.colorizeCode],
+    [workspaceId, files, props.readPreview, props.onOpen, props.path, props.renderCardEditor, props.renderTextEditor, props.renderPage, props.mountInlineWeb, props.unmountInlineWeb, props.colorizeCode],
   );
 
   const single = selected.size === 1 && !overrides;

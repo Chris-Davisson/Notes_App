@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
-import { parseWebUrl, WEB_PAGE_CSP, webPageUrl } from '../../contracts/web-sandbox';
+import { parseWebUrl, WEB_INLINE_CSP, WEB_PAGE_CSP, webPageUrl } from '../../contracts/web-sandbox';
 import { Access } from '../access';
 import { tempWorkspace, until } from '../test-fixtures';
 import { createWebSandbox, frameNavigationAllowed, pdfNavigationAllowed, youtubeNavigationAllowed, type WebSandbox } from '.';
@@ -283,5 +283,45 @@ describe('YouTube frame navigation', () => {
     expect(allowed('', embed, 'canvas-file://ws-1/a.pdf')).toBe(false);
     expect(allowed('', 'http://example.com/', embed, true)).toBe(false);
     expect(allowed('', 'file:///etc/passwd', embed, true)).toBe(false);
+  });
+});
+
+describe('inline HTML/CSS/JS sandbox', () => {
+  it('serves self-contained inline HTML with strict offline CSP, blocks all other paths, enforces size limit, and revokes on unmount', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'notes-web-inline-'));
+    try {
+      const sb = createWebSandbox({
+        workspaceId: () => 'ws-1',
+        resolve: async () => {
+          throw new Error('inline mount must never resolve disk paths');
+        },
+        caseInsensitive: false,
+        textSizeLimitBytes: 128,
+        reloadDebounceMs: 10,
+        onChanged: () => {},
+      });
+
+      const html = '<!doctype html><html><body><h1>Inline</h1></body></html>';
+      const mounted = sb.mountInline(html);
+      expect(sb.isLive(mounted.token)).toBe(true);
+
+      const ok = await sb.handle(new Request(mounted.url));
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get('content-type')).toContain('text/html');
+      expect(ok.headers.get('content-security-policy')).toBe(WEB_INLINE_CSP);
+      expect(await ok.text()).toBe(html);
+
+      const other = await sb.handle(new Request(webPageUrl(mounted.token, ['style.css'])));
+      expect(other.status).toBe(403);
+
+      expect(() => sb.mountInline('x'.repeat(200))).toThrow(/size limit/i);
+
+      sb.unmount(mounted.token);
+      expect(sb.isLive(mounted.token)).toBe(false);
+      const gone = await sb.handle(new Request(mounted.url));
+      expect(gone.status).toBe(403);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

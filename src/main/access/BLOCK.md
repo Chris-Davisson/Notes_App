@@ -1,6 +1,6 @@
 # access
 
-> **Owning phase: Phase 1.** Process: main.
+> **Process:** main.
 
 ## Purpose
 
@@ -12,7 +12,7 @@ Granted folders and files, and workspace identity. Every path-taking IPC handler
 
 ## Notes
 
-Written from the contract and VISION Clarification 6, not ported: `graph_app` was not available to that session. Compared with StrataCanvas `electron/access.ts` on 2026-12-04 (Phase 1 doc, StrataCanvas comparison): its single-file grants stay out, its traversal tests were added, and a dangling link is refused in `new` mode instead of passing as a free name.
+Grants whole workspace roots (no single-file grants), enforces symlink and `..` containment inside the granted root, refuses dangling symlinks as free names in `new` mode, assigns stable UUID workspace ids across restarts, and supports Reattach History when a workspace folder moves on disk.
 
 ## Dependencies
 

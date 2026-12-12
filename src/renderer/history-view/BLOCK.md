@@ -1,21 +1,21 @@
 # history-view
 
-> **Owning phase: Phase 1b.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-Version list, Monaco diff, Restore, Deleted Files.
+Per-file version list with Monaco diff and Restore, plus the Deleted Files recovery view (`docs/VISION.md` Clarification 6).
 
 ## Contract
 
-[`src/contracts/views.ts`](../../contracts/views.ts) (HistoryViewProps); TabContent `history` and `deletedFiles` in [`src/contracts/pane-layout.ts`](../../contracts/pane-layout.ts)
+[`src/contracts/views.ts`](../../contracts/views.ts) (`HistoryViewProps`); `TabContent` `history` and `deletedFiles` in [`src/contracts/pane-layout.ts`](../../contracts/pane-layout.ts).
 
 ## Behavior
 
-- `HistoryView`: versions newest first with source (You, External, Restore, Initial, Unsaved, Deleted), time and size. The selected version (the newest by default) is diffed in a read-only Monaco diff editor against the file on disk now (empty if the file is gone). Restore calls `onRestore`, which app-shell runs as `ops:restore`; it is disabled when the version equals the disk. Reloads on `history:changed` for its path.
-- `DeletedFilesView`: `history:listDeleted` with Restore per file; reloads on any `history:changed`.
-- Both load lazily from app-shell. `HistoryView` shares the Monaco chunk with code-view; `DeletedFilesView` does not load Monaco.
-- Opened from the pane header (History) and the tree context menu (History on a file, Deleted Files anywhere).
+- `HistoryView`: lists versions newest first with source (`You`, `External`, `Restore`, `Initial`, `Unsaved`, `Deleted`), timestamp, and size. Diffs the selected version in a read-only Monaco diff editor against current disk text (empty if deleted). Restore calls `onRestore`, which `app-shell` runs via `ops:restore`; disabled when identical to disk. Reloads on `history:changed` for its path.
+- `DeletedFilesView`: lists `history:listDeleted` with one-click Restore per file; reloads on `history:changed`.
+- Both load lazily from `app-shell`. `HistoryView` shares the Monaco chunk with `code-view`; `DeletedFilesView` does not load Monaco.
+- Opened from the pane header (`History`), tree context menu, or Command Palette.
 
 ## Dependencies
 
@@ -27,4 +27,4 @@ none
 
 ## Tests
 
-`history-view.test.ts`: source labels, size format, row identity. The views themselves are thin over IPC and are checked by hand in `npm run dev`.
+`history-view.test.ts`: source labels, size formatting, row identity.

@@ -4,10 +4,10 @@ import type { WsPath } from './paths';
 
 /**
  * Block: reference-index (main). Target path → every place that references it
- * (VISION Clarification 7): links in `.md`, file nodes in `.canvas`, relative
- * `href`/`src` in `.html`. Built from the workspace-scanner pass, kept current
- * from watcher changes and the app's own writes. Phase 6 builds backlinks and
- * search on it.
+ * (`docs/VISION.md` Clarification 7): links in `.md`/`.markdown`/`.kanban`,
+ * file nodes in `.canvas`/`.page`, and relative `href`/`src` in `.html`/`.htm`.
+ * Built from `workspace-scanner`, kept current from watcher changes and writes,
+ * and powers move rewrites, Broken References, Links panel, and Context Bundles.
  */
 export type ReferenceKind = 'mdLink' | 'mdImage' | 'mdDefinition' | 'wikiLink' | 'canvasFile' | 'htmlLink';
 

@@ -1,10 +1,10 @@
 # text-index
 
-> **Owning phase: Phase 6.** Process: main (a worker thread).
+> **Process:** main (a worker thread).
 
 ## Purpose
 
-The in-memory full-text index behind workspace search (`docs/phases/phase-6-graph-search-llm-context.md` decisions 1–5, 14).
+In-memory full-text BM25 index powering workspace search off the main thread (`docs/VISION.md` Clarification 4).
 
 ## Contract
 
@@ -12,12 +12,12 @@ The in-memory full-text index behind workspace search (`docs/phases/phase-6-grap
 
 ## Behavior
 
-- **Where it runs.** `worker.ts` is bundled to `dist-electron/text-index-worker.cjs` and unpacked from the asar; `index.ts` starts it through `workerChannel` and is the main side. `worker-core.ts` holds the index and does every file read and tokenization; tests call it without a thread. Messages run one at a time in arrival order, so a search sees every change sent before it.
-- **Feeding.** A `workspace-scanner` consumer passes each text file the open-time pass reads (`set`); after the pass, `ready` marks `text-index:ready` in main and emits `search:ready`. `applyChanges` forwards watcher changes, write-path mutations and reconcile misses; the worker re-reads those files itself, walks folders that appear and drops everything under one that goes. Files over `textSizeLimitBytes`, binary files, ignored paths and write-path temp files are left out.
-- **What is indexed** (`extract.ts`). Text files whole; for `.canvas`, text-node text, file paths, link URLs, group and edge labels; for `.html` and `.htm`, the visible text with entities decoded.
-- **The engine** (`engine.ts`). Term to postings sorted by path key; words are lower-cased, and NFD-stripped of marks when non-ASCII (`query.ts`); runs over 64 characters are skipped. BM25 (k1 1.2, b 0.75) over body words, with path words counted three times. A query's terms must all match (AND); the last word while still typed is a prefix, expanded over the sorted term list (at most 64 terms, the best score per file); `in:` filters by folder. Not MiniSearch: 27 s against 6 s for `bench/` on the VM, and features the app does not use (decision 2).
-- **Phrases and snippets.** Quoted phrases are checked against the text of the best 400 candidates, read from disk. Snippets are up to three lines of up to 200 characters per file, with match ranges mapped back through folding; a prefix match is highlighted to the end of its word.
-- **Case.** Paths compare case-insensitively on case-insensitive volumes, as the scanner does.
+- **Where it runs.** `worker.ts` bundles to `dist-electron/text-index-worker.cjs` (unpacked from asar); `index.ts` starts it through `workerChannel` on the main side. `worker-core.ts` owns the index, file reads, and tokenization; tests call it directly without a thread. Messages execute in arrival order so a search sees every prior update.
+- **Feeding.** A `workspace-scanner` consumer passes each text file read during startup (`set`); on completion, `ready` marks `text-index:ready` in main and emits `search:ready`. `applyChanges` forwards watcher changes, `write-path` mutations, and reconcile misses; the worker re-reads changed files itself, walks newly created folders, and drops deleted subtrees. Files over `textSizeLimitBytes`, binaries, ignored paths, and temp files are skipped.
+- **What is indexed** (`extract.ts`). Text files whole (including `.md`, `.txt`, `.kanban`, and code); for `.canvas` and `.page`, text-node text, file paths, link URLs, group and edge labels; for `.html` and `.htm`, visible text with entities decoded.
+- **The engine** (`engine.ts`). Hand-written inverted index (term → postings sorted by path key) with lower-casing and NFD accent folding (`query.ts`); runs over 64 characters are skipped. BM25 (k1 1.2, b 0.75) over body words, with path words weighted 3×. All query terms must match (AND); the trailing word while typing also matches as a prefix (up to 64 expansions, best score per file); `in:` filters by folder.
+- **Phrases and snippets.** Quoted phrases verify against disk text for the top 400 candidates. Snippets return up to three lines (≤ 200 chars each) per file with match ranges mapped back through folding.
+- **Case.** Paths compare case-insensitively on Windows and default macOS volumes.
 
 ## Dependencies
 
@@ -29,4 +29,4 @@ workspace-scanner, watcher and write-path (through `src/main/workspace.ts`), `sr
 
 ## Tests
 
-`text-index.test.ts`: folding, words and query parsing; ranking, AND, prefixes, phrases and `in:`; searchable text of boards and HTML; snippets and their ranges; the worker core following creates, edits, moves and deletes on disk; and the drift test: 300 random edits, creates, moves and deletes, then the incremental index compared term for term with a cold rebuild.
+`text-index.test.ts`: folding, words, query parsing, ranking, AND, prefixes, phrases, `in:`, board and HTML text extraction, snippets and highlight ranges, incremental updates, and a 300-operation random-edit drift test compared term-for-term against a cold rebuild.

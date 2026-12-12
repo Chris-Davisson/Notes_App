@@ -14,6 +14,8 @@ export type FileKind =
   | 'audio'
   | 'html'
   | 'board'
+  | 'page'
+  | 'kanban'
   | 'csv'
   | 'pdf'
   | 'font'
@@ -37,6 +39,8 @@ const BY_EXTENSION: Record<string, FileKind> = {
   jsonl: 'csv',
   ndjson: 'csv',
   canvas: 'board',
+  page: 'page',
+  kanban: 'kanban',
   html: 'html',
   htm: 'html',
   png: 'image',
@@ -116,4 +120,7 @@ export function fileKindOf(path: WsPath | string): FileKind {
   return dot > 0 ? (BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? 'text') : 'text';
 }
 
-export const isCanvasPath = (path: string) => fileKindOf(path) === 'board';
+export const isCanvasPath = (path: string) => {
+  const kind = fileKindOf(path);
+  return kind === 'board' || kind === 'page';
+};

@@ -2,7 +2,9 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type StateCommand } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
-import { setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
+import { insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
+import { markdownFormat } from './format';
+import type { EditorView } from '@codemirror/view';
 import { frontmatterSpecs, type PreviewLinks, type PreviewSpec, previewSpecs } from './preview';
 import { textDiff } from './reload';
 import { frontmatterEnd, markdownSyntax } from './syntax';
@@ -275,5 +277,44 @@ describe('[[ completion', () => {
     expect(options).toHaveLength(2);
     const deep = options.find((o) => o.detail === 'notes/deep')!;
     expect(deep.apply).toBe('[target note](./deep/target%20note.md)');
+  });
+});
+
+describe('formatting bar commands', () => {
+  it('toggles bulleted, numbered and checklist lists', () => {
+    expect(exec(stateOf('|a\nb|'), toggleList('bullet')).doc.toString()).toBe('- a\n- b');
+    expect(exec(stateOf('|- a\n- b|'), toggleList('bullet')).doc.toString()).toBe('a\nb');
+    expect(exec(stateOf('|- a\n- b|'), toggleList('ordered')).doc.toString()).toBe('1. a\n2. b');
+    expect(exec(stateOf('|1. a|'), toggleList('check')).doc.toString()).toBe('- [ ] a');
+    expect(listKindOf('  - [x] done')).toBe('check');
+  });
+
+  it('inserts a horizontal line after the line', () => {
+    expect(exec(stateOf('text|'), insertRule).doc.toString()).toBe('text\n\n---\n');
+    expect(exec(stateOf('|'), insertRule).doc.toString()).toBe('---\n');
+  });
+
+  it('wraps lines in a code fence and removes it again', () => {
+    const fenced = exec(stateOf('|a\nb|'), toggleCodeBlock);
+    expect(fenced.doc.toString()).toBe('```\na\nb\n```');
+    expect(exec(plain(fenced.doc.toString(), 5), toggleCodeBlock).doc.toString()).toBe('a\nb');
+  });
+
+  it('links, relinks and unlinks', () => {
+    expect(exec(stateOf('see |here|'), setLink('https://x.dev')).doc.toString()).toBe('see [here](https://x.dev)');
+    expect(exec(stateOf('|'), setLink('https://x.dev')).doc.toString()).toBe('[https://x.dev](https://x.dev)');
+    expect(exec(stateOf('[he|re](https://x.dev)'), setLink('https://y.dev')).doc.toString()).toBe('[here](https://y.dev)');
+    expect(exec(stateOf('[he|re](https://x.dev)'), setLink('')).doc.toString()).toBe('here');
+  });
+
+  it('reads the format at the caret', () => {
+    const at = (marked: string) => markdownFormat({ state: stateOf(marked) } as EditorView);
+    expect(at('## Ti|tle').block).toBe('h2');
+    expect(at('a **bo|ld** b').marks.bold).toBe(true);
+    expect(at('a *it|al* b').marks.italic).toBe(true);
+    expect(at('- [ ] ta|sk').list).toBe('check');
+    expect(at('> quo|te').quote).toBe(true);
+    expect(at('```\nco|de\n```').block).toBe('code');
+    expect(at('[li|nk](u)').link).toBe(true);
   });
 });

@@ -25,6 +25,8 @@ export interface Typography {
   scale: number;
 }
 
+export type ShellMode = 'workspace' | 'notebook';
+
 export interface AppSettings {
   /** A preset id from `config/tokens.json` or a custom theme id. */
   theme: string;
@@ -33,6 +35,8 @@ export interface AppSettings {
   sidebarWidth: number | null;
   /** Whether edits save automatically after `autosaveDebounceMs` (`true` by default); `false` enables Manual Save mode. */
   autoSave?: boolean;
+  /** Shell presentation: `'workspace'` (IDE tree, tabs, splits) or `'notebook'` (calm 2-column Binder & single focused page). */
+  shellMode?: ShellMode;
   /** Optional user hotkey overrides (`commandId → binding`); omitted when none are set. */
   keymap?: Record<string, string>;
 }

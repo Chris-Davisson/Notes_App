@@ -107,3 +107,109 @@ export const toggleChecked: StateCommand = run((state) => {
   return { changes };
 });
 
+
+const LIST_MARK = /^(\s*)(?:([-*+])|(\d{1,9})[.)])[ \t]+(\[[ xX]\][ \t]+)?/;
+
+/** The list kind of a line: a checklist item, a bullet or a number. */
+export function listKindOf(text: string): 'bullet' | 'ordered' | 'check' | null {
+  const m = LIST_MARK.exec(text);
+  if (!m) return null;
+  return m[4] ? 'check' : m[2] ? 'bullet' : 'ordered';
+}
+
+/** Makes the selected lines a bulleted, numbered or checklist list, or plain lines again when every one already is that kind. */
+export function toggleList(kind: 'bullet' | 'ordered' | 'check'): StateCommand {
+  return run((state) => {
+    const lines = selectedLines(state).filter((l, i, all) => all.length === 1 || l.text.trim() !== '' || i === 0);
+    const off = lines.every((l) => listKindOf(l.text) === kind);
+    let n = 0;
+    const changes = lines.map((line) => {
+      const m = LIST_MARK.exec(line.text);
+      const indent = m ? m[1]!.length : /^\s*/.exec(line.text)![0].length;
+      const to = line.from + (m ? m[0].length : indent);
+      n++;
+      const insert = off ? '' : kind === 'bullet' ? '- ' : kind === 'ordered' ? `${n}. ` : '- [ ] ';
+      return { from: line.from + indent, to, insert };
+    });
+    return { changes };
+  });
+}
+
+/** A horizontal line below the caret's line (on it when the line is empty), with a blank line on each side. */
+export const insertRule: StateCommand = run((state) => {
+  const line = state.doc.lineAt(state.selection.main.head);
+  const nl = state.lineBreak;
+  const empty = line.text.trim() === '';
+  const insert = empty ? `---${nl}` : `${nl}${nl}---${nl}`;
+  const end = (empty ? line.from : line.to) + insert.length;
+  return { changes: { from: empty ? line.from : line.to, to: line.to, insert }, selection: EditorSelection.cursor(end) };
+});
+
+const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
+
+/** Wraps the selected lines in a code fence, or removes the fence around the caret. */
+export const toggleCodeBlock: StateCommand = run((state) => {
+  const doc = state.doc;
+  const head = doc.lineAt(state.selection.main.head);
+  // Inside a fence: find its opening and closing lines.
+  let open = -1;
+  for (let n = head.number; n >= 1; n--) {
+    if (FENCE.test(doc.line(n).text)) {
+      // Count fences above to tell an opening from a closing one.
+      let count = 0;
+      for (let k = 1; k <= n; k++) if (FENCE.test(doc.line(k).text)) count++;
+      if (count % 2 === 1) open = n;
+      break;
+    }
+  }
+  if (open > 0) {
+    let close = -1;
+    for (let n = open + 1; n <= doc.lines; n++) if (FENCE.test(doc.line(n).text)) {
+      close = n;
+      break;
+    }
+    if (close > 0 && head.number <= close) {
+      const o = doc.line(open);
+      const c = doc.line(close);
+      return {
+        changes: [
+          { from: o.from, to: Math.min(o.to + 1, doc.length) },
+          { from: c.number === doc.lines ? Math.max(c.from - 1, 0) : c.from, to: c.number === doc.lines ? c.to : c.to + 1 },
+        ],
+      };
+    }
+  }
+  const lines = selectedLines(state);
+  const nl = state.lineBreak;
+  const first = lines[0]!;
+  const last = lines[lines.length - 1]!;
+  return {
+    changes: [
+      { from: first.from, insert: `\`\`\`${nl}` },
+      { from: last.to, insert: `${nl}\`\`\`` },
+    ],
+  };
+});
+
+/** `[selection](url)`, or the address as its own text when nothing is selected; an empty address removes the link around the caret. */
+export function setLink(url: string): StateCommand {
+  return run((state) => {
+    const range = state.selection.main;
+    const line = state.doc.lineAt(range.head);
+    const offset = range.head - line.from;
+    for (const m of line.text.matchAll(/\[([^\]]*)\]\(([^)]*)\)/g)) {
+      const from = m.index;
+      const to = from + m[0].length;
+      if (offset >= from && offset <= to) {
+        // The caret is in a link: change its address, or unlink it.
+        if (!url) return { changes: { from: line.from + from, to: line.from + to, insert: m[1]! } };
+        const at = line.from + from + m[1]!.length + 3;
+        return { changes: { from: at, to: at + m[2]!.length, insert: url } };
+      }
+    }
+    if (!url) return null;
+    const text = state.sliceDoc(range.from, range.to) || url;
+    const insert = `[${text}](${url})`;
+    return { changes: { from: range.from, to: range.to, insert }, selection: EditorSelection.cursor(range.from + insert.length) };
+  });
+}

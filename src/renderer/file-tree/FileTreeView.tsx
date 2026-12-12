@@ -50,6 +50,8 @@ interface TreeClipboard {
 interface Props extends FileTreeViewProps {
   /** Extra context-menu entries for a row or multi-selection (History, Copy Context Bundle, New Board). */
   extraItems?: (row: TreeRow | null, selectedPaths: readonly WsPath[]) => { label: string; run(): void }[];
+  /** Optional one-shot request to start inline renaming a newly created item (e.g. New Board). */
+  renameRequest?: { path: WsPath; token: number } | null;
   /** Case-insensitive path comparison for nested selection deduplication. */
   caseInsensitive?: boolean;
   /** Workspace operation undo (`Mod+Z` while tree has focus). */
@@ -58,7 +60,7 @@ interface Props extends FileTreeViewProps {
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = lengthToken('size', 'row-height');
@@ -75,12 +77,25 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
   const typeAheadRef = useRef<{ query: string; at: number }>({ query: '', at: 0 });
   const ctrlHandledRef = useRef(false);
   const clipGuardRef = useRef(0);
+  const handledRenameTokenRef = useRef(0);
 
   // Reconcile selection when rows change (e.g., after trashing, collapsing, or external deletes).
   useEffect(() => {
     setSelection((cur) => reconcileSelection(rows, cur, prevRowsRef.current));
     prevRowsRef.current = rows;
   }, [rows]);
+
+  // Honor one-shot inline rename requests for newly created items (e.g. New Board).
+  useEffect(() => {
+    if (!renameRequest || renameRequest.token <= handledRenameTokenRef.current) return;
+    const idx = rows.findIndex((r) => r.path === renameRequest.path);
+    if (idx < 0) return;
+    const row = rows[idx]!;
+    handledRenameTokenRef.current = renameRequest.token;
+    virtualizer.scrollToIndex(idx);
+    setSelection(selectSingle(row.path));
+    setEditing({ mode: 'rename', path: row.path, name: row.name });
+  }, [renameRequest, rows, virtualizer]);
 
   // Position context menu inside viewport before paint.
   const menuRef = useRef<HTMLUListElement>(null);

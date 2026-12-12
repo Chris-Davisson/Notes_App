@@ -114,6 +114,26 @@ const insertHardBreak =
     return true;
   };
 
+/** VS Code-style Mod+Enter / Mod+Shift+Enter: insert an empty paragraph below or above without splitting the current line. */
+const insertParagraphAround =
+  (schema: Schema, where: 'below' | 'above'): Command =>
+  (state, dispatch) => {
+    const paragraph = schema.nodes.paragraph;
+    if (!paragraph) return false;
+    const { $from } = state.selection;
+    if ($from.depth < 1) return false;
+    const pos = where === 'below' ? $from.after($from.depth) : $from.before($from.depth);
+    const parent = $from.node($from.depth - 1);
+    const index = $from.index($from.depth - 1) + (where === 'below' ? 1 : 0);
+    if (!parent.canReplaceWith(index, index, paragraph)) return false;
+    if (dispatch) {
+      const tr = state.tr.insert(pos, paragraph.create());
+      tr.setSelection(TextSelection.near(tr.doc.resolve(pos + 1))).scrollIntoView();
+      dispatch(tr);
+    }
+    return true;
+  };
+
 export function markdownKeymaps(schema: Schema): Plugin[] {
   const m = schema.marks;
   const n = schema.nodes;
@@ -127,7 +147,8 @@ export function markdownKeymaps(schema: Schema): Plugin[] {
       'Mod-i': toggleMark(m.italic!),
       'Mod-Shift-x': toggleMark(m.strike!),
       'Mod-`': toggleMark(m.code!),
-      'Mod-Enter': chainCommands(toggleChecked, exitCode),
+      'Mod-Enter': chainCommands(toggleChecked, exitCode, insertParagraphAround(schema, 'below')),
+      'Mod-Shift-Enter': insertParagraphAround(schema, 'above'),
       'Shift-Enter': chainCommands(exitCode, insertHardBreak(schema)),
       'Mod-Alt-0': setBlockType(n.paragraph!),
       ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`Mod-Alt-${level}`, setBlockType(n.heading!, { level })])),

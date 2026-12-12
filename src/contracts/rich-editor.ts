@@ -2,21 +2,27 @@ import type { MdDefinition, MdFrontmatter, MdRoundTrip } from './md-bridge';
 import type { LineEnding, WsPath } from './paths';
 
 /**
- * Block: rich-editor (renderer). ProseMirror over md-bridge's schema, with
- * md-bridge in a Web Worker (VISION Clarification 1, Phase 4 decisions 1–8).
+ * Block: rich-editor (renderer). ProseMirror over `md-bridge`'s schema, with
+ * `md-bridge` in a Web Worker (`docs/VISION.md` Clarification 1).
  *
- * The rich note view (`view: 'rich'`) takes `ViewRendererProps`. Since
- * Phase 8 a board's note file card mounts the Markdown view instead
- * (Phase 8 decision 5); text cards keep `RichTextEditorProps`.
+ * The rich note view (`view: 'rich'`) takes `ViewRendererProps` (used for `.docx`
+ * and `.rtf` via `rich-docs`); board note file cards mount `markdown-view`,
+ * while board inline text cards use `RichTextEditorProps`.
  */
 
-/** A board text card's rich editor (Phase 4 decision 12). Not a buffer: the text lives in the board. */
+/** A board inline text card's rich editor. Not a buffer: the text lives in the board. */
 export interface RichTextEditorProps {
   text: string;
   /** The board's path; the card's relative links and images resolve from its folder. */
   boardPath: WsPath;
   /** The card's Markdown after an edit, at the rich editor's save points. */
   onChange(text: string): void;
+  /** Optional viewport click coordinates to place the initial caret inside the editor once mounted. */
+  initialCoords?: { left: number; top: number };
+  /** Fired when the editor loses focus, after flushing pending edits. */
+  onBlur?(): void;
+  /** When true, grows vertically to fit content (OneNote page columns) rather than scrolling inside a fixed box. */
+  autoHeight?: boolean;
 }
 
 /** `.md` goes through md-bridge's Markdown session, `.txt` through its text session. */

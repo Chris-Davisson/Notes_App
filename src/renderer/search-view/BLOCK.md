@@ -1,18 +1,18 @@
 # search-view
 
-> **Owning phase: Phase 6.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-The Search tab (`docs/phases/phase-6-graph-search-llm-context.md` decision 6).
+Workspace full-text Search tab (`Mod+Shift+F`), displaying grouped file matches and highlighted snippet lines (`docs/VISION.md` Clarification 4).
 
 ## Contract
 
-[`src/contracts/text-index.ts`](../../contracts/text-index.ts) (`search:query`, `search:snippets`, `search:ready`); TabContent `search` in [`src/contracts/pane-layout.ts`](../../contracts/pane-layout.ts).
+[`src/contracts/text-index.ts`](../../contracts/text-index.ts) (`search:query`, `search:snippets`, `search:ready`); `TabContent` `search` in [`src/contracts/pane-layout.ts`](../../contracts/pane-layout.ts).
 
 ## Behavior
 
-Mod+Shift+F (`searchWorkspace`) or the palette opens it in the active pane, one per pane. Each change of the query asks for the best 200 files, then snippets for the first 30; an answer for an older query is dropped. Results are grouped by file: name, folder, then up to three lines with the matches marked. A file row opens the file; a line opens it at that line through `requestReveal` (`src/renderer/view-renderers/reveal.ts`), which the Markdown and Code views take. Enter opens the first result. While the index builds the count says *indexing…*, and `search:ready` re-runs the query. The query survives the tab being hidden. Shown results are not re-run when files change; editing the query re-runs it.
+`Mod+Shift+F` (`searchWorkspace`) or the Command Palette opens one Search tab in the active pane. Each query change fetches the top 200 files and snippets for the first 30, dropping stale out-of-order responses. Results group by file with up to three matching lines highlighted. Clicking a file opens it; clicking a line opens and reveals that line via `requestReveal` (`src/renderer/view-renderers/reveal.ts`) in Markdown and Code views. Enter opens the first result. Shows *indexing…* while the startup index builds and re-runs automatically on `search:ready`. Query state persists across tab switches.
 
 ## Dependencies
 
@@ -20,8 +20,8 @@ text-index (through IPC), view-renderers (reveal)
 
 ## Budget rows owned
 
-`searchFirstResults` (with text-index).
+`searchFirstResults` (with `text-index`) — values in `config/budgets.json`.
 
 ## Tests
 
-Covered by the `searchFirstResults` probe and the text-index tests; the view has no logic of its own beyond ordering answers.
+Covered by `src/main/text-index/text-index.test.ts` and the `searchFirstResults` probe.

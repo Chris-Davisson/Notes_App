@@ -1,22 +1,22 @@
 # web-view
 
-> **Owning phase: Phase 5 (5a).** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-The Live Web View pane: a workspace `.html` page in a sandboxed frame, reloaded when its files change.
+Live Web View pane and board HTML cards: renders a workspace `.html` page inside an offline sandboxed `workspace-web://` iframe and reloads it when its files or unsaved buffers change (`docs/VISION.md` Clarification 2).
 
 ## Contract
 
-[`src/contracts/views.ts`](../../contracts/views.ts): `LiveWebViewProps`. Talks to main through `web:mount`, `web:unmount`, `web:overlay` and `web:changed` (`src/contracts/web-sandbox.ts`).
+[`src/contracts/views.ts`](../../contracts/views.ts) (`LiveWebViewProps`). Communicates with `web-sandbox` via `web:mount`, `web:unmount`, `web:overlay`, and `web:changed` ([`src/contracts/web-sandbox.ts`](../../contracts/web-sandbox.ts)).
 
 ## Behavior
 
-- `LiveWebView.tsx`: mounts a token for the page and renders `<iframe sandbox="allow-scripts">` (`WEB_FRAME_SANDBOX`) on its URL; unmounting revokes the token. `onReady` fires on the frame's first load, or when the page cannot be shown. With `autoFocus` the frame takes focus once loaded.
-- On `web:changed` for its token, a page in a visible window reloads (its `src` set again, same token); in a hidden window it reloads when the window is shown (Phase 5 decision 6). Only a pane's active tab mounts, so a page in another tab is not running.
-- `overlay.ts`: one sync per buffer store. While any page is mounted it watches every buffer and, `webReloadDebounceMs` after a change, sends an unsaved buffer's text inside a mounted page's folder (the entry file alone at the workspace root) as `web:overlay`, and `null` once that buffer matches disk again or closes (decision 2). Scopes compare case-folded; main checks scope itself. Buffers already unsaved when a page mounts (`unsavedPaths`) are sent then.
-- A board's HTML card renders the same `LiveWebView` at the card's size, unfocused (view-renderers' `renderPage`, Phase 5 decision 30); it mounts and unmounts with the card.
-- The frame's background is `--color-web-page-bg`, a browser's white canvas in every theme, for pages that set none.
+- `LiveWebView.tsx`: requests a capability token (`web:mount`) and renders `<iframe sandbox="allow-scripts">` (`WEB_FRAME_SANDBOX`); unmounting revokes the token. `onReady` fires on first load (or error). With `autoFocus`, focuses the frame on load.
+- On `web:changed` for its token, reloads immediately while the window is visible, or defers until the window becomes visible. Only a pane's active tab mounts, so inactive tabs do not run.
+- `overlay.ts`: one sync listener per `buffer-store`. While any page is mounted, debounces (`webReloadDebounceMs`) unsaved buffer edits inside a mounted page's scope and pushes them via `web:overlay` (clearing with `null` once saved or closed). Buffers already dirty when a page mounts (`unsavedPaths`) are pushed immediately.
+- Board HTML cards render `LiveWebView` unfocused via `view-renderers`'s `renderPage`, mounting and unmounting with the card.
+- Frame background uses `--color-web-page-bg` so pages without an explicit background match standard browser white across themes.
 
 ## Dependencies
 
@@ -28,4 +28,4 @@ none
 
 ## Tests
 
-`overlay.test.ts`: dirty buffers inside a page's folder are sent, debounced, and cleared once saved; buffers outside it and clean buffers are not; a root-level page covers only its file; the last remove stops listening.
+`overlay.test.ts`: dirty buffers in scope are debounced, sent, and cleared on save; out-of-scope and clean buffers are ignored; root-level pages cover only their own file; listener cleans up on last unmount.

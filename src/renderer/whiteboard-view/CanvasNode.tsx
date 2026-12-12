@@ -71,7 +71,7 @@ export const CanvasNode = memo(function CanvasNode({ node, selected, entered, pl
       {isOutline(shape) && <ShapeOutline shape={shape} width={node.width} height={node.height} />}
       {!placeholder && (
         <>
-          {node.type === 'text' && <TextCard node={node} entered={entered} onEditText={handlers.onEditText} />}
+          {node.type === 'text' && <TextCard node={node} entered={entered} onEnter={handlers.onEnter} onEditText={handlers.onEditText} />}
           {node.type === 'file' && <FileCard node={node} entered={entered} />}
           {node.type === 'link' && <LinkCard node={node} entered={entered} />}
         </>

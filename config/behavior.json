@@ -66,5 +66,6 @@
   "sqliteMaxRows": 500,
   "canvasSnapPx": 8,
   "canvasCloneOffsetPx": 32,
-  "presentationStepMs": 280
+  "presentationStepMs": 280,
+  "pageColumnWidthPx": 380
 }

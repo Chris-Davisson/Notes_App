@@ -54,9 +54,25 @@ export interface AppInvoke {
  */
 export const EXTERNAL_SCHEMES: readonly string[] = ['http:', 'https:', 'mailto:'];
 
+export type FormatAction =
+  | 'bold'
+  | 'italic'
+  | 'strike'
+  | 'code'
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'paragraph'
+  | 'bullet'
+  | 'ordered'
+  | 'check'
+  | 'quote';
+
 export interface AppEvents {
   /** Main asks the renderer to flush pending autosaves before the window closes. */
   'app:flushBeforeClose': [];
+  /** Native text context menu formatting command dispatched to the currently focused editor. */
+  'app:formatAction': [action: FormatAction];
 }
 
 export interface AppSends {

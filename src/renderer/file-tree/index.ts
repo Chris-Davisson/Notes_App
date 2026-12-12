@@ -35,6 +35,8 @@ export type FileTreeHandle = FileTree & {
   stat(path: WsPath): FileStat | undefined;
   /** Every file path in the workspace. */
   files(): WsPath[];
+  /** Every file and folder stat currently known to the tree (expanded or collapsed). */
+  entries(): readonly FileStat[];
   /** Starts following watcher changes; returns the stop function. Effects own the subscription. */
   connect(): () => void;
   /** Re-fetches entries after an app operation the watcher does not report (undo, restore). */
@@ -75,6 +77,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     kindOf: (path) => model.get(path)?.kind,
     stat: (path) => model.get(path),
     files: () => model.files(),
+    entries: () => model.allEntries(),
     toggle(path) {
       model.toggle(path);
       saveExpanded();

@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { needsBuffer, viewRuleFor } from './rules';
+import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from './rules';
 
 describe('default view by extension (Clarification 3 + Universal Studios)', () => {
   it.each([
-    ['notes/a.md', 'rich', ['rich', 'markdown', 'code']],
-    ['a.markdown', 'rich', ['rich', 'markdown', 'code']],
-    ['A.TXT', 'markdown', ['markdown', 'rich', 'code']],
+    ['notes/a.md', 'markdown', ['markdown', 'code']],
+    ['a.markdown', 'markdown', ['markdown', 'code']],
+    ['A.TXT', 'code', ['code']],
     ['letter.rtf', 'rich', ['rich', 'markdown']],
     ['site/index.html', 'web', ['web', 'code']],
     ['p.htm', 'web', ['web', 'code']],
-    ['plan.canvas', 'board', ['board', 'code']],
+    ['plan.canvas', 'board', ['board', 'page', 'code']],
+    ['lecture.page', 'page', ['page', 'board', 'code']],
+    ['sprint.kanban', 'kanban', ['kanban', 'markdown', 'code']],
     ['data.csv', 'media', ['media', 'code']],
     ['table.tsv', 'media', ['media', 'code']],
     ['events.jsonl', 'media', ['media', 'code']],
@@ -44,6 +46,10 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
     expect(needsBuffer('a.md', 'rich')).toBe(true);
     expect(needsBuffer('a.md', 'markdown')).toBe(true);
     expect(needsBuffer('a.canvas', 'board')).toBe(true);
+    expect(needsBuffer('a.page', 'page')).toBe(true);
+    expect(needsBuffer('a.page', 'board')).toBe(true);
+    expect(needsBuffer('a.kanban', 'kanban')).toBe(true);
+    expect(needsBuffer('a.md', 'kanban')).toBe(true);
     expect(needsBuffer('a.csv', 'media')).toBe(true);
     expect(needsBuffer('a.ipynb', 'media')).toBe(true);
     expect(needsBuffer('a.mermaid', 'media')).toBe(true);
@@ -53,5 +59,21 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
     expect(needsBuffer('a.sqlite', 'media')).toBe(false);
     expect(needsBuffer('a.zip', 'media')).toBe(false);
     expect(needsBuffer('a.html', 'web')).toBe(false);
+  });
+
+  it('offers Kanban on .md only when Obsidian kanban-plugin frontmatter is present', () => {
+    expect(allowedViewsFor('notes/a.md', '# Regular note\n\n- item\n')).toEqual(['markdown', 'code']);
+    expect(allowedViewsFor('notes/board.md', '---\nkanban-plugin: board\n---\n\n## Todo\n')).toEqual(['kanban', 'markdown', 'code']);
+    expect(allowedViewsFor('notes/a.md', '# Regular note', 'kanban')).toEqual(['kanban', 'markdown', 'code']);
+    expect(allowedViewsFor('notes/plain.txt', '---\nkanban-plugin: board\n---\n')).toEqual(['code']);
+    expect(allowedViewsFor('boards/sprint.kanban', '')).toEqual(['kanban', 'markdown', 'code']);
+  });
+
+  it('labels raw view as Text for notes and Code elsewhere', () => {
+    expect(viewLabelFor('notes/a.md', 'markdown')).toBe('Markdown');
+    expect(viewLabelFor('notes/a.md', 'code')).toBe('Text');
+    expect(viewLabelFor('a.markdown', 'code')).toBe('Text');
+    expect(viewLabelFor('site/index.html', 'code')).toBe('Code');
+    expect(viewLabelFor('plan.canvas', 'code')).toBe('Code');
   });
 });

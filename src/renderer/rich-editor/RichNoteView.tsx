@@ -6,7 +6,10 @@ import type { ViewServices } from '../../contracts/view-renderers';
 import { behavior } from '../../shared/config';
 import { NormalizationBar } from '../conflict-bar/NormalizationBar';
 import { openExternal, type RichContext } from './context';
+import { formatHandlerForAdapter, setActiveFormatHandler } from '../view-renderers/active-format';
+import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolbar';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
+import { richAdapter } from './format';
 import { holdRichCommands } from './palette';
 import { type Held, RichSurface } from './surface';
 import './rich-editor.css';
@@ -44,6 +47,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
   const known = fallbacks.get(path);
   const [fallback, setFallback] = useState<string | null>(known && initial && known.text === initial.text ? known.detail : null);
   const readOnly = initial?.state === 'readOnly';
+  const [format, setFormat] = useState<FormatAdapter | null>(null);
 
   useEffect(() => {
     if (fallback !== null || readOnly || !host.current) return;
@@ -59,6 +63,9 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
       openExternal,
     };
     const undoListeners = new Set<() => void>();
+    const formatListeners = new Set<() => void>();
+    let adapter: FormatAdapter | null = null;
+    let releaseFormat: (() => void) | null = null;
     const surface = new RichSurface({
       host: host.current,
       kind,
@@ -75,7 +82,16 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
         setFallback(detail);
       },
       onFrontmatter: setFrontmatter,
-      onStateChange: () => undoListeners.forEach((fn) => fn()),
+      onFocusChange: (focused) => {
+        if (focused && adapter) {
+          releaseFormat?.();
+          releaseFormat = setActiveFormatHandler(formatHandlerForAdapter(adapter), host.current);
+        }
+      },
+      onStateChange: () => {
+        undoListeners.forEach((fn) => fn());
+        formatListeners.forEach((fn) => fn());
+      },
       onPainted: () => {
         const place = viewKey ? places.get(viewKey) : undefined;
         const view = surface.editorView();
@@ -93,6 +109,12 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
       },
     });
     surfaceRef.current = surface;
+    // `.txt` is plain text: no formatting bar.
+    if (kind === 'md') {
+      adapter = richAdapter(surface, formatListeners);
+      setFormat(adapter);
+      releaseFormat = setActiveFormatHandler(formatHandlerForAdapter(adapter), host.current);
+    }
     const releaseCommands = holdRichCommands(services);
     const releaseUndoRedo = registerUndoRedo(viewKey, {
       canUndo: () => surface.canUndo(),
@@ -124,10 +146,12 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     return () => {
       const view = surface.editorView();
       if (viewKey && view) places.set(viewKey, { anchor: view.state.selection.anchor, head: view.state.selection.head, scrollTop: scroller.current?.scrollTop ?? 0 });
+      releaseFormat?.();
       releaseUndoRedo();
       unsubscribe();
       releaseCommands();
       surfaceRef.current = null;
+      setFormat(null);
       void surface.close().finally(removeFlusher);
     };
     // The surface is created once per path; the props it reads are stable for a tab.
@@ -160,6 +184,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
           onKeepEditing={() => surfaceRef.current?.dismissHeld()}
         />
       )}
+      {format && <FormatToolbar adapter={format} />}
       <div ref={scroller} className="rich-note__scroll" data-testid="rich-note">
         {frontmatter && (
           <details className="rich-note__frontmatter" data-testid="rich-frontmatter">

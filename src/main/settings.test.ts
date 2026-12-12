@@ -29,6 +29,9 @@ describe('app settings', () => {
     expect((await store.set({ autoSave: false })).autoSave).toBe(false);
     expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).autoSave).toBe(false);
     expect((await store.set({ autoSave: true })).autoSave).toBeUndefined();
+    expect((await store.set({ shellMode: 'notebook' })).shellMode).toBe('notebook');
+    expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).shellMode).toBe('notebook');
+    expect((await store.set({ shellMode: 'workspace' })).shellMode).toBeUndefined();
   });
 
   it('lists custom themes, keeping only overrides of existing tokens with plain values', async () => {

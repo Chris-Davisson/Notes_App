@@ -2,28 +2,34 @@ import type { KeyInput } from './command-palette';
 import type { WsPath } from './paths';
 
 /**
- * Block: web-sandbox (main). Serves workspace `.html` pages and their files to
- * sandboxed frames over `workspace-web://` (VISION Clarification 2, Phase 5
- * decisions 1–9).
+ * Block: web-sandbox (main). Serves workspace `.html` pages (and self-contained
+ * inline HTML/CSS/JS nodes) to sandboxed frames over `workspace-web://`
+ * (`docs/VISION.md` Clarification 2).
  *
  * URL shape: `workspace-web://page/<token>/<path inside the page's folder>`,
- * each path segment URI-encoded. Every page shares the one host, so Chromium
- * keeps every page frame in one renderer process (decision 1); the token in the
- * first path segment is the page's capability. Main maps it to the page's
- * scope; tokens live in memory only and are revoked on unmount.
+ * each path segment URI-encoded. Every page shares one host so Chromium keeps
+ * every page frame in one renderer process; the token in the first path segment
+ * is the page's capability. Main maps it to the page's scope; tokens live in
+ * memory only and are revoked on unmount.
  *
- * Pages are local only (decision 7): no response allows the network.
+ * Pages are strictly offline: no response allows network access.
  */
 export const WEB_SCHEME = 'workspace-web';
 export const WEB_HOST = 'page';
 
 /**
- * The CSP on every `workspace-web://` response. `sandbox allow-scripts` would
- * give a page loaded as a top-level document the same opaque origin a
- * sandboxed iframe has (decision 4); no page loads that way since 5b's
- * snapshots were dropped (decision 26), so it is defence in depth.
+ * The CSP on every workspace `workspace-web://` response. `sandbox allow-scripts`
+ * provides defence in depth alongside the iframe's `sandbox` attribute.
  */
 export const WEB_PAGE_CSP = "default-src workspace-web: data: blob: 'unsafe-inline'; form-action 'none'; sandbox allow-scripts";
+
+/**
+ * Stricter CSP for self-contained inline HTML/CSS/JS snippets held inside `.page`
+ * or `.canvas` text nodes: inline scripts/styles and data/blob URIs only, zero
+ * workspace file access and zero network access.
+ */
+export const WEB_INLINE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline' data: blob:; style-src 'unsafe-inline' data: blob:; img-src data: blob:; font-src data: blob:; media-src data: blob:; form-action 'none'; sandbox allow-scripts";
 
 /** The value of a Live Web frame's `sandbox` attribute. Never `allow-same-origin` or `allow-popups`. */
 export const WEB_FRAME_SANDBOX = 'allow-scripts';
@@ -59,6 +65,8 @@ export interface WebMount {
 export interface WebSandboxInvoke {
   /** A token for one frame showing an `.html` file. Fails when the path is not a granted `.html` file. */
   'web:mount': { args: [path: WsPath]; result: WebMount };
+  /** A token for one frame showing self-contained inline HTML/CSS/JS (no workspace file scope, no network). */
+  'web:mountInline': { args: [html: string]; result: WebMount };
   /** Revokes the token. */
   'web:unmount': { args: [token: string]; result: void };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
 import { linkText, relativePath, resolveLinkTarget, wikiText } from './resolve';
 import { retargetMarkdown, rewriteCanvas, rewriteMarkdown, type Relocate } from './rewrite';
-import { scanHtml, scanMarkdown } from './scan';
+import { scanHtml, scanMarkdown, sourceType } from './scan';
 
 const p = (s: string) => s as WsPath;
 
@@ -94,6 +94,13 @@ describe('rewrites', () => {
     const r = rewriteMarkdown(note, { oldPath: p('notes/x.md'), newPath: p('kept/x.md'), relocate: mover('notes', 'kept'), wikiTarget: wikiAfter(mover('notes', 'kept')) });
     expect(r.changed).toBe(0);
     expect(r.text).toBe(note);
+  });
+
+  it('treats both .canvas and .page as canvas reference sources', () => {
+    expect(sourceType('boards/plan.canvas')).toBe('canvas');
+    expect(sourceType('classes/week1.page')).toBe('canvas');
+    expect(sourceType('notes/a.md')).toBe('markdown');
+    expect(sourceType('boards/sprint.kanban')).toBe('markdown');
   });
 
   it('rewrites only the file values of moved .canvas file nodes', () => {

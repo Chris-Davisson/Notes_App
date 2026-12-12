@@ -38,4 +38,17 @@ describe('card Markdown', () => {
   it('reuses the rendering of a text it has seen', () => {
     expect(renderMarkdown('same text')).toBe(renderMarkdown('same text'));
   });
+
+  it('preserves single Enter line breaks and extra blank lines when preserveLineBreaks is enabled', () => {
+    const ctx = { boardPath: 'page.page' as WsPath, workspaceId: 'ws', files: files([]), preserveLineBreaks: true };
+    const single = renderToStaticMarkup(<>{renderMarkdown('line one\nline two\nline three', ctx)}</>);
+    expect(single).toBe('<p>line one<br/>line two<br/>line three</p>');
+
+    const extra = renderToStaticMarkup(<>{renderMarkdown('first\n\n\nsecond', ctx)}</>);
+    expect(extra).toBe('<p>first</p><div class="nb-blank-line" aria-hidden="true"></div><p>second</p>');
+
+    const links = renderToStaticMarkup(<>{renderMarkdown('[site](https://example.com) [[one]]', { ...ctx, files: files(['one.md']) })}</>);
+    expect(links).toContain('data-href="https://example.com"');
+    expect(links).toContain('data-wiki="one"');
+  });
 });

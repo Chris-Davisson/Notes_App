@@ -1,0 +1,459 @@
+/* Block: whiteboard-view. OneNote-style Notebook Page (`view: 'page'`). Every size, color and layer comes from config/tokens.json. */
+
+.nb-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+  outline: none;
+}
+
+.nb-page--message {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-sm);
+  text-align: center;
+}
+
+/* During an active drag or resize, keep iframes and video players from stealing pointer moves. */
+.nb-page.is-interacting {
+  user-select: none;
+}
+
+.nb-page.is-interacting iframe,
+.nb-page.is-interacting video,
+.nb-page.is-interacting audio {
+  pointer-events: none;
+}
+
+/* ---------------------------------------------------------------- paper header */
+
+.nb-page__header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-8) var(--size-page-pad) var(--space-4);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.nb-page__heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.nb-page__title {
+  display: inline-block;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  color: var(--color-text);
+  letter-spacing: -0.01em;
+  border-bottom: var(--size-hairline) solid transparent;
+}
+
+.nb-page__title.is-editable {
+  cursor: text;
+}
+
+.nb-page__title.is-editable:hover {
+  border-bottom-color: var(--color-border-strong);
+}
+
+.nb-page__title-input {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: var(--size-palette-width);
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-2xl);
+  font-weight: var(--font-weight-bold);
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  border-bottom: var(--size-card-border) solid var(--color-accent);
+  outline: none;
+}
+
+.nb-page__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+.nb-page__crumb {
+  color: var(--color-text-muted);
+}
+
+.nb-page__quick {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: opacity var(--motion-fast) var(--motion-easing);
+}
+
+.nb-page__header:hover .nb-page__quick,
+.nb-page__quick:focus-within {
+  opacity: 1;
+}
+
+.nb-page__quick-btn {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  background-color: transparent;
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.nb-page__quick-btn:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
+  border-color: var(--color-border-strong);
+}
+
+/* ---------------------------------------------------------------- freeform paper sheet */
+
+.nb-page__sheet {
+  position: relative;
+  flex: 1 0 auto;
+  margin: 0;
+  cursor: text;
+}
+
+.nb-page__hint {
+  max-width: var(--size-dialog-width);
+  padding: var(--space-6) var(--size-page-pad);
+  font-size: var(--font-size-sm);
+  line-height: var(--font-line-height);
+  color: var(--color-text-faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ---------------------------------------------------------------- page items (columns & embeds) */
+
+.nb-item {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: var(--z-canvas-cards);
+  cursor: default;
+}
+
+/* Text column: completely borderless on paper until hovered or focused. */
+.nb-item--text {
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-md);
+  background-color: transparent;
+  transition:
+    border-color var(--motion-fast) var(--motion-easing),
+    background-color var(--motion-fast) var(--motion-easing);
+}
+
+.nb-item--text:hover {
+  border-color: var(--color-border);
+  background-color: color-mix(in srgb, var(--color-surface) 35%, transparent);
+}
+
+.nb-item--text.is-editing,
+.nb-item--text.is-selected {
+  border-color: var(--color-border-strong);
+  background-color: color-mix(in srgb, var(--color-surface) 55%, transparent);
+}
+
+.nb-item--text.has-color {
+  border-left: var(--size-binder-stripe) solid var(--node-color);
+}
+
+.nb-item__body {
+  width: 100%;
+  min-height: inherit;
+}
+
+.nb-text {
+  --rich-size: var(--font-size-md);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: inherit;
+  padding: var(--space-2) var(--space-3);
+  cursor: text;
+}
+
+.nb-text > :last-child {
+  margin-bottom: 0;
+}
+
+.nb-text .rich-task__box {
+  cursor: pointer;
+}
+
+.nb-blank-line {
+  height: calc(var(--font-line-height) * 1em);
+}
+
+.nb-text-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  line-height: var(--font-line-height);
+  color: var(--color-text);
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.nb-text-editor::placeholder {
+  color: var(--color-text-faint);
+}
+
+.nb-text__placeholder {
+  color: var(--color-text-faint);
+}
+
+/* Embed container (videos, images, PDFs, live HTML, sub-notes). */
+.nb-item--embed {
+  border: var(--size-hairline) solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-card-bg);
+  box-shadow: var(--shadow-sm);
+}
+
+.nb-item--embed.is-selected {
+  border-color: var(--color-accent);
+  box-shadow: var(--shadow-md);
+}
+
+.nb-item--embed.has-color {
+  border-top: var(--size-card-border) solid var(--node-color);
+}
+
+.nb-embed__frame {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+/* ---------------------------------------------------------------- OneNote hover drag bar */
+
+.nb-item__bar {
+  position: absolute;
+  left: calc(var(--size-hairline) * -1);
+  right: calc(var(--size-hairline) * -1);
+  top: calc(var(--size-page-handle) * -1);
+  height: var(--size-page-handle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-bottom: none;
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--motion-easing);
+  z-index: var(--z-canvas-handles);
+}
+
+.nb-item__bar:active {
+  cursor: grabbing;
+}
+
+.nb-item:hover > .nb-item__bar,
+.nb-item.is-editing > .nb-item__bar,
+.nb-item.is-selected > .nb-item__bar,
+.nb-item__bar:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.nb-item__grip {
+  width: var(--space-6);
+  height: var(--space-1);
+  border-radius: var(--radius-pill);
+  background-color: var(--color-border-strong);
+}
+
+.nb-item__bar:hover .nb-item__grip {
+  background-color: var(--color-text-muted);
+}
+
+.nb-item__remove {
+  position: absolute;
+  right: var(--space-1);
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  line-height: 1;
+  color: var(--color-text-faint);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.nb-item__remove:hover {
+  color: var(--color-danger);
+  background-color: var(--color-surface-hover);
+}
+
+/* ---------------------------------------------------------------- resize grips */
+
+.nb-item__resize-e {
+  position: absolute;
+  top: var(--space-1);
+  bottom: var(--space-1);
+  right: calc(var(--size-card-edge-grab) * -0.5);
+  width: var(--size-card-edge-grab);
+  cursor: ew-resize;
+  z-index: var(--z-canvas-handles);
+}
+
+.nb-item__resize-e::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  left: 50%;
+  width: var(--size-card-border);
+  transform: translateX(-50%);
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  transition: background-color var(--motion-fast) var(--motion-easing);
+}
+
+.nb-item:hover > .nb-item__resize-e::after,
+.nb-item.is-editing > .nb-item__resize-e::after {
+  background-color: var(--color-border-strong);
+}
+
+.nb-item__resize-e:hover::after {
+  background-color: var(--color-accent);
+}
+
+.nb-item__resize-s {
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  bottom: calc(var(--size-card-edge-grab) * -0.5);
+  height: var(--size-card-edge-grab);
+  cursor: ns-resize;
+  z-index: var(--z-canvas-handles);
+}
+
+.nb-item__resize-se {
+  position: absolute;
+  right: calc(var(--size-card-edge-grab) * -0.5);
+  bottom: calc(var(--size-card-edge-grab) * -0.5);
+  width: var(--size-card-handle);
+  height: var(--size-card-handle);
+  cursor: nwse-resize;
+  z-index: var(--z-canvas-handles);
+}
+
+/* ---------------------------------------------------------------- groups & snap guides */
+
+.nb-group {
+  position: absolute;
+  box-sizing: border-box;
+  z-index: var(--z-canvas-groups);
+  background-color: var(--color-group-bg);
+  border: var(--size-hairline) dashed var(--color-group-border);
+  border-radius: var(--radius-xl);
+  pointer-events: none;
+}
+
+.nb-group.has-color {
+  background-color: color-mix(in srgb, var(--node-color) 6%, transparent);
+  border-color: color-mix(in srgb, var(--node-color) 45%, var(--color-group-border));
+}
+
+.nb-group__label {
+  display: inline-block;
+  margin: var(--space-2) var(--space-3);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+}
+
+.nb-guide {
+  position: absolute;
+  pointer-events: none;
+  z-index: var(--z-canvas-chrome);
+  background-color: var(--color-accent);
+  opacity: 0.7;
+}
+
+.nb-guide--x {
+  width: var(--size-hairline);
+}
+
+.nb-guide--y {
+  height: var(--size-hairline);
+}
+
+/* ---------------------------------------------------------------- blank paper context menu */
+
+.nb-menu {
+  position: fixed;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  min-width: var(--size-tab-width);
+  padding: var(--space-1);
+  background-color: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.nb-menu button {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-xs);
+  text-align: left;
+  color: var(--color-text);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.nb-menu button:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.nb-menu button.is-danger {
+  color: var(--color-danger);
+}

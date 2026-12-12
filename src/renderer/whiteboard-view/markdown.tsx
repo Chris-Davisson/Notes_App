@@ -19,6 +19,8 @@ export interface CardMarkdownContext {
   boardPath: WsPath;
   workspaceId: string;
   files: WhiteboardFiles;
+  /** Preserve single Enter line breaks and extra blank lines between blocks (Notebook Page cells). */
+  preserveLineBreaks?: boolean;
 }
 
 const rendered = new Map<string, ReactNode>();
@@ -29,7 +31,7 @@ let ctx: CardMarkdownContext | null = null;
 let definitions = new Map<string, string>();
 
 export function renderMarkdown(text: string, context?: CardMarkdownContext): ReactNode {
-  const key = context ? `${context.workspaceId}\u0000${context.boardPath}\u0000${text}` : text;
+  const key = context ? `${context.workspaceId}\u0000${context.boardPath}\u0000${context.preserveLineBreaks ? '1' : '0'}\u0000${text}` : text;
   const hit = rendered.get(key);
   if (hit !== undefined) {
     // Refresh its place, so the cache drops the least recently used text.
@@ -47,7 +49,7 @@ export function renderMarkdown(text: string, context?: CardMarkdownContext): Rea
       n.children?.forEach((c) => visit(c as typeof n));
     };
     visit(root);
-    out = children(root.children);
+    out = ctx?.preserveLineBreaks ? rootBlocksWithBlanks(root.children) : children(root.children);
   } catch {
     out = <p>{text}</p>;
   } finally {
@@ -55,6 +57,25 @@ export function renderMarkdown(text: string, context?: CardMarkdownContext): Rea
   }
   rendered.set(key, out);
   if (rendered.size > CACHE_ENTRIES) rendered.delete(rendered.keys().next().value!);
+  return out;
+}
+
+/** Renders top-level blocks while preserving leading and extra blank lines between blocks. */
+function rootBlocksWithBlanks(nodes: readonly RootContent[]): ReactNode {
+  const out: ReactNode[] = [];
+  let prevEndLine = 0;
+  nodes.forEach((node, i) => {
+    const startLine = node.position?.start.line;
+    const endLine = node.position?.end.line;
+    if (startLine !== undefined) {
+      const extraBlanks = prevEndLine === 0 ? startLine - 1 : Math.max(0, startLine - prevEndLine - 2);
+      for (let b = 0; b < extraBlanks; b++) {
+        out.push(<div key={`blank-${i}-${b}`} className="nb-blank-line" aria-hidden="true" />);
+      }
+    }
+    out.push(<Fragment key={i}>{render(node as Nodes)}</Fragment>);
+    if (endLine !== undefined) prevEndLine = endLine;
+  });
   return out;
 }
 
@@ -99,8 +120,16 @@ function render(node: Nodes): ReactNode {
       const H = `h${Math.min(node.depth, 6)}` as 'h1';
       return <H>{children(node.children)}</H>;
     }
-    case 'text':
-      return node.value;
+    case 'text': {
+      if (!ctx?.preserveLineBreaks || !node.value.includes('\n')) return node.value;
+      const lines = node.value.split(/\r?\n/);
+      return lines.map((line, i) => (
+        <Fragment key={i}>
+          {i > 0 && <br />}
+          {line}
+        </Fragment>
+      ));
+    }
     case 'emphasis':
       return <em>{children(node.children)}</em>;
     case 'strong':
@@ -137,8 +166,25 @@ function render(node: Nodes): ReactNode {
     case 'break':
       return <br />;
     case 'link':
-    case 'linkReference':
-      return <span className="rich-link">{children(node.children)}</span>;
+      return (
+        <span
+          className="rich-link"
+          {...(ctx?.preserveLineBreaks ? { 'data-href': node.url, title: `Ctrl/Cmd+Click to open ${node.url}` } : {})}
+        >
+          {children(node.children)}
+        </span>
+      );
+    case 'linkReference': {
+      const href = definitions.get(node.identifier);
+      return (
+        <span
+          className="rich-link"
+          {...(ctx?.preserveLineBreaks && href ? { 'data-href': href, title: `Ctrl/Cmd+Click to open ${href}` } : {})}
+        >
+          {children(node.children)}
+        </span>
+      );
+    }
     case 'image':
       return image(node.url, node.alt);
     case 'imageReference':
@@ -151,7 +197,14 @@ function render(node: Nodes): ReactNode {
         if (path) return image(`/${path}`, alias ?? base);
       }
       const status = wikiStatus(base);
-      return <span className={`rich-wikilink${status ? ` is-${status}` : ''}`}>{alias ?? target}</span>;
+      return (
+        <span
+          className={`rich-wikilink${status ? ` is-${status}` : ''}`}
+          {...(ctx?.preserveLineBreaks ? { 'data-wiki': target, title: status === 'resolved' ? `Ctrl/Cmd+Click to open ${base}` : undefined } : {})}
+        >
+          {alias ?? target}
+        </span>
+      );
     }
     case 'table':
       return (

@@ -1,10 +1,10 @@
 # write-path
 
-> **Owning phase: Phase 1.** Process: main.
+> **Process:** main.
 
 ## Purpose
 
-The only mutation funnel: mtime check, history record, atomic write/rename/delete with Windows retry, watcher suppression.
+The sole disk mutation funnel: `mtime` check, history recording, atomic write/rename/delete with Windows retry, and watcher suppression (`docs/VISION.md` Clarification 4).
 
 ## Contract
 
@@ -12,21 +12,16 @@ The only mutation funnel: mtime check, history record, atomic write/rename/delet
 
 ## Notes
 
-Written from the contract, not ported (`graph_app` was not available then); compared with StrataCanvas `electron/main.ts` on 2026-12-04 (Phase 1 doc, StrataCanvas comparison). A save keeps the replaced file's permission bits. A file reached through a symlink is read and written at its target, inside the workspace, so the link stays a link and the mtime check is the target's; no self-change expectation is set for that write, so the watcher reports the target's change. The self-change expectation is set before the final rename: a rename keeps the temp file's mtime, so the watcher cannot see the app's own write first.
-
-Word and RTF documents (`.docx`, `.rtf`) read as Markdown and are written back in their format over the file as it is (rich-docs, `src/main/rich-docs/BLOCK.md`).
-
-`WriteTextRequest.source` is `app`, `restore`, or `rewrite` (an operation's link rewrite, Phase 2), for history.
-
-`fs:readPreview` (Phase 2, board file cards) reads at most the bytes asked for, cut back to a whole UTF-8 character. It is not a buffer read, so unlike `fs:readText` it does not tell history.
-
-`fs:pdfPages` (board Fit to PDF) reads a PDF and returns its page sizes from its page dictionaries, including those in Flate-compressed object streams (`src/shared/pdf-pages`); `unreadable` when it finds none. Not a buffer read either.
-
-`fs:readBytes`, `fs:inspectArchive`, `fs:readArchiveEntry`, `fs:inspectSqlite` and `fs:querySqlite` provide read-only binary slices (`binaryChunkBytes`), archive and Office/EPUB container inspection (`archivePreviewLimitBytes`, `src/shared/binary-formats`), and read-only `node:sqlite` inspection (`sqliteMaxRows`), all resolved strictly through `access`.
+- Saves preserve permission bits. Symlinked files read and write through to their workspace target without replacing the symlink (with no self-change suppression so the watcher reports the target's change). Self-change expectations are armed before the final atomic rename so self-writes never echo back.
+- Word and RTF documents (`.docx`, `.rtf`) read as Markdown and write back in their native format over the existing file (`src/main/rich-docs/BLOCK.md`).
+- `WriteTextRequest.source` is `app`, `restore`, or `rewrite` (an operation's link rewrite) for History.
+- `fs:readPreview` (for board file cards) reads at most the requested byte cap, trimmed to a valid UTF-8 boundary, without notifying History.
+- `fs:pdfPages` (board Fit to PDF) extracts PDF page dimensions including Flate-compressed object streams (`src/shared/pdf-pages`).
+- `fs:readBytes`, `fs:inspectArchive`, `fs:readArchiveEntry`, `fs:inspectSqlite`, and `fs:querySqlite` provide read-only binary slices (`binaryChunkBytes`), archive/Office/EPUB inspection (`archivePreviewLimitBytes`, `src/shared/binary-formats`), and read-only `node:sqlite` inspection (`sqliteMaxRows`), all validated through `access`.
 
 ## Dependencies
 
-access, watcher, history and reference-index (the hooks, composed in `src/main/workspace.ts`), config
+access, watcher, history and reference-index (hooks composed in `src/main/workspace.ts`), rich-docs, config
 
 ## Budget rows owned
 
@@ -34,4 +29,4 @@ none
 
 ## Tests
 
-`write-path.test.ts`: BOM/EOL byte for byte, read-only large files, binary, previews cut at a whole character, mtime conflict, EPERM/EBUSY retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied, permission bits kept, a symlinked file written through to its target. `inspect.test.ts`: bounded byte slices, ZIP/DOCX inspection, read-only SQLite queries, and self-host architecture `.canvas` synthesis. `src/main/workspace.test.ts` covers the IPC wiring.
+`write-path.test.ts`: BOM/EOL byte-for-byte preservation, read-only large files, binary detection, UTF-8 preview slicing, `mtime` conflict, `EPERM`/`EBUSY` retry with doubling backoff, create/copy/move/trash through hooks, case-only rename via temp name, symlink escape denied, permission bits kept, symlinked file written through to target. `inspect.test.ts`: bounded byte slices, ZIP/DOCX inspection, read-only SQLite queries, and self-host architecture `.canvas` synthesis. `src/main/workspace.test.ts` covers IPC wiring.

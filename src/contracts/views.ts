@@ -87,6 +87,8 @@ export interface WhiteboardViewProps {
   onOpen(path: WsPath): void;
   /** Creates a text file for Extract to Note File; false when it could not (it exists, no access). */
   createNote(path: WsPath, text: string): Promise<boolean>;
+  /** Renames this file in place (inline title edit in Notebook Page view). */
+  onRename?(newName: string): Promise<boolean>;
   /** A context bundle of the selected cards (Phase 6 decision 8); app-shell shows it for copying. */
   onBundle(nodeIds: string[]): void;
   /** The editor an entered file card mounts: Markdown for notes and `.txt` (`enterCardRich`, Phase 8 decision 5), Monaco for code (`enterCardMonaco`); app-shell supplies it. */

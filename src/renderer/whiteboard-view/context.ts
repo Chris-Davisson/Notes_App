@@ -2,6 +2,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import type { WhiteboardFiles } from '../../contracts/views';
 import type { WsPath } from '../../contracts/paths';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
+import type { WebMount } from '../../contracts/web-sandbox';
 
 /** Board-wide services cards need. The value is stable for a board's lifetime, so it never re-renders a card. */
 export interface BoardServices {
@@ -20,6 +21,10 @@ export interface BoardServices {
   renderTextEditor(props: RichTextEditorProps): ReactNode;
   /** A live HTML card's page (Phase 5 decision 30). */
   renderPage(path: WsPath): ReactNode;
+  /** Mounts self-contained inline HTML/CSS/JS inside an offline sandbox frame (`web:mountInline`). */
+  mountInlineWeb(html: string): Promise<WebMount>;
+  /** Revokes an inline HTML sandbox token (`web:unmount`). */
+  unmountInlineWeb(token: string): Promise<void>;
   /** A code card's lines coloured by Monaco (Phase 5 decision 32). */
   colorizeCode(path: WsPath, text: string): Promise<string[]>;
 }

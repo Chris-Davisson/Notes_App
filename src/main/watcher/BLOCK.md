@@ -1,10 +1,10 @@
 # watcher
 
-> **Owning phase: Phase 1.** Process: main.
+> **Process:** main.
 
 ## Purpose
 
-Recursive workspace watch, ignore globs, self-write suppression.
+Recursive workspace watch (`@parcel/watcher`), ignore globs, and self-write suppression (`docs/VISION.md` Clarification 4).
 
 ## Contract
 
@@ -20,8 +20,8 @@ access, config
 
 ## Notes
 
-The backend is named per platform (`nativeBackend`). With `default`, @parcel/watcher first probes for watchman by spawning it synchronously, which froze the Electron main process for about 5 s on Windows. `src/main/workspace.ts` subscribes after the listing and does not wait for it before the tree shows; the scanner's `reconcile` covers the gap. Close it before quitting: tearing down with a live subscription aborts the process from native code.
+The backend is selected explicitly per platform (`nativeBackend`) so `@parcel/watcher` never blocks the main process probing synchronously for Watchman. `src/main/workspace.ts` subscribes after the initial directory listing without delaying tree display; `workspace-scanner`'s `reconcile` catches changes missed before watch attach. Always unsubscribe before quitting so native teardown never aborts the process.
 
 ## Tests
 
-`watcher.test.ts` (real temp folders): external create/update/delete, ignore globs, self-write suppression, expected delete then external recreate. Each test first rewrites a warm-up file until the watcher reports it, because Windows can drop or delay events right after subscribing while other test files load the disk.
+`watcher.test.ts` (real temp folders): external create/update/delete, ignore globs, self-write suppression, expected delete followed by external recreate.

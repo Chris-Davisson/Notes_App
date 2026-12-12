@@ -11,7 +11,8 @@ import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
 import type { WhiteboardFiles } from '../../contracts/views';
 import type { Command, CommandRegistry } from '../../contracts/command-palette';
 import { behavior, getConfig } from '../../shared/config';
-import { wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
+import { EMPTY_KANBAN } from '../../shared/kanban-format';
+import { isSafeFileName, wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { createBufferStore, type BufferStoreHandle } from '../buffer-store';
 import { CommandPalette, type PaletteMode } from '../command-palette/CommandPalette';
 import { createCommandRegistry } from '../command-palette/registry';
@@ -25,10 +26,13 @@ import { PaneLayoutView } from '../pane-layout/PaneLayoutView';
 import { createTerminalSessions } from '../terminal-view/sessions';
 import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
-import { needsBuffer, viewRuleFor } from '../view-renderers/rules';
+import { dispatchActiveFormat } from '../view-renderers/active-format';
+import { requestTitleFocus } from '../view-renderers/reveal';
+import { allowedViewsFor, needsBuffer, viewRuleFor } from '../view-renderers/rules';
 import { getUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
 import { CardEditor, TextCardEditor } from './CardEditor';
+import { BinderSidebar } from './BinderSidebar';
 import { BundlePrompt } from './BundlePrompt';
 import { MovePrompt } from './MovePrompt';
 import { PaneView, titleOf } from './PaneView';
@@ -92,9 +96,11 @@ export function AppShell() {
     window.addEventListener('keydown', onKey, true);
     // Hotkeys pressed inside a Live Web page reach main, not this window (Phase 5 decision 9).
     const offWeb = api.on('web:key', (input) => registry.dispatch(input));
+    const offFormat = api.on('app:formatAction', (action) => dispatchActiveFormat(action));
     return () => {
       window.removeEventListener('keydown', onKey, true);
       offWeb();
+      offFormat();
     };
   }, [registry]);
 
@@ -194,6 +200,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
   const engine = useContext(ThemeContext)!;
   const settings = useSyncExternalStore(engine.subscribe, engine.settings);
   const autoSave = settings?.autoSave !== false;
+  const notebookMode = settings?.shellMode === 'notebook';
+  const toggleShellMode = useCallback(
+    () => void engine.set({ shellMode: notebookMode ? 'workspace' : 'notebook' }),
+    [engine, notebookMode],
+  );
 
   // Sync save mode and user keymap overrides into the live buffer store and command registry.
   useEffect(() => {
@@ -372,12 +383,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
   );
 
   /* ------------------------------------------------------------- opening */
+  const [renameRequest, setRenameRequest] = useState<{ path: WsPath; token: number } | null>(null);
   const openContent = useCallback(
-    (content: TabContent, pane?: string) => {
+    (content: TabContent, pane?: string, focus = true) => {
       setLayout((l) => {
         if (!l) return l;
         const next = applyLayout(l, { type: 'open', content, ...(pane ? { pane } : {}) }, newId);
-        setFocusTab(activeTab(findPane(next, next.activePane))?.id ?? null);
+        setFocusTab(focus ? (activeTab(findPane(next, next.activePane))?.id ?? null) : null);
         return next;
       });
     },
@@ -452,6 +464,27 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     [tree],
   );
 
+  /** Inline title rename (Notebook Page): flushes unsaved edits first, then renames via tree/operation-stack so tabs and links follow. */
+  const renameFile = useCallback(
+    async (path: WsPath, newName: string) => {
+      const trimmed = newName.trim().replace(/\.+$/, '');
+      if (!trimmed || !isSafeFileName(trimmed)) {
+        setNotice('Invalid page name: avoid \\ / : * ? " < > |, reserved names, or trailing dots.');
+        return false;
+      }
+      if (trimmed === wsBasename(path)) return true;
+      try {
+        if (buffers.get(path)?.state === 'dirty') await buffers.save(path);
+        await tree.run({ type: 'rename', path, newName: trimmed });
+        return true;
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : String(err));
+        return false;
+      }
+    },
+    [buffers, tree],
+  );
+
   /** Copy Context Bundle (Phase 6 decisions 8–11): unsaved buffer text goes in, marked, so the bundle matches the screen. */
   const bundle = useCallback(
     (scope: BundleScope) => {
@@ -477,6 +510,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       files: boardFiles,
       open: openFile,
       createNote,
+      renameFile,
       renderCardEditor: (path) => <CardEditor path={path} services={s} />,
       renderTextEditor: (props) => <TextCardEditor {...props} services={s} />,
       registerCommands: (commands) => registry.register(commands),
@@ -486,7 +520,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       },
     };
     return s;
-  }, [buffers, workspace.id, boardFiles, openFile, createNote, registry, bundle]);
+  }, [buffers, workspace.id, boardFiles, openFile, createNote, renameFile, registry, bundle]);
 
   const newBoard = useCallback(
     async (parent: WsPath) => {
@@ -499,9 +533,44 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       }
       await tree.refresh();
       tree.reveal(path);
-      openFile(path);
+      openContent(fileTab(path), undefined, false);
+      setRenameRequest((cur) => ({ path, token: (cur?.token ?? 0) + 1 }));
     },
-    [tree, openFile],
+    [tree, openContent],
+  );
+
+  const newPage = useCallback(
+    async (parent: WsPath) => {
+      const wanted = wsJoin(parent, 'Untitled.page');
+      const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
+      const result = await api.invoke('fs:createFile', path, EMPTY_BOARD);
+      if (!result.ok) {
+        setNotice(`Could not create ${path}: ${result.reason}`);
+        return;
+      }
+      await tree.refresh();
+      tree.reveal(path);
+      requestTitleFocus(path);
+      openInPlace(path);
+    },
+    [tree, openInPlace],
+  );
+
+  const newKanban = useCallback(
+    async (parent: WsPath) => {
+      const wanted = wsJoin(parent, 'Untitled.kanban');
+      const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
+      const result = await api.invoke('fs:createFile', path, EMPTY_KANBAN);
+      if (!result.ok) {
+        setNotice(`Could not create ${path}: ${result.reason}`);
+        return;
+      }
+      await tree.refresh();
+      tree.reveal(path);
+      requestTitleFocus(path);
+      openInPlace(path);
+    },
+    [tree, openInPlace],
   );
 
   /** Restore is an operation: Recent Operations can undo it. The watcher never reports it, so refresh by hand. */
@@ -701,12 +770,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         title: 'Toggle View Mode',
         enabled: () => {
           const c = active().tab?.content;
-          return c?.type === 'file' && viewRuleFor(c.path).allowed.length > 1;
+          return c?.type === 'file' && allowedViewsFor(c.path, buffers.get(c.path)?.text, c.view).length > 1;
         },
         run: () => {
           const { pane, tab } = active();
           if (!pane || tab?.content.type !== 'file') return;
-          const { allowed } = viewRuleFor(tab.content.path);
+          const allowed = allowedViewsFor(tab.content.path, buffers.get(tab.content.path)?.text, tab.content.view);
           const view = allowed[(allowed.indexOf(tab.content.view) + 1) % allowed.length]!;
           dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view });
         },
@@ -751,11 +820,32 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         },
       },
       {
+        id: 'newPage',
+        title: 'New Notebook Page',
+        run: () => {
+          const c = active().tab?.content;
+          void newPage(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
+        },
+      },
+      {
+        id: 'toggleNotebookMode',
+        title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode',
+        run: () => toggleShellMode(),
+      },
+      {
         id: 'newBoard',
         title: 'New Canvas Board',
         run: () => {
           const c = active().tab?.content;
           void newBoard(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
+        },
+      },
+      {
+        id: 'newKanban',
+        title: 'New Kanban Board',
+        run: () => {
+          const c = active().tab?.content;
+          void newKanban(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
         },
       },
       {
@@ -794,7 +884,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle, newBoard, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -829,15 +919,20 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         onRefreshTree={() => tree.refresh()}
         autoSave={autoSave}
         onToggleAutoSave={() => void engine.set({ autoSave: !autoSave })}
+        notebookMode={notebookMode}
       />
     ),
-    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, workspace.id, terminals, registry, tree, autoSave, engine],
+    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
-  const current = layout ? activeTab(findPane(layout, layout.activePane)) : undefined;
+  const activePaneNode = layout ? findPane(layout, layout.activePane) : undefined;
+  const current = activePaneNode ? activeTab(activePaneNode) : undefined;
   const activePath = current && (current.content.type === 'file' || current.content.type === 'history') ? current.content.path : null;
   return (
-    <div className={`app-shell${layout?.zen ? ' is-zen' : ''}`} style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}>
+    <div
+      className={`app-shell${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
+      style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
+    >
       {!layout?.zen && (
         <aside className="app-shell__sidebar" ref={sidebar}>
           <div
@@ -850,71 +945,102 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             onDoubleClick={() => void engine.set({ sidebarWidth: null })}
           />
           <div className="app-shell__header">
+            {!notebookMode && (
+              <button
+                type="button"
+                className="app-shell__icon"
+                data-testid="new-terminal"
+                title="New terminal"
+                aria-label="New terminal"
+                onClick={() => openContent({ type: 'terminal', id: newId() })}
+              >
+                &gt;_
+              </button>
+            )}
+            <span className="app-shell__title">{workspace.label}</span>
+            <button
+              type="button"
+              className={`app-shell__mode-btn${notebookMode ? ' is-active' : ''}`}
+              data-testid="shell-mode-toggle"
+              title={notebookMode ? 'Switch to Workspace mode (tree, tabs, splits, terminal)' : 'Switch to Notebook mode (OneNote-style Binder)'}
+              onClick={toggleShellMode}
+            >
+              {notebookMode ? 'Workspace' : 'Notebook'}
+            </button>
             <button
               type="button"
               className="app-shell__icon"
-              data-testid="new-terminal"
-              title="New terminal"
-              aria-label="New terminal"
-              onClick={() => openContent({ type: 'terminal', id: newId() })}
+              data-testid="open-settings"
+              title="Settings"
+              aria-label="Settings"
+              onClick={() => openContent({ type: 'settings' })}
             >
-              &gt;_
+              ⚙
             </button>
-            <span className="app-shell__title">{workspace.label}</span>
-            {info.selfSourceAvailable && (
-              <button
-                type="button"
-                className="app-shell__link"
-                title="Open Self-Editing & Theme Studio"
-                onClick={() => openContent({ type: 'settings' })}
-              >
-                Studio
-              </button>
-            )}
             <button type="button" className="app-shell__link" onClick={() => void api.invoke('access:openWorkspaceDialog')}>
               Open…
             </button>
           </div>
           <ReattachPrompt workspaceId={workspace.id} />
           <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
-            <FileTreeView
-              tree={tree}
-              activePath={activePath}
-              caseInsensitive={info.caseInsensitivePaths}
-              onOpen={openInPlace}
-              onOpenInNewTab={openInNewTab}
-              onUndoOperation={() => void undoLatestOperation()}
-              onRedoOperation={() => void redoLatestOperation()}
-              extraItems={(row, selectedPaths) => {
-                const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
-                const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
-                return [
-                  ...(row?.kind === 'file' && selectedPaths.length <= 1 ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
-                  {
-                    label: bundleLabel,
-                    run: () =>
-                      bundle(
-                        filesInSelection.length > 1
-                          ? { kind: 'files', paths: filesInSelection }
-                          : row?.kind === 'file'
-                            ? { kind: 'files', paths: [row.path] }
-                            : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
-                      ),
-                  },
-                  { label: 'New Board', run: () => void newBoard(row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath)) },
-                  { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
-                  { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
-                  { label: 'Settings', run: () => openContent({ type: 'settings' }) },
-                ];
-              }}
-            />
+            {notebookMode ? (
+              <BinderSidebar
+                tree={tree}
+                activePath={activePath}
+                renameRequest={renameRequest}
+                onOpen={openInPlace}
+                onNewPage={newPage}
+                onNewKanban={newKanban}
+                onOpenSettings={() => openContent({ type: 'settings' })}
+              />
+            ) : (
+              <FileTreeView
+                tree={tree}
+                activePath={activePath}
+                renameRequest={renameRequest}
+                caseInsensitive={info.caseInsensitivePaths}
+                onOpen={openInPlace}
+                onOpenInNewTab={openInNewTab}
+                onUndoOperation={() => void undoLatestOperation()}
+                onRedoOperation={() => void redoLatestOperation()}
+                extraItems={(row, selectedPaths) => {
+                  const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
+                  const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
+                  const targetDir = row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath);
+                  return [
+                    ...(row?.kind === 'file' && selectedPaths.length <= 1 ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
+                    {
+                      label: bundleLabel,
+                      run: () =>
+                        bundle(
+                          filesInSelection.length > 1
+                            ? { kind: 'files', paths: filesInSelection }
+                            : row?.kind === 'file'
+                              ? { kind: 'files', paths: [row.path] }
+                              : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
+                        ),
+                    },
+                    { label: 'New Page', run: () => void newPage(targetDir) },
+                    { label: 'New Board', run: () => void newBoard(targetDir) },
+                    { label: 'New Kanban Board', run: () => void newKanban(targetDir) },
+                    { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
+                    { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
+                    { label: 'Settings', run: () => openContent({ type: 'settings' }) },
+                  ];
+                }}
+              />
+            )}
           </div>
-          <RecentOperations
-            onUndone={(op) => void undone(op)}
-            onRedone={(op) => void redone(op)}
-            onShowHistory={(path) => openContent({ type: 'history', path })}
-          />
-          <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
+          {!notebookMode && (
+            <>
+              <RecentOperations
+                onUndone={(op) => void undone(op)}
+                onRedone={(op) => void redone(op)}
+                onShowHistory={(path) => openContent({ type: 'history', path })}
+              />
+              <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
+            </>
+          )}
         </aside>
       )}
       <main className="app-shell__main">
@@ -934,17 +1060,22 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             {notice}
           </div>
         )}
-        {layout && (
-          <PaneLayoutView
-            layout={layout}
-            dispatch={dispatch}
-            tabTitle={(tab) => (tab.content.type === 'file' ? wsBasename(tab.content.path) : titleOf(tab.content))}
-            tabTooltip={(tab) => titleOf(tab.content)}
-            tabMarker={tabMarker}
-            renderPane={renderPane}
-            onDropPath={onDropPath}
-          />
-        )}
+        {layout &&
+          (notebookMode && activePaneNode ? (
+            <section className="app-shell__notebook-pane" data-testid="notebook-pane">
+              {renderPane(activePaneNode, true)}
+            </section>
+          ) : (
+            <PaneLayoutView
+              layout={layout}
+              dispatch={dispatch}
+              tabTitle={(tab) => (tab.content.type === 'file' ? wsBasename(tab.content.path) : titleOf(tab.content))}
+              tabTooltip={(tab) => titleOf(tab.content)}
+              tabMarker={tabMarker}
+              renderPane={renderPane}
+              onDropPath={onDropPath}
+            />
+          ))}
       </main>
       {palette && <CommandPalette mode={palette} registry={registry} files={() => tree.files()} onOpenFile={(p) => openFile(p)} onClose={() => setPalette(null)} />}
       {bundlePrompt && <BundlePrompt {...bundlePrompt} onClose={() => setBundlePrompt(null)} />}

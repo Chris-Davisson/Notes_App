@@ -1,10 +1,10 @@
 # workspace-scanner
 
-> **Owning phase: Phase 1.** Process: main.
+> **Process:** main.
 
 ## Purpose
 
-One startup read of every text file; streams entries to registered consumers.
+Fast directory listing followed by a single startup read of every text file, streaming entries to registered consumers (`history`, `reference-index`, and `text-index`).
 
 ## Contract
 
@@ -12,7 +12,7 @@ One startup read of every text file; streams entries to registered consumers.
 
 ## Notes
 
-Listing (stat only) finishes first and resolves `listed`, which `scanner:getEntries` waits on. File contents are read only when a consumer is registered; history (1b) and reference-index (2a) are registered, so every open reads each text file once. The content pass waits for `contentAfter` (app-shell's first paint, in the app) and reads four files at a time. Symlinks are not followed.
+Listing (stat only) finishes first and resolves `listed`, which `scanner:getEntries` waits on. File contents are read only when consumers are registered; `history`, `reference-index`, and `text-index` all share one startup pass so every text file is read once. The content pass waits for `contentAfter` (`app:workspaceShown`) and reads four files at a time. Symlinks are not followed.
 
 ## Dependencies
 
@@ -24,4 +24,4 @@ access, watcher (`scanner:getEntries` merges its changes), config
 
 ## Tests
 
-`workspace-scanner.test.ts`: ignore globs, each file read once with two consumers, no reads without consumers, text limit and binary entries, change merging. `history.test.ts` checks one read per file with history registered.
+`workspace-scanner.test.ts`: ignore globs, each file read once with multiple consumers, no reads without consumers, text limit and binary entries, change merging. `history.test.ts` checks one read per file with history registered.

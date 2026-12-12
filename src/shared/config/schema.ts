@@ -73,6 +73,8 @@ export const behaviorSchema = z
     canvasCloneOffsetPx: z.number().positive(),
     /** Camera animation duration when stepping between frames in Canvas Presentation Mode. */
     presentationStepMs: ms,
+    /** Default width in CSS px for a new click-anywhere text column on a Notebook `.page`. */
+    pageColumnWidthPx: z.number().positive(),
   })
   .strict();
 

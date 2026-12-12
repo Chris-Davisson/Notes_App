@@ -61,9 +61,21 @@
   overflow: auto;
 }
 
+.rich-card--auto {
+  height: auto;
+  min-height: inherit;
+  overflow: visible;
+}
+
 .rich-card .rich-doc {
   --rich-size: var(--font-size-sm);
   padding: var(--space-2);
+}
+
+.rich-card--auto .rich-doc {
+  --rich-size: var(--font-size-md);
+  min-height: inherit;
+  padding: var(--space-2) var(--space-3);
 }
 
 /* ProseMirror's required base styles. */

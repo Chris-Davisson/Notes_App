@@ -129,6 +129,7 @@ async function registerWorkspace(): Promise<void> {
   webSandbox = sandbox;
   protocol.handle(WEB_SCHEME, (request) => sandbox.handle(request));
   handle('web:mount', (path) => sandbox.mount(path));
+  handle('web:mountInline', (html) => sandbox.mountInline(html));
   handle('web:unmount', (token) => sandbox.unmount(token));
   onSend('web:overlay', (path, text) => sandbox.setOverlay(path, text));
   const shells = createTerminalHost({
@@ -203,7 +204,11 @@ function flushBeforeClose(win: BrowserWindow): void {
 
 function openWindow(): void {
   const defaultTheme = config.tokens.themes[config.tokens.defaultTheme];
-  const win = createMainWindow({ isDev, backgroundColor: String(defaultTheme?.color?.bg ?? 'black') });
+  const win = createMainWindow({
+    isDev,
+    backgroundColor: String(defaultTheme?.color?.bg ?? 'black'),
+    onFormatAction: (action) => emit('app:formatAction', action),
+  });
   setIpcWindow(win);
   const sandbox = webSandbox;
   if (sandbox) {

@@ -1,10 +1,10 @@
 # pane-layout
 
-> **Owning phase: Phase 3.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-The split and tab layout: a pure model of splits, panes and tabs, its view (tab bars, dividers, drag and drop), Zen mode, and the saved session.
+Pure split-pane and tab layout model, view (`PaneLayoutView`), drag-and-drop splits/tabs, Zen mode, and session restore/repair (`docs/VISION.md` Clarification 3).
 
 ## Contract
 
@@ -12,7 +12,7 @@ The split and tab layout: a pure model of splits, panes and tabs, its view (tab 
 
 ## Dependencies
 
-config (`minPaneSizePx`). It renders each pane's content through app-shell's `renderPane` and knows nothing about files or buffers.
+config (`minPaneSizePx`). Renders pane content via `app-shell`'s `renderPane` and knows nothing about files or buffers.
 
 ## Budget rows owned
 
@@ -20,15 +20,15 @@ config (`minPaneSizePx`). It renders each pane's content through app-shell's `re
 
 ## Notes
 
-- `model.ts` is pure: `applyLayout(layout, command, newId)` returns the next layout, or the same object when nothing changed. Splits nest only across directions: splitting a pane in a row to the right adds a sibling to that row.
-- A terminal tab (`{ type: 'terminal', id }`, Phase 7 decision 2) is the same content only with the same id; a split copy of one gets a new id, so it gets its own shell.
-- Search (`{ type: 'search' }`, Phase 6 decision 6) is one tab per pane, like Settings.
-- `replace` puts a tab in another's place (a tree click, Phase 3 decision 1), keeping its position and activating it only if the replaced tab was active.
-- `open` focuses a tab in the target pane that already shows the same content (decision 1), otherwise adds one after the active tab. `retarget` follows a moved file or folder; `closePaths` closes the tabs of deleted files and folders.
-- After any removal, empty panes go and so does a split left with one child; with no tab anywhere, one empty pane stays. When the active pane goes, the pane before it in reading order becomes active. A split or a move makes the receiving pane active.
-- `restoreLayout` checks a saved layout and repairs what it can (bad tabs dropped, empty panes removed, sizes renormalized, a missing active tab or pane chosen). app-shell passes it the view rules, so a file tab whose view its file no longer offers opens in the default view and keeps its id (Phase 8 decision 6). app-shell saves the layout in workspace app state under `pane.layout`.
-- `PaneLayoutView.tsx`: a divider resizes live and commits one `resize` on release, never below `minPaneSizePx`. Tabs drag as `application/x-notes-tab`: onto a tab bar to move, onto a pane's edge band (a quarter of its width or height, `dropEdge`) to split. A tree row dropped on a pane opens there, or in a new split at an edge (`onDropPath`). The pane under the pointer takes focus on pointer down. Middle-click closes a tab.
+- `model.ts` is pure: `applyLayout(layout, command, newId)` returns the next layout or the same reference when unchanged. Splits nest only across directions: splitting a pane horizontally inside a row inserts a sibling in that row.
+- Terminal tabs (`{ type: 'terminal', id }`) match identity by `id`; splitting a terminal tab creates a fresh `id` (and fresh shell).
+- Tool tabs (`search`, `settings`, `deletedFiles`, `brokenReferences`) are deduplicated per pane.
+- `replace` replaces a tab in place (tree single-click), keeping its position and activating only if the replaced tab was active.
+- `open` focuses an existing matching tab in the target pane, or inserts after the active tab. `retarget` follows renamed/moved files and folders; `closePaths` closes tabs under deleted paths.
+- After removals, empty panes and single-child splits collapse while keeping at least one empty pane. When the active pane closes, focus moves to the preceding pane in reading order.
+- `restoreLayout` validates and repairs saved sessions (validates all 8 `ViewMode` values, drops invalid entries, prunes empty panes, renormalizes split sizes, and applies `viewFor` to repair any file tab whose saved view is no longer allowed by `viewRuleFor`, keeping the tab id). `app-shell` persists the layout in workspace app state under `pane.layout`.
+- `PaneLayoutView.tsx`: dividers resize live and commit one `resize` on release, respecting `minPaneSizePx`. Tabs drag via `application/x-notes-tab` onto tab bars to reorder/move or onto a pane edge band (`dropEdge`) to split. Tree rows drop onto a pane or its edge (`onDropPath`). Pointer-down focuses the pane; middle-click closes a tab.
 
 ## Tests
 
-`model.test.ts`: opening and focusing, split right and down, moves between panes, close with collapse, moves and deletes followed, resize, view and Zen (unchanged commands keep identity), restore with repair (a view the file no longer offers included), drop edges, terminal tabs (one per id, a split copy with its own id, restored), replace in place. The view is covered by the `openNote` probe.
+`model.test.ts`: opening/focusing, row/column splits, moving between panes, closing with collapse, retarget/closePaths, resize/setView/Zen, session restore & view repair, drop edges, terminal tab identity/splits/restore, replace in place.

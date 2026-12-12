@@ -91,3 +91,17 @@ export function wsDuplicateName(path: WsPath, taken: (candidate: WsPath) => bool
     if (!taken(candidate)) return candidate;
   }
 }
+
+const UNSAFE_NAME_CHARS = /[<>:"/\\|?*]/;
+const WIN_RESERVED_NAME = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+
+/** True when `name` is a single file or folder name safe on macOS, Linux, and Windows. */
+export function isSafeFileName(name: string): boolean {
+  if (!name || name === '.' || name === '..' || name.endsWith('.') || name.endsWith(' ')) return false;
+  if (UNSAFE_NAME_CHARS.test(name)) return false;
+  for (let i = 0; i < name.length; i++) {
+    if (name.charCodeAt(i) < 32) return false;
+  }
+  const stem = name.split('.')[0] ?? '';
+  return !WIN_RESERVED_NAME.test(stem);
+}

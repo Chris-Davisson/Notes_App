@@ -1,10 +1,10 @@
 # command-palette
 
-> **Owning phase: Phase 3.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-One registry of commands, default hotkeys, and the command and file palettes.
+Central command registry, configurable hotkeys, and fuzzy command/file palettes.
 
 ## Contract
 
@@ -12,7 +12,7 @@ One registry of commands, default hotkeys, and the command and file palettes.
 
 ## Dependencies
 
-config (`keymap` in `config/behavior.json`); commands come from app-shell, pane-layout and theme-engine
+config (`keymap` in `config/behavior.json`); commands registered by `app-shell`, `markdown-view`, `rich-editor`, `pane-layout`, and `theme-engine`
 
 ## Budget rows owned
 
@@ -20,11 +20,11 @@ none
 
 ## Notes
 
-- `registry.ts` (parsing and matching in `src/shared/keymap`, which main also uses for hotkeys pressed in a Live Web page, Phase 5 decision 9): a binding is `Mod`, `Ctrl`, `Alt`, `Shift` and a key, `+`-joined; `Mod` is Cmd on macOS and Ctrl elsewhere. Letters, digits and punctuation match by `event.code`, so `Mod+\` and `Mod+,` work on any layout and with Shift held. `register` returns an unregister function; `dispatch(event)` runs the first enabled command bound to the event and reports whether it did.
-- app-shell dispatches in the capture phase on the window, so hotkeys reach the registry before Monaco or a board sees them. A key pressed in a page frame never reaches the window; main forwards keymap hotkeys from there as `web:key` and app-shell dispatches them too. The app menu leaves out accelerators that would shadow them (Ctrl+W, Ctrl+R).
-- `CommandPalette.tsx`: Mod+Shift+P lists enabled commands with their bindings; Mod+P lists the tree's files. Both rank with `fuzzyScore` (consecutive runs and name matches first) and show at most 50 rows.
-- No remapping UI in Phase 3 (decision 6).
+- `registry.ts` (parsing and matching in `src/shared/keymap`, shared with main for hotkeys pressed inside Live Web / PDF / YouTube frames): bindings join `Mod`, `Ctrl`, `Alt`, `Shift` and a key (`Mod` = Cmd on macOS, Ctrl elsewhere). Letters, digits, and punctuation match by `event.code` so `Mod+\` and `Mod+,` work across keyboard layouts and with Shift held. `register` returns an unregister callback; `dispatch(event)` runs the first enabled matching command.
+- `app-shell` dispatches in the capture phase on `window`, so app hotkeys take priority over Monaco, CodeMirror, terminals, and boards. Main forwards keymap hotkeys from focused iframes via `web:key`. No Windows/Linux app menu accelerators shadow these bindings.
+- `CommandPalette.tsx`: `Mod+Shift+P` lists enabled commands with bindings; `Mod+P` lists workspace files. Both rank via `fuzzyScore` and cap display at 50 rows.
+- `setKeymap(map)` applies runtime hotkey overrides from `settings.keymap` (edited via `SettingsView`).
 
 ## Tests
 
-`registry.test.ts`: run by id and by hotkey with `enabled()`, Mod on macOS, binding parsing, fuzzy scores.
+`registry.test.ts`: dispatch by id and hotkey with `enabled()`, `Mod` on macOS, binding parsing, fuzzy scoring.

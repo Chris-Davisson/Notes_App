@@ -78,6 +78,9 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
     return refs.flatMap((r) => (r.target ? [r.target] : []));
   }, []);
 
+  const mountInlineWeb = useCallback((html: string) => api.invoke('web:mountInline', html), []);
+  const unmountInlineWeb = useCallback((token: string) => api.invoke('web:unmount', token), []);
+
   // A board that cannot be drawn still counts as shown.
   useEffect(() => {
     if (snap.status === 'invalid' || snap.status === 'error') onReady();
@@ -115,6 +118,8 @@ export const WhiteboardView = memo(function WhiteboardView({ path, buffers, work
       colorizeCode={colorizeCode}
       readPreview={readPreview}
       pdfPages={pdfPages}
+      mountInlineWeb={mountInlineWeb}
+      unmountInlineWeb={unmountInlineWeb}
       outgoingTargets={outgoingTargets}
       saveViewport={saveViewport}
       onReady={onReady}

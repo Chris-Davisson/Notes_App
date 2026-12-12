@@ -1,12 +1,14 @@
 import { BrowserWindow, shell } from 'electron';
 import * as path from 'node:path';
+import type { FormatAction } from '../contracts/app';
+import { installContextMenu } from './context-menu';
 import { externalUrl } from './external';
 
 const DEV_SERVER_URL = 'http://localhost:5173';
 
 
 /** The one app window, hardened as in StrataCanvas (VISION §2, §5 process rule 1). */
-export function createMainWindow(options: { isDev: boolean; backgroundColor: string }): BrowserWindow {
+export function createMainWindow(options: { isDev: boolean; backgroundColor: string; onFormatAction?: (action: FormatAction) => void }): BrowserWindow {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
@@ -22,10 +24,12 @@ export function createMainWindow(options: { isDev: boolean; backgroundColor: str
       nodeIntegration: false,
       sandbox: true,
       webSecurity: true,
+      spellcheck: true,
     },
   });
 
   const contents = win.webContents;
+  installContextMenu(contents, (action) => options.onFormatAction?.(action));
   // A single page: nothing navigates the app window or opens a child window.
   // http(s) and mailto links open in the user's browser or mail client (`externalUrl`).
   contents.setWindowOpenHandler(({ url }) => {

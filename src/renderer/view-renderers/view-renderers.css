@@ -726,3 +726,92 @@
   font-size: var(--font-size-xs);
   color: var(--color-text-faint);
 }
+
+/* ---------------------------------------------------------------- formatting bar (FormatToolbar.tsx) */
+
+.format-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--size-toolbar-height);
+  padding: 0 var(--space-3);
+  background: var(--color-surface);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  user-select: none;
+}
+
+.format-bar__style {
+  height: calc(var(--size-toolbar-height) - var(--space-2));
+  padding: 0 var(--space-1);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.format-bar__button {
+  min-width: calc(var(--size-toolbar-height) - var(--space-2));
+  height: calc(var(--size-toolbar-height) - var(--space-2));
+  padding: 0 var(--space-1);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  line-height: 1;
+  color: var(--color-text-muted);
+  background: none;
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.format-bar__button:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.format-bar__button.is-active {
+  color: var(--color-accent-text);
+  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
+}
+
+.format-bar__button--bold {
+  font-weight: var(--font-weight-bold);
+}
+
+.format-bar__button--italic {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.format-bar__button--strike {
+  text-decoration: line-through;
+}
+
+.format-bar__button--mono {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+}
+
+.format-bar__sep {
+  width: var(--size-hairline);
+  height: calc(var(--size-toolbar-height) - var(--space-3));
+  margin: 0 var(--space-1);
+  background: var(--color-border);
+}
+
+.format-bar__link {
+  width: var(--size-toolbar-input);
+  height: calc(var(--size-toolbar-height) - var(--space-2));
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  outline: none;
+}

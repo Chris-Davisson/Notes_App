@@ -11,6 +11,7 @@ import {
 } from '../../../shared/binary-formats';
 import { parseCanvas } from '../../../shared/canvas-format';
 import { fileKindOf } from '../../../shared/file-kind';
+import { extractCardMeta, isObsidianKanbanMarkdown, parseKanban } from '../../../shared/kanban-format';
 import { extensionOf } from '../../../shared/mime';
 import { toWsPath, wsBasename } from '../../../shared/workspace-path';
 import { colorOf } from '../CanvasNode';
@@ -92,8 +93,10 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
         <div className="wb-file__body wb-file__live" data-card-body>
           <iframe className="wb-file__frame" src={`${mediaUrl(board.workspaceId, path, stat.mtimeMs)}#navpanes=0`} title={name} referrerPolicy="no-referrer" data-testid="card-pdf" />
         </div>
-      ) : kind === 'board' ? (
+      ) : kind === 'board' || kind === 'page' ? (
         <SubBoardPreview path={path} mtimeMs={stat.mtimeMs} />
+      ) : kind === 'kanban' ? (
+        <KanbanCardPreview path={path} mtimeMs={stat.mtimeMs} />
       ) : kind === 'diagram' ? (
         <DiagramCardPreview path={path} mtimeMs={stat.mtimeMs} />
       ) : entered && (kind === 'note' || kind === 'text' || kind === 'csv' || kind === 'notebook' || kind === 'data') ? (
@@ -235,6 +238,49 @@ function DiagramCardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }
   );
 }
 
+function KanbanCardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }) {
+  const preview = useCardTextPreview(path, mtimeMs);
+  if (!preview) return <div className="wb-file__body" data-card-body />;
+  if (!preview.ok) {
+    return (
+      <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
+        Kanban Board
+      </div>
+    );
+  }
+  return <KanbanMiniBoard text={preview.text} />;
+}
+
+function KanbanMiniBoard({ text }: { text: string }) {
+  const board = useMemo(() => parseKanban(text), [text]);
+  if (board.lanes.length === 0) {
+    return (
+      <div className="wb-file__body wb-file__body--center wb-file__placeholder" data-card-body>
+        Empty Kanban Board
+      </div>
+    );
+  }
+  return (
+    <div className="wb-file__body wb-file__kanban" data-card-body>
+      {board.lanes.slice(0, 4).map((lane) => (
+        <div key={lane.id} className="wb-file__kanban-lane">
+          <div className="wb-file__kanban-head">
+            <span>{lane.title}</span>
+            <span className="wb-file__kanban-count">{lane.cards.length}</span>
+          </div>
+          <div className="wb-file__kanban-cards">
+            {lane.cards.slice(0, 4).map((c) => (
+              <div key={c.id} className={`wb-file__kanban-card${c.checked ? ' is-done' : ''}`}>
+                {extractCardMeta(c.text).cleanTitle}
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function CsvCardPreview({ path, mtimeMs }: { path: WsPath; mtimeMs: number }) {
   const preview = useCardTextPreview(path, mtimeMs);
   const rows = useMemo(() => {
@@ -280,6 +326,9 @@ function TextPreview({ path, mtimeMs, as }: { path: WsPath; mtimeMs: number; as:
     );
   }
   if (as === 'markdown') {
+    if (isObsidianKanbanMarkdown(preview.text)) {
+      return <KanbanMiniBoard text={preview.text} />;
+    }
     return (
       <div className="wb-file__body rich-doc rich-doc--card" data-card-body>
         {renderMarkdown(preview.text, { boardPath: path, workspaceId, files })}

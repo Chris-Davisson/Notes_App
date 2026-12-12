@@ -85,6 +85,7 @@ export const INVOKE_CHANNELS = {
   'settings:saveTheme': true,
   'settings:deleteTheme': true,
   'web:mount': true,
+  'web:mountInline': true,
   'web:unmount': true,
   'terminal:start': true,
   'terminal:kill': true,
@@ -92,6 +93,7 @@ export const INVOKE_CHANNELS = {
 
 export const EVENT_CHANNELS = {
   'app:flushBeforeClose': true,
+  'app:formatAction': true,
   'access:workspaceChanged': true,
   'scanner:progress': true,
   'watcher:externalChanges': true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WsPathError, toWsPath, wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathFromAbsolute, wsPathKey } from '.';
+import { WsPathError, isSafeFileName, toWsPath, wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathFromAbsolute, wsPathKey } from '.';
 
 describe('toWsPath', () => {
   it.each([
@@ -79,6 +79,21 @@ describe('wsDuplicateName', () => {
     const taken = new Set(['a copy.md']);
     expect(wsDuplicateName('a.md' as never, (p) => taken.has(p))).toBe('a copy 2.md');
     expect(wsDuplicateName('dir/README' as never, () => false)).toBe('dir/README copy');
+  });
+});
+
+describe('isSafeFileName', () => {
+  it('accepts normal names and rejects Windows-unsafe or reserved names', () => {
+    expect(isSafeFileName('Lecture 1.page')).toBe(true);
+    expect(isSafeFileName('My Notes (2026)')).toBe(true);
+    expect(isSafeFileName('')).toBe(false);
+    expect(isSafeFileName('..')).toBe(false);
+    expect(isSafeFileName('a/b')).toBe(false);
+    expect(isSafeFileName('a:b')).toBe(false);
+    expect(isSafeFileName('note.')).toBe(false);
+    expect(isSafeFileName('CON.page')).toBe(false);
+    expect(isSafeFileName('nul')).toBe(false);
+    expect(isSafeFileName('bad\x07name')).toBe(false);
   });
 });
 

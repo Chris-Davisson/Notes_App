@@ -64,6 +64,7 @@ describe('searchable text', () => {
   it('takes a board\'s cards, labels and files, and a page\'s visible text', () => {
     const board = JSON.stringify({ nodes: [{ id: 't', type: 'text', text: 'Plan the launch', x: 0, y: 0, width: 1, height: 1 }, { id: 'f', type: 'file', file: 'notes/spec.md', x: 0, y: 0, width: 1, height: 1 }, { id: 'g', type: 'group', label: 'Phase two', x: 0, y: 0, width: 1, height: 1 }], edges: [{ id: 'e', fromNode: 't', toNode: 'f', label: 'depends on' }] });
     expect(searchableText('b.canvas', board).split('\n')).toEqual(['Plan the launch', 'notes/spec.md', 'Phase two', 'depends on']);
+    expect(searchableText('lecture.page', board).split('\n')).toEqual(['Plan the launch', 'notes/spec.md', 'Phase two', 'depends on']);
     const page = searchableText('p.html', '<html><head><style>.x{}</style><script>var hidden=1</script></head><body><h1>Title &amp; more</h1><p>Body&#x21;</p></body></html>');
     expect(page).toContain('Title & more');
     expect(page).toContain('Body!');

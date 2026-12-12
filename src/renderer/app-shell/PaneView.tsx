@@ -1,18 +1,21 @@
-import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
 import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
+import { fileKindOf } from '../../shared/file-kind';
+import { isObsidianKanbanMarkdown } from '../../shared/kanban-format';
 import { ConflictBar } from '../conflict-bar/ConflictBar';
 import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
-import { needsBuffer, VIEW_LABELS, viewRuleFor } from '../view-renderers/rules';
+import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
 import { requestReveal } from '../view-renderers/reveal';
 import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
+import { displayPageTitle } from './binder-model';
 
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
@@ -42,6 +45,8 @@ export interface PaneViewProps {
   onRefreshTree?(): Promise<void>;
   autoSave?: boolean;
   onToggleAutoSave?(): void;
+  /** Calm Notebook/Binder shell mode: hides IDE split/code chrome in the pane header. */
+  notebookMode?: boolean;
 }
 
 /**
@@ -49,7 +54,7 @@ export interface PaneViewProps {
  * switch, undo/redo, save/revert controls, History, and the conflict bar.
  */
 export function PaneView(props: PaneViewProps) {
-  const { pane, active, services, buffers, fatigue, dispatch, autoSave = true } = props;
+  const { pane, active, services, buffers, fatigue, dispatch, autoSave = true, notebookMode = false } = props;
   const tab = activeTab(pane);
   const content = tab?.content;
   const path = content?.type === 'file' ? content.path : null;
@@ -79,18 +84,35 @@ export function PaneView(props: PaneViewProps) {
 
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
+  // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view once per tab+path,
+  // while still letting the user manually switch that tab back to Markdown / Text.
+  const checkedKanbanRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!tab || content?.type !== 'file' || !buffer) return;
+    if (fileKindOf(content.path) !== 'note') return;
+    const key = `${tab.id}:${content.path}`;
+    if (checkedKanbanRef.current.has(key)) return;
+    checkedKanbanRef.current.add(key);
+    if (content.view === 'markdown' && isObsidianKanbanMarkdown(buffer.text)) {
+      dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
+    }
+  }, [tab, content, buffer, pane.id, dispatch]);
+
   const bar = (isCollapsed: boolean) =>
     path &&
     conflict && <ConflictBar path={path} disk={conflict.disk} collapsed={isCollapsed} onResolve={(choice) => void buffers.resolveConflict(path, choice)} onExpand={() => fatigue.expand(path)} />;
 
-  const rule = path ? viewRuleFor(path) : null;
+  const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
+  const visibleViews = notebookMode ? allowedViews.filter((v) => v !== 'code') : allowedViews;
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
   const isDirtyManual = !autoSave && buffer?.state === 'dirty' && path !== null;
+  const headerTitle =
+    !content ? 'No file open' : notebookMode && content.type === 'file' ? displayPageTitle(content.path) : titleOf(content);
   return (
     <>
-      <div className="app-shell__header">
+      <div className={`app-shell__header${notebookMode ? ' is-notebook' : ''}`}>
         <span className="app-shell__title" title={path ?? undefined}>
-          {content ? titleOf(content) : 'No file open'}
+          {headerTitle}
         </span>
         {collapsed && bar(true)}
         {!autoSave && content?.type === 'file' && buffer && buffer.state !== 'readOnly' && (
@@ -153,9 +175,9 @@ export function PaneView(props: PaneViewProps) {
             </button>
           </span>
         )}
-        {content?.type === 'file' && rule && rule.allowed.length > 1 && (
+        {content?.type === 'file' && visibleViews.length > 1 && (
           <span className="app-shell__views" role="group" aria-label="View">
-            {rule.allowed.map((v) => (
+            {visibleViews.map((v) => (
               <button
                 key={v}
                 type="button"
@@ -163,12 +185,12 @@ export function PaneView(props: PaneViewProps) {
                 data-testid={`view-${v}`}
                 onClick={() => switchView(v)}
               >
-                {VIEW_LABELS[v]}
+                {viewLabelFor(content.path, v)}
               </button>
             ))}
           </span>
         )}
-        {content?.type === 'file' && (
+        {!notebookMode && content?.type === 'file' && (
           <button type="button" className="app-shell__link" data-testid="show-history" onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'history', path: content.path } })}>
             History
           </button>
@@ -182,12 +204,27 @@ export function PaneView(props: PaneViewProps) {
             Back to file
           </button>
         )}
-        <button type="button" className="app-shell__icon" title="Split right" aria-label="Split right" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'right' })}>
-          ⇥
-        </button>
-        <button type="button" className="app-shell__icon" title="Split down" aria-label="Split down" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'bottom' })}>
-          ⤓
-        </button>
+        {notebookMode && tab && content && content.type !== 'file' && (
+          <button
+            type="button"
+            className="app-shell__pill"
+            data-testid="notebook-close-tool"
+            title="Close and return to notebook"
+            onClick={() => dispatch({ type: 'close', pane: pane.id, tab: tab.id })}
+          >
+            Done
+          </button>
+        )}
+        {!notebookMode && (
+          <>
+            <button type="button" className="app-shell__icon" title="Split right" aria-label="Split right" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'right' })}>
+              ⇥
+            </button>
+            <button type="button" className="app-shell__icon" title="Split down" aria-label="Split down" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'bottom' })}>
+              ⤓
+            </button>
+          </>
+        )}
         <button type="button" className="app-shell__icon" title="Zen mode" aria-label="Zen mode" onClick={() => dispatch({ type: 'toggleZen' })}>
           ⤢
         </button>
@@ -199,7 +236,7 @@ export function PaneView(props: PaneViewProps) {
         data-ready={waitsForPaint ? String(readyTab === tab?.id) : 'true'}
         data-path={path ?? ''}
       >
-        {!tab && <div className="app-shell__empty">Pick a file from the tree.</div>}
+        {!tab && <div className="app-shell__empty">{notebookMode ? 'Pick a page from your notebook or click + Page.' : 'Pick a file from the tree.'}</div>}
         {tab && content?.type === 'file' && (!needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
           <ViewRenderer
             key={tab.id}

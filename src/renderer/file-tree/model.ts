@@ -33,6 +33,10 @@ export class TreeModel {
     return out;
   }
 
+  allEntries(): FileStat[] {
+    return [...this.entries.values()];
+  }
+
   setEntries(stats: readonly FileStat[]): void {
     this.entries.clear();
     this.children.clear();

@@ -1,9 +1,12 @@
-import { lazy, Suspense, useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import { openExternal, type RichContext } from '../rich-editor/context';
 import { onReveal } from '../view-renderers/reveal';
+import { formatHandlerForAdapter, setActiveFormatHandler } from '../view-renderers/active-format';
+import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolbar';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
+import { markdownAdapter } from './format';
 import { holdMarkdownCommands } from './palette';
 import { MarkdownSurface } from './surface';
 import './markdown-view.css';
@@ -33,6 +36,9 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
   const { buffers } = services;
   const host = useRef<HTMLDivElement>(null);
   const readOnly = buffers.get(path)?.state === 'readOnly';
+  const [format, setFormat] = useState<FormatAdapter | null>(null);
+  /** `.txt` is plain text: no formatting bar. Board cards have no room for one. */
+  const showBar = !card && !/\.txt$/i.test(path);
 
   useEffect(() => {
     const buffer = buffers.get(path);
@@ -46,6 +52,9 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       openExternal,
     };
     const undoListeners = new Set<() => void>();
+    const formatListeners = new Set<() => void>();
+    let adapter: FormatAdapter | null = null;
+    let releaseFormat: (() => void) | null = null;
     const surface = new MarkdownSurface({
       parent: host.current,
       text: buffer.text,
@@ -55,8 +64,22 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       autoFocus: false,
       ctx,
       onText: (text) => buffers.edit(path, text, 'user'),
-      onUpdate: () => undoListeners.forEach((fn) => fn()),
+      onFocus: () => {
+        if (adapter) {
+          releaseFormat?.();
+          releaseFormat = setActiveFormatHandler(formatHandlerForAdapter(adapter), host.current);
+        }
+      },
+      onUpdate: () => {
+        undoListeners.forEach((fn) => fn());
+        formatListeners.forEach((fn) => fn());
+      },
     });
+    if (!/\.txt$/i.test(path)) {
+      adapter = markdownAdapter(surface, formatListeners);
+      if (showBar) setFormat(adapter);
+      releaseFormat = setActiveFormatHandler(formatHandlerForAdapter(adapter), host.current);
+    }
     performance.mark('markdown:mounted');
     if (autoFocus) surface.focus();
     const place = viewKey ? places.get(viewKey) : undefined;
@@ -83,8 +106,10 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       if (viewKey) places.set(viewKey, surface.place());
       releaseUndoRedo();
       unsubscribe();
+      releaseFormat?.();
       stopReveal();
       releaseCommands();
+      setFormat(null);
       surface.destroy();
     };
     // One editor per path and tab; the props it reads are stable for a tab.
@@ -99,6 +124,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
   }
   return (
     <div className={`md-view${card ? ' md-view--card' : ''}`} data-testid="markdown-view">
+      {showBar && format && <FormatToolbar adapter={format} />}
       <div ref={host} className="md-view__host" />
     </div>
   );

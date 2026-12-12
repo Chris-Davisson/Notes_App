@@ -103,6 +103,7 @@ export class SettingsStore {
     const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
     const sidebarWidth = typeof v.sidebarWidth === 'number' && Number.isFinite(v.sidebarWidth) ? Math.round(Math.min(Math.max(v.sidebarWidth, narrowest), widest)) : null;
     const autoSave = v.autoSave === false ? false : undefined;
+    const shellMode = v.shellMode === 'notebook' ? ('notebook' as const) : undefined;
     const rawKeymap = typeof v.keymap === 'object' && v.keymap !== null ? (v.keymap as Record<string, unknown>) : null;
     const keymap: Record<string, string> = {};
     if (rawKeymap) {
@@ -117,6 +118,7 @@ export class SettingsStore {
       typography: { uiFont: font(t.uiFont), monoFont: font(t.monoFont), scale },
       sidebarWidth,
       ...(autoSave === false ? { autoSave: false } : {}),
+      ...(shellMode ? { shellMode } : {}),
       ...(Object.keys(keymap).length > 0 ? { keymap } : {}),
     };
   }

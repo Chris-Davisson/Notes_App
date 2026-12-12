@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, sep } from 'node:path';
 import type { WsPath, WsPathKey } from '../../contracts/paths';
-import { parseWebUrl, WEB_PAGE_CSP, webPageUrl, type WebMount } from '../../contracts/web-sandbox';
+import { parseWebUrl, WEB_INLINE_CSP, WEB_PAGE_CSP, webPageUrl, type WebMount } from '../../contracts/web-sandbox';
 import { fileKindOf } from '../../shared/file-kind';
 import { extensionOf, WEB_BINARY_TYPES, WEB_TEXT_TYPES } from '../../shared/mime';
 import { decode } from '../../shared/text-codec';
@@ -34,6 +34,8 @@ export interface WebSandboxDeps {
 
 export interface WebSandbox {
   mount(path: WsPath): Promise<WebMount>;
+  /** Mounts a self-contained inline HTML document (no disk/workspace scope, strict offline CSP). */
+  mountInline(html: string): WebMount;
   unmount(token: string): void;
   /** Revokes every token and drops every overlay (workspace closed or changed). */
   clear(): void;
@@ -73,6 +75,7 @@ const MISSING = 'missing';
 
 export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
   const scopes = new Map<string, Scope>();
+  const inlineScopes = new Map<string, { workspaceId: string | null; bytes: Uint8Array }>();
   const overlays = new Map<WsPathKey, string>();
   const stale = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -145,21 +148,32 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       return { token, url: webPageUrl(token, [wsBasename(entry)]) };
     },
 
+    mountInline(html) {
+      if (typeof html !== 'string') throw new Error('Inline web content must be a string');
+      const bytes = new TextEncoder().encode(html);
+      if (bytes.byteLength > deps.textSizeLimitBytes) throw new Error('Inline web content exceeds size limit');
+      const token = randomBytes(16).toString('hex');
+      inlineScopes.set(token, { workspaceId: deps.workspaceId(), bytes });
+      return { token, url: webPageUrl(token, ['index.html']) };
+    },
+
     unmount(token) {
       scopes.delete(token);
+      inlineScopes.delete(token);
       stale.delete(token);
       if (scopes.size === 0) overlays.clear();
     },
 
     clear() {
       scopes.clear();
+      inlineScopes.clear();
       overlays.clear();
       stale.clear();
       if (timer) clearTimeout(timer);
       timer = null;
     },
 
-    isLive: (token) => scopes.has(token),
+    isLive: (token) => scopes.has(token) || inlineScopes.has(token),
 
     setOverlay(path, text) {
       if (scopes.size === 0) return;
@@ -183,6 +197,21 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       if (request.method !== 'GET' && request.method !== 'HEAD') return deny(405, 'Method not allowed');
       const parsed = parseWebUrl(request.url);
       if (!parsed) return deny(400, 'Bad request');
+      const inline = inlineScopes.get(parsed.token);
+      if (inline) {
+        if (inline.workspaceId !== deps.workspaceId()) return deny(403, 'Forbidden');
+        if (parsed.segments.length !== 1 || parsed.segments[0] !== 'index.html') return deny(403, 'Forbidden');
+        return new Response(request.method === 'HEAD' ? null : inline.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': WEB_INLINE_CSP,
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+            'Content-Length': String(inline.bytes.byteLength),
+          },
+        });
+      }
       const scope = scopes.get(parsed.token);
       if (!scope || scope.workspaceId !== deps.workspaceId()) return deny(403, 'Forbidden');
       const { segments } = parsed;

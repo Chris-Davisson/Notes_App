@@ -1,14 +1,14 @@
 # code-view
 
-> **Owning phase: Phase 1.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-Monaco editor bound to one buffer.
+Monaco editor bound to one buffer. Sole view for `.txt` and code files; raw `Text` view on `.md` notes; raw `Code` view on `.html`, `.canvas`, `.page`, `.kanban`, and text-backed Data/Media files; also mounted for entered code cards on boards.
 
 ## Contract
 
-[`src/contracts/views.ts`](../../contracts/views.ts) (CodeViewProps)
+[`src/contracts/views.ts`](../../contracts/views.ts) (`CodeViewProps`)
 
 ## Dependencies
 
@@ -20,13 +20,12 @@ buffer-store
 
 ## Notes
 
-- `viewKey` (the tab id, or the card) keys the saved view state, so two editors on one file keep their own scroll and selection; it survives switching tabs.
-- An editor follows edits made in another view of the same buffer (another tab, a board's text, a CSV table's source) through buffer-store `changed` events, applied like a reload so they are not taken as user edits.
-- `monaco.ts` was written fresh, not ported; compared with StrataCanvas `src/monacoSetup.ts` on 2026-12-04, which loads every language worker and a hard-coded theme, so nothing was taken (Phase 1 doc, StrataCanvas comparison).
-- `monaco.ts` defines the Monaco theme from the computed token colors and reads fonts from `--font-mono` and the font-size tokens (`editorOptions()`); a `MutationObserver` on the root's `style` and `data-theme` redefines the theme and updates every open editor when theme-engine changes them.
-- A search result's line arrives through `onReveal` (view-renderers `reveal.ts`): the caret moves there and the line is centred.
-- Entered code cards on a board mount the same view with `autoFocus` (whiteboard-view `renderCardEditor`); leaving the card disposes the editor.
-- `colorizeLines(text, path)` in `monaco.ts` colours a board code card's text with `monaco.editor.colorize` in the same theme, one HTML string per line, cached by theme version, language and text (Phase 5 decision 32).
+- `viewKey` (the tab id, or card) keys the saved view state, so two editors on one file keep their own scroll and selection across tab switches.
+- An editor follows edits made in another view of the same buffer (another tab, a board's text, a CSV spreadsheet's source) through `buffer-store` `changed` events, applied like a reload so they are not taken as user edits.
+- `monaco.ts` loads only the Monaco editor core and syntax highlighting (no heavy language-server workers) and derives its theme from the computed token colors and `--font-mono` / font-size tokens (`editorOptions()`); a `MutationObserver` on the root's `style` and `data-theme` redefines the theme and updates every open editor when `theme-engine` changes them.
+- A search result's line arrives through `onReveal` (`view-renderers/reveal.ts`): the caret moves there and the line is centered.
+- Entered code cards on a board mount the same view with `autoFocus` (`whiteboard-view` `renderCardEditor`); leaving the card disposes the editor.
+- `colorizeLines(text, path)` in `monaco.ts` colors a board code card's preview with `monaco.editor.colorize` in the active Code view theme, one HTML string per line, cached by theme version, language, and text.
 
 ## Tests
 

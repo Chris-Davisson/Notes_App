@@ -1,44 +1,41 @@
 # app-shell
 
-> **Owning phase: Phase 1; pane shell Phase 3.** Process: renderer.
+> **Process:** renderer.
 
 ## Purpose
 
-Composition root: the tree, pane-layout, the command registry and the theme engine. Owns which tab shows what and which buffers are open.
+Composition root: workspace file tree / Notebook Binder sidebar, split-pane layout (`pane-layout`), view renderers, commands, native formatting dispatch, and dialogs.
 
 ## Contract
 
-[`src/contracts/pane-layout.ts`](../../contracts/pane-layout.ts) (TabContent), [`src/contracts/view-renderers.ts`](../../contracts/view-renderers.ts) (ViewServices)
+Top-level UI shell; composes all renderer contracts and [`src/contracts/app.ts`](../../contracts/app.ts).
 
 ## Dependencies
 
-file-tree, pane-layout, view-renderers, command-palette, theme-engine, buffer-store, conflict-bar, history-view, broken-references, search-view, links-panel, context-bundler (through IPC)
+file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, rich-editor, whiteboard-view, command-palette, theme-engine, conflict-bar, history-view, broken-references, search-view, links-panel, terminal-view, config
 
 ## Budget rows owned
 
-`coldStart` — values in `config/budgets.json`.
+`coldStart`, `openNote` — values in `config/budgets.json`.
 
 ## Notes
 
-- **Opening** (Phase 3 decision 1): a tree click shows the file in its default view in the active pane's active tab (never a terminal's), or focuses that pane's tab already showing it; a double-click or *Open in New Tab* adds a tab, and a double-click first undoes its first click's replace (`treeDoubleClickMs`). A tree row dropped on a pane opens there or splits at the edge. Tool views (History, Deleted Files, Broken References, Settings, Search) open as tabs (decision 3).
-- **Buffers** (decision 2): `tab-holds.ts` holds a tab's buffer (`buffer-store` `hold`) from the tab's first activation until it closes or follows a rename, for views that read text (`needsBuffer`); an entered board card holds its own (`CardEditor.tsx`: the Markdown editor for notes and `.txt` (Phase 8 decision 5), Monaco for code; `TextCardEditor` for a text card, lazy like the views). The buffer closes, after its save, when the last hold goes. A file deleted or moved away closes its tabs (`closePaths`), clean buffers at once and a conflicted one once Accept Disk closes it; a rename in the tree retargets them (`afterMove` with the old path).
-- **Session** (decision 4): the layout is saved under `pane.layout` in workspace app state on every change (a Phase 2 `pane.lastPath` opens as one tab). At start only each pane's active tab loads; its buffer and view chunk load alongside the tree, without waiting for it, so Monaco builds its editor while main is still listing the workspace. Other tabs load when selected.
-- Sends `app:workspaceShown` once the tree is loaded and every restored active text tab has painted (or at once when there is none), which releases main's open-time background pass.
-- **Panes** (`PaneView.tsx`): the header has the title, the collapsed conflict indicator, the state label, the view switch (the modes `viewRuleFor` allows), History or Back to file, Split right, Split down and Zen. The conflict bar sits under the header, per pane. Zen hides the sidebar and shows only the active pane.
-- **Sidebar width**: dragging the sidebar's right edge resizes it live (`--app-sidebar-width` on the shell, `clampSidebarWidth` in `sidebar-width.ts`: within `sidebarWidthRange`, the main area keeping `minPaneSizePx`) and saves the width to app settings on release (`sidebarWidth`, theme-engine's contract); a double-click resets it to the token.
-- **Terminals** (Phase 7): the `>_` button at the top left of the sidebar and New Terminal (`newTerminal`, Ctrl+`) open a terminal tab with a fresh id. app-shell owns the terminal sessions (terminal-view's `sessions.ts`), marks the ones a restored session holds, and passes every layout's terminal ids to `retain`, so a closed tab's shell dies.
-- **Commands**: app-shell registers open file, command palette, split right and down, close tab, next and previous tab, focus pane 1–4, toggle view, toggle Zen, switch theme, open settings, Deleted Files, Broken References, History, Search Workspace and Copy Context Bundle, and dispatches hotkeys in the capture phase on the window, and those main forwards from a Live Web page (`web:key`).
-- Wires buffer-store's `beforeConflict` and `beforeDiscard` to `history:recordLocalUnsaved`, and feeds every `conflict` event to the conflict-bar fatigue model.
-- Restore runs `ops:restore`, then refreshes the tree and the buffer and opens the file.
-- Recent Operations at the bottom of the sidebar (shown once there is one): Undo per entry; `changedSince` lists the changed files (each opens its History) with Undo anyway.
-- Rename and move from the tree first ask `refs:planMove`, then show *Update N links in M files* with HTML links listed and skipped files named (`MovePrompt.tsx`). Choices: Update links (default), Don't update, Cancel, plus *Always update links in this workspace*, saved in app state and also switchable in Settings. With nothing to rewrite, or the setting on, the move runs without asking. Rewritten buffers are refreshed afterwards.
-- A move matched outside the app (`refs:movedOutside`) shows a toast with the rewrite's label and Undo.
-- Broken References repairs run `ops:repairReference` and refresh the source's buffer.
-- **Copy Context Bundle** (Phase 6 decisions 10, 11): from the palette (the active file; not a board, which bundles its selection), the tree's context menu (a file, a folder, or the workspace from empty space) and a board's Bundle button (`ViewServices.bundle`). app-shell sends the scope with the text of every buffer with unsaved edits to `bundle:build` and shows `BundlePrompt.tsx`: the files, their sizes and roles, anything left out, and the token estimate; Copy sends the text to `bundle:copy`.
-- The sidebar ends with the Links section (links-panel) for the active tab's file.
-- Boards get their file view (`WhiteboardFiles`) from the tree, `createNote` (Extract to Note File) creates the file and refreshes the tree, and `renderCardEditor` mounts Code/Raw in an entered code card (decision 8). The tree menu's New Board writes an empty board (`Untitled.canvas`, deduplicated) and opens it.
-- Reattach History: on a workspace change, `access:listReattachCandidates`; if any, a prompt in the sidebar calls `access:reattach`, which reopens the folder under the old id.
+- **Opening:** a tree click replaces the active pane's active tab (never a terminal tab or dirty file in Manual Save) or focuses an existing tab showing that file; a double-click or *Open in New Tab* opens a dedicated tab, undoing the first click's replace within `treeDoubleClickMs`. Dropping a tree row onto a pane opens there or splits at the edge. Tool views (History, Deleted Files, Broken References, Settings, Search) open as tabs.
+- **Buffers:** `tab-holds.ts` holds a tab's buffer (`buffer-store` `hold`) from first activation until close or rename for views that read text (`needsBuffer`). An entered board card holds its own buffer (`CardEditor.tsx`: Markdown editor for notes and `.txt`, Monaco for code; `TextCardEditor` for inline text cards). Buffers close after flushing saves when the last hold releases. Deleted files close clean tabs immediately (conflicted buffers wait for Accept Disk); renames retarget tabs (`afterMove`).
+- **Session:** layout persists under `pane.layout` in workspace app state (falling back to legacy `pane.lastPath` if absent). At startup only each pane's active tab loads alongside the tree so editors initialize while main lists the workspace; inactive tabs load on activation.
+- Sends `app:workspaceShown` once the tree loads and restored active text tabs paint, releasing main's open-time background pass.
+- **Panes** (`PaneView.tsx`): header displays title (extensionless in Notebook mode), collapsed conflict indicator, `Manual` save pill + `Save`/`Revert` controls when `autoSave` is off, buffer state label, per-tab Undo/Redo buttons (`undo-redo.ts`), view switcher (`allowedViewsFor` with labels from `viewLabelFor`, omitting `code` in Notebook mode), History / Back to file, a **Done** button in Notebook mode to close non-file tool views, Split right/down (Workspace mode), and Zen mode. Opening an Obsidian `.md` file with `kanban-plugin:` YAML frontmatter auto-switches to `kanban` view once per tab+path.
+- **Sidebar header & width:** workspace label, **Notebook / Workspace** shell-mode toggle, persistent `⚙` **Settings** button (both modes), `Open…`, and `>_` (New Terminal, Workspace mode). Dragging the right edge resizes live (`clampSidebarWidth` within `sidebarWidthRange`, reserving `minPaneSizePx` for main) and persists `sidebarWidth` on release; double-click resets to the token.
+- **Terminals:** `>_`, `Ctrl+\`` (`newTerminal`), and the palette open a Terminal tab with a fresh id. `app-shell` owns `TerminalSessions` (`terminal-view/sessions.ts`), marks restored terminals so they wait for Start, and calls `retain` on every layout change so closing a tab kills its shell.
+- **Commands & Native Formatting:** registers workspace, pane, save, undo/redo, view-toggle (`allowedViewsFor`), Zen, theme, settings, search, History, Deleted Files, Broken References, New Page/Board/Kanban, Notebook mode toggle, Copy Context Bundle, and self-host commands (`openSelfSource`, `generateArchitectureCanvas`, `selfRebuildAndReload`), syncing `settings.keymap` overrides into `command-palette`. Window keydown runs in capture phase; `web:key` forwards hotkeys from iframes; `app:formatAction` routes native right-click formatting via `dispatchActiveFormat`.
+- **Manual Save & Close Protection:** syncs `settings.autoSave` into `buffer-store`; closing a tab with dirty unsaved changes in Manual Save prompts before discarding (`unsavedPrompt`) and snapshots discarded drafts via `history:recordLocalUnsaved`.
+- **Conflict & History wiring:** `beforeConflict` and `beforeDiscard` record `local-unsaved` in History; conflict events feed `conflict-bar`'s fatigue model. Restore runs `ops:restore`, refreshes tree and buffer, and opens the file. Recent Operations lists undoable workspace operations; moves prompt `MovePrompt.tsx` (unless `refs.autoUpdateLinks` is enabled) and refresh rewritten buffers; outside moves (`refs:movedOutside`) show an Undo toast; Broken Reference repairs run `ops:repairReference`.
+- **Inline file rename (`renameFile`):** validates filenames with `isSafeFileName`, flushes dirty buffers, and renames through `operation-stack` so tabs and references follow.
+- **Copy Context Bundle:** bundles files, folders, or board selections (including unsaved buffer edits) via `bundle:build` and copies via `bundle:copy` from `BundlePrompt.tsx`.
+- **Boards, Pages & Kanban creation:** wires `WhiteboardFiles`, `createNote`, and `renderCardEditor`. **New Page** creates `Untitled.page` and focuses its inline title (`requestTitleFocus`); **New Kanban Board** creates `Untitled.kanban` (`EMPTY_KANBAN`) and focuses its title; **New Board** creates `Untitled.canvas` and triggers sidebar inline rename (`renameRequest`).
+- **Notebook / Binder mode** (`BinderSidebar.tsx`, `binder-model.ts`): maps top-level folders to Sections and files to an extensionless Page list (with optional `Files (N)` asset filter for dragging embeds onto pages), full right-click menus, and one focused pane while preserving the underlying split layout.
+- **Reattach History:** prompts via `ReattachPrompt` when a moved workspace matches an orphaned history record (`access:listReattachCandidates` / `access:reattach`).
 
 ## Tests
 
-Covered by the `coldStart`, `openNote`, `externalChangeVisible` and `enterCardMonaco` probes through its `tree-ready` and `pane-ready` test ids; `tab-holds` through buffer-store's hold test and the pane model's tests; `sidebar-width.test.ts` for the clamp.
+`sidebar-width.test.ts` (width clamping), `binder-model.test.ts` (sections, pages, assets, sorting). Shell flows are also exercised by `scripts/bench/probes/`.
