@@ -43,6 +43,7 @@ import {
 import { resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
 import { onReveal, takeTitleFocus } from './reveal';
+import { revealTaskSource } from './task-source';
 import { useBufferUndoRedo } from './undo-redo';
 import './kanban-view.css';
 
@@ -408,7 +409,10 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
       }
       if (kind === 'md') {
         const resolved = resolveLinkTarget(path, target);
-        if (resolved) services.open(resolved);
+        if (resolved) {
+          revealTaskSource(resolved, target);
+          services.open(resolved);
+        }
         return;
       }
       const raw = target.split('#', 1)[0]!.trim().replace(/^\/+/, '');

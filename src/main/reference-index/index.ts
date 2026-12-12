@@ -6,6 +6,7 @@ import type { FileChange } from '../../contracts/watcher';
 import type { ScanConsumer, ScannedEntry } from '../../contracts/workspace-scanner';
 import type { MutationHooks } from '../../contracts/write-path';
 import { parseCanvas } from '../../shared/canvas-format';
+import { isTaskBoard } from '../../shared/kanban-format/tasks';
 import { linkText, resolveCanvasTarget, resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
 import type { Relocate, RewriteResult } from '../../shared/references/rewrite';
 import { scanHtml, scanMarkdown, sourceType, type SourceType } from '../../shared/references/scan';
@@ -75,6 +76,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
   const key = (path: WsPath): WsPathKey => wsPathKey(path, ci);
 
   const files = new Map<WsPathKey, FileInfo>();
+  const taskBoards = new Map<WsPathKey, WsPath>();
   const names = new Map<string, Set<WsPathKey>>();
   const sources = new Map<WsPathKey, { path: WsPath; refs: StoredRef[] }>();
   const byTarget = new Map<WsPathKey, Set<StoredRef>>();
@@ -99,6 +101,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
   }
 
   function removeFile(k: WsPathKey) {
+    taskBoards.delete(k);
     const info = files.get(k);
     if (!info) return;
     files.delete(k);
@@ -137,6 +140,8 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
 
   /** References in one file's text, by its extension. */
   function extract(path: WsPath, text: string): StoredRef[] {
+    if (isTaskBoard(path, text)) taskBoards.set(key(path), path);
+    else taskBoards.delete(key(path));
     const type = sourceType(path);
     if (type === 'canvas') {
       const parsed = parseCanvas(text);
@@ -231,6 +236,10 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
     const hash = await contentHash(absolute, s.size, bytes).catch(() => null);
     addFile({ path, dir: false, size: s.size, hash });
     if (sourceType(path) && body !== undefined) setSource(path, extract(path, body));
+    else {
+      taskBoards.delete(k);
+      removeSource(k);
+    }
     if (externalCreates.delete(k) && hash && s.size > options.tombstoneMinBytes) moves.create(path, hash);
   }
 
@@ -439,6 +448,11 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
     applyChanges,
     /** Resolves after the scan and every pending re-read. */
     settled,
+
+    async taskBoards(): Promise<WsPath[]> {
+      await settled();
+      return [...taskBoards.values()].sort((a, b) => a.localeCompare(b));
+    },
 
     async incoming(path: WsPath): Promise<Reference[]> {
       await settled();

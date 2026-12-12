@@ -36,7 +36,11 @@
 .app-shell__header {
   display: flex;
   align-items: center;
-  height: var(--size-header-height);
+  min-height: var(--size-header-height);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
   padding: 0 var(--space-3);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
@@ -319,6 +323,7 @@
 
 .app-shell__toast {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
@@ -330,6 +335,7 @@
 
 .app-shell__toast span {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .app-shell__views {
@@ -408,25 +414,8 @@
   pointer-events: none;
 }
 
-.bundle-prompt__files {
-  padding-left: 0;
-  list-style: none;
-}
-
-.bundle-prompt__files li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.bundle-prompt__files li > span:first-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.bundle-prompt__error {
-  color: var(--color-danger);
+.app-shell__sidebar[hidden] {
+  display: none;
 }
 
 .recovery-notice {

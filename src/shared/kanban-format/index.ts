@@ -290,11 +290,17 @@ export function serializeKanban(board: KanbanBoard): string {
     else append(original.heading.replace(/^(##[ \t]+).*?(?=[ \t]*(?:\r?\n)?$)/, (_, prefix: string) => prefix + title));
     if (lane?.complete && !original?.complete) append(`**Complete**${eol}`);
     let index = 0;
+    // Existing cards fill the original card slots in order. A new card is written
+    // just before the card that follows it, so prepending keeps the lane's spacing.
+    const isNew = (card: KanbanCard) => !source?.cards.has(card.id);
     for (const part of original?.parts ?? []) {
       if (typeof part === 'string') append(part);
       else if ('marker' in part) {
         if (lane?.complete) append(part.marker);
-      } else if (index < cards.length) append(serializeCard(board, cards[index++]!));
+      } else {
+        while (index < cards.length && isNew(cards[index]!)) append(serializeCard(board, cards[index++]!));
+        if (index < cards.length) append(serializeCard(board, cards[index++]!));
+      }
     }
     while (index < cards.length) append(serializeCard(board, cards[index++]!));
   };

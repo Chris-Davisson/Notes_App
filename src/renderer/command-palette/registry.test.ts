@@ -1,9 +1,22 @@
 import { describe, expect, it, vi } from 'vitest';
+import { keymap } from '../../../config/behavior.json';
 import { createCommandRegistry, fuzzyScore, parseBinding } from './registry';
 
 const key = (init: Partial<KeyboardEvent>) => ({ ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, key: '', code: '', ...init }) as KeyboardEvent;
 
 describe('command registry', () => {
+  it.each([true, false])('assigns a distinct default shortcut to each command (mac=%s)', (mac) => {
+    const registry = createCommandRegistry(keymap, mac);
+    const run = vi.fn();
+    registry.register(Object.keys(keymap).map((id) => ({ id, title: id, run: () => run(id) })));
+    for (const [id, text] of Object.entries(keymap)) {
+      const b = parseBinding(text)!;
+      const event = key({ code: b.code ?? '', key: b.key ?? '', ctrlKey: b.ctrl || (!mac && b.mod), metaKey: mac && b.mod, altKey: b.alt, shiftKey: b.shift });
+      expect(registry.dispatch(event), text).toBe(true);
+      expect(run).toHaveBeenLastCalledWith(id);
+    }
+  });
+
   it('runs registered commands by id and by hotkey, honouring enabled()', () => {
     const r = createCommandRegistry({ split: 'Mod+\\', down: 'Mod+Shift+\\', zen: 'Mod+Alt+Z', next: 'Ctrl+Tab' }, false);
     const split = vi.fn();

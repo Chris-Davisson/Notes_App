@@ -3,6 +3,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import { openExternal, type RichContext } from '../rich-editor/context';
 import { onReveal } from '../view-renderers/reveal';
+import { registerTaskSource } from '../view-renderers/task-source';
 import { formatHandlerForAdapter, setActiveFormatHandler } from '../view-renderers/active-format';
 import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolbar';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
@@ -96,6 +97,12 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       },
     });
     const stopReveal = onReveal(path, (line) => surface.revealLine(line));
+    const stopTask = viewKey && !card ? registerTaskSource(viewKey, () => {
+      const { doc, selection } = surface.view.state;
+      const { from, to, empty } = selection.main;
+      const line = doc.lineAt(from);
+      return { path, anchor: { kind: 'line', line: line.number }, excerpt: empty ? line.text : doc.sliceString(from, to) };
+    }) : undefined;
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') surface.setText(event.newContent);
       // Another view of the same buffer edited it (a second pane, a board): this one follows, keeping its place.
@@ -108,6 +115,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       unsubscribe();
       releaseFormat?.();
       stopReveal();
+      stopTask?.();
       releaseCommands();
       setFormat(null);
       surface.destroy();

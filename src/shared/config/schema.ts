@@ -18,6 +18,8 @@ export const behaviorSchema = z
     renameRetryBackoffMs: ms,
     conflictFatigueCount: count,
     conflictFatigueWindowMs: ms,
+    externalReviewLimit: count,
+    externalReviewGroupMs: ms,
     conflictQuietMs: ms,
     historySessionIdleMs: ms,
     historySessionIntervalMs: ms,

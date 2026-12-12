@@ -30,6 +30,7 @@ import { createCanvasDocument } from '../canvas-document';
 import { api } from '../ipc';
 import { setActiveFormatHandler } from '../view-renderers/active-format';
 import { onReveal, takeTitleFocus } from '../view-renderers/reveal';
+import { registerTaskSource } from '../view-renderers/task-source';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { colorOf } from './CanvasNode';
 import { FileCard } from './cards/FileCard';
@@ -292,6 +293,7 @@ export const NotebookPageView = memo(function NotebookPageView({
     <NotebookPaper
       key={path}
       tabKey={tabKey}
+      viewKey={viewKey ?? tabKey}
       doc={doc}
       nodes={snap.data.nodes}
       readOnly={snap.readOnly}
@@ -315,6 +317,7 @@ export const NotebookPageView = memo(function NotebookPageView({
 
 interface NotebookPaperProps {
   tabKey: string;
+  viewKey: string;
   doc: CanvasDocument;
   nodes: readonly CanvasNode[];
   readOnly: boolean;
@@ -366,6 +369,15 @@ function NotebookPaper(props: NotebookPaperProps) {
   const [activeTextId, setActiveTextId] = useState<string | null>(null);
   const [activeFloorHeight, setActiveFloorHeight] = useState<number>(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  useLayoutEffect(() => registerTaskSource(props.viewKey, () => {
+    const node = savedNodes.find((n) => n.id === (activeTextId ?? selectedId));
+    if (!node || node.type !== 'text') return { path, anchor: { kind: 'page' }, excerpt: '' };
+    const editor = itemEls.current.get(node.id)?.querySelector('textarea');
+    const excerpt = editor && editor.selectionEnd > editor.selectionStart
+      ? editor.value.slice(editor.selectionStart, editor.selectionEnd)
+      : node.text;
+    return { path, anchor: { kind: 'node', id: node.id }, excerpt };
+  }), [props.viewKey, path, savedNodes, activeTextId, selectedId]);
   const [missingResult, setMissingResult] = useState(false);
   useEffect(() => onReveal(path, (_, { target }) => {
     if (!target) return;

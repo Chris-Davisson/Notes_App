@@ -5,6 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
+import { testBundle } from './bundle.mjs';
+import { testChanges } from './changes.mjs';
+import { testTasks } from './tasks.mjs';
 
 const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-desktop-'));
 const profile = join(root, 'profile');
@@ -164,7 +167,12 @@ async function regression(app) {
     await failure.getByText('Retry').click();
     await failure.waitFor({ state: 'hidden' });
     await eventually(async () => assert.equal(await disk('Failure.md'), 'Keep this'));
+    await page.getByRole('alert').getByText('Dismiss', { exact: true }).click();
+    await page.getByRole('button', { name: 'Dismiss confirmation' }).click();
     console.log('OK  Failed save and unavailable History block switching, Save a copy and Retry recover the edit');
+    await testBundle({ app, page, alpha, open, by, autosave, eventually });
+    await testChanges({ page, alpha, by, eventually });
+    await testTasks({ page, alpha, open, by, eventually });
 
     await open('Launch.kanban');
     await by('kanban-card-check').first().click();

@@ -626,12 +626,18 @@ export function createWritePath(options: WritePathOptions) {
       );
     },
 
-    trash(path: WsPath): Promise<MutationResult> {
+    trash(path: WsPath, expectedHash?: string): Promise<MutationResult> {
       return locked([path], () =>
         guard(async () => {
           const absolute = await options.access.resolve(path);
           const s = await fs.lstat(absolute);
+          if (expectedHash !== undefined && (!s.isFile() || digest(await fs.readFile(absolute)) !== expectedHash)) {
+            throw new WriteConflict(toFileStat(path, s));
+          }
           await hooks.beforeDelete(path);
+          if (expectedHash !== undefined && !sameVersion(s, await fs.lstat(absolute))) {
+            throw new WriteConflict(toFileStat(path, s));
+          }
           options.watcher.expectSelfChange({ type: 'absent', path });
           await options.trash(absolute);
           changed([{ type: 'delete', path }]);

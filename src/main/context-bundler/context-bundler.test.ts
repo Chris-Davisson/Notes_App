@@ -96,3 +96,149 @@ describe('context bundles', () => {
     expect(b.text).toContain('Unsaved edits included: `a.md`');
   });
 });
+
+describe('context snapshots and selections', () => {
+  const scope = { kind: 'files' as const, paths: [p('a.md')] };
+
+  it('replaces stale outgoing and incoming links with the same drafts used for the file bodies', async () => {
+    const files = {
+      'a.md': '[old](old.md)', 'old.md': 'sensitive old file', 'new.md': 'new on disk',
+      'incoming.md': '[a](a.md)', 'another.kanban': '## Todo', 'next.md': 'two hops',
+    };
+    const d = deps(files, [['a.md', 'old.md'], ['incoming.md', 'a.md'], ['new.md', 'next.md']]);
+    const unsaved = {
+      'a.md': '[new](./new.md#heading)\n`[old](old.md)`', 'incoming.md': '',
+      'another.kanban': '## Todo\n- [ ] [[a|A]]', 'new.md': 'updated [next](next.md)',
+    };
+    const b = await buildBundle({ scope, unsaved }, d);
+    expect(b.files.map((f) => f.path)).toEqual(['a.md', 'another.kanban', 'new.md']);
+    expect(b.files.every((f) => f.unsaved)).toBe(true);
+    expect(b.text).toContain('- `a.md` → `new.md` (link)');
+    expect(b.text).toContain('- `another.kanban` → `a.md` (link)');
+    expect(b.text).not.toContain('incoming.md');
+    expect(b.text).not.toContain('sensitive old file');
+    expect(b.text).not.toContain('two hops');
+    expect(b.relationships).toBe(2);
+    // Rebuilding without the draft must leave the original on-disk graph intact.
+    expect((await buildBundle({ scope, unsaved: {} }, d)).files.map((f) => f.path)).toEqual(['a.md', 'incoming.md', 'old.md']);
+  });
+
+  it('resolves folder-qualified wikilinks, keeping ambiguous ones unresolved even after exclusions', async () => {
+    const files = { 'a.md': 'a', 'x/test.md': 'x', 'y/test.md': 'y', 'y/new.md': 'new' };
+    const b = await buildBundle({
+      scope, unsaved: { 'a.md': '[[test]] [[y/new#Heading|alias]]' }, exclude: [p('x/test.md')],
+    }, deps(files, []));
+    expect(b.files.map((f) => f.path)).toEqual(['a.md', 'y/new.md']);
+  });
+
+  it('does not read excluded originals or neighbours, and preserves literal text mentioning them', async () => {
+    const files = { 'a.md': '[See](hidden.md)  \r\n\r\n', 'hidden.md': 'secret material', 'skipped.md': 'not selected' };
+    const reads: string[] = [];
+    const d = deps(files, [['a.md', 'hidden.md'], ['skipped.md', 'a.md']], {
+      caseInsensitive: true,
+      read: async (path) => { reads.push(path); return files[path as keyof typeof files]; },
+    });
+    const b = await buildBundle({
+      scope: { kind: 'files', paths: [p('A.md'), p('a.md'), p('skipped.md')] },
+      unsaved: { 'SKIPPED.md': '[a](a.md)' }, exclude: [p('HIDDEN.md'), p('skipped.md')],
+    }, d);
+    expect(reads).toEqual(['a.md']);
+    expect(b.relationships).toBe(0);
+    expect(b.text).toContain(`\n${files['a.md']}\n</file>`);
+    expect(b.text).not.toContain('secret material');
+    expect(b.text).not.toContain('skipped.md');
+    expect(b.leftOut).toEqual([]);
+    expect(b.skipped).toEqual([]);
+  });
+
+  it('includes Markdown links from a selected text card only and uses the live board for edges', async () => {
+    const board = JSON.parse(BOARD);
+    board.nodes[2].text = 'Agenda\n[Rollout](./rollout.md)  \n\n';
+    board.nodes.push({ ...board.nodes[2], id: 'extra', text: '[[unrelated]]' });
+    const d = deps({
+      'notes/work.page': BOARD, 'notes/rollout.md': 'Rollout', 'spec.md': 'SPEC',
+      'unrelated.md': 'excluded text', 'plan.md': 'Plan',
+    }, []);
+    const unsaved = { 'notes/work.page': JSON.stringify(board) };
+    const selection = { kind: 'board' as const, path: p('notes/work.page'), nodeIds: ['t'] };
+    const b = await buildBundle({ scope: selection, unsaved, exclude: [p('spec.md')] }, d);
+    expect(b.files.map((f) => f.path)).toEqual(['notes/rollout.md']);
+    expect(b.relationships).toBe(1);
+    expect(b.text).toContain('Unsaved edits included: `notes/work.page`');
+    expect(b.text).toContain(`\n${board.nodes[2].text}\n</card>`);
+    expect(b.text).not.toContain('spec.md');
+    expect(b.text).not.toContain('unrelated');
+    const only = await buildBundle({ scope: selection, unsaved, includeNeighbours: false }, d);
+    expect(only.files).toEqual([]);
+    expect(only.relationships).toBe(0);
+    expect(only.cards).toBe(1);
+  });
+
+  it('uses the current board file nodes and text links as outgoing and incoming relationships', async () => {
+    const files = { 'boards/main.canvas': BOARD, 'a.md': 'A', 'spec.md': 'Spec', 'other.md': 'Other' };
+    const board = JSON.parse(BOARD);
+    board.nodes = [board.nodes[0], { ...board.nodes[2], text: '[A](../a.md)' }];
+    board.edges = [];
+    const unsaved = { 'boards/main.canvas': JSON.stringify(board) };
+    const d = deps(files, [['boards/main.canvas', 'other.md']]);
+    const starts = await buildBundle({ scope: { kind: 'files', paths: [p('boards/main.canvas')] }, unsaved }, d);
+    expect(starts.files.map((f) => f.path)).toEqual(['boards/main.canvas', 'a.md', 'spec.md']);
+    const incoming = await buildBundle({ scope, unsaved }, d);
+    expect(incoming.files.map((f) => f.path)).toEqual(['a.md']);
+    expect(incoming.text).toContain('`boards/main.canvas` → `a.md` (board card)');
+    const old = await buildBundle({ scope: { kind: 'files', paths: [p('other.md')] }, unsaved }, d);
+    expect(old.relationships).toBe(0);
+  });
+
+  it('omits linked files without querying the index and keeps edges between explicitly selected cards', async () => {
+    const never = async () => { throw new Error('should not query links'); };
+    const d = deps({ 'board.canvas': BOARD, 'spec.md': 'spec', 'plan.md': 'plan', 'outside.md': 'other' },
+      [], { incoming: never, outgoing: never });
+    const b = await buildBundle({
+      scope: { kind: 'board', path: p('board.canvas'), nodeIds: ['a', 'b'] }, unsaved: {}, includeNeighbours: false,
+    }, d);
+    expect(b.files.map((f) => f.path)).toEqual(['spec.md', 'plan.md']);
+    expect(b.relationships).toBe(1);
+    expect(b.text).not.toContain('outside.md');
+    expect(b.text).not.toContain('Open question');
+    expect(b.text).toContain('feeds');
+  });
+
+  it('reports exact UTF-8 bytes for the entire clipboard including Unicode excerpts, labels and delimiters', async () => {
+    const d = deps({ 'a.md': 'café\n', '🌎.md': '🌎'.repeat(600) }, [['a.md', '🌎.md']], { maxBytes: 1301 });
+    const b = await buildBundle({ scope, unsaved: {} }, d);
+    expect(b.bytes).toBe(Buffer.byteLength(b.text, 'utf8'));
+    expect(b.bytes).toBeLessThanOrEqual(1301);
+    expect(b.overBudget).toBe(false);
+    expect(b.files[0]!.bytes).toBe(6);
+    expect(b.files[1]!.cut).toBe(true);
+    expect(b.text).not.toContain('\uFFFD');
+    expect(b.text).toContain('[…cut]');
+    expect(Buffer.from(b.text).toString('utf8')).toBe(b.text);
+  });
+
+  it('preserves Unicode at the title boundary of a selected card', async () => {
+    const board = JSON.parse(BOARD);
+    const title = 'x'.repeat(59) + '🌎';
+    board.nodes[2].text = `${title} More text`;
+    const b = await buildBundle({
+      scope: { kind: 'board', path: p('board.canvas'), nodeIds: ['t'] }, unsaved: {}, includeNeighbours: false,
+    }, deps({ 'board.canvas': JSON.stringify(board) }, []));
+    expect(b.text).toContain(`<card title="${title}">\n${title} More text`);
+    expect(Buffer.from(b.text).toString('utf8')).toBe(b.text);
+  });
+
+  it('distinguishes omitted, excluded and unreadable files when whole starting files exceed the budget', async () => {
+    const d = deps({ 'a.md': 'α'.repeat(100), 'linked.md': 'Large linked file', 'private.md': 'secret' },
+      [['a.md', 'linked.md'], ['private.md', 'a.md']], { maxBytes: 80 });
+    const b = await buildBundle({
+      scope: { kind: 'files', paths: [p('a.md'), p('missing.md')] }, exclude: [p('private.md')], unsaved: {},
+    }, d);
+    expect(b.files.map((f) => f.path)).toEqual(['a.md']);
+    expect(b.skipped).toEqual(['missing.md']);
+    expect(b.leftOut).toEqual(['linked.md']);
+    expect(b.text).not.toContain('private.md');
+    expect(b.overBudget).toBe(true);
+    expect(b.text).toContain('α'.repeat(100));
+  });
+});

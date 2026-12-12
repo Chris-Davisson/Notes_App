@@ -1,5 +1,5 @@
 import type { SourceRange } from './md-bridge';
-import type { OperationSummary } from './operation-stack';
+import type { LinkedTask, OperationSummary } from './operation-stack';
 import type { WsPath } from './paths';
 
 /**
@@ -73,6 +73,8 @@ export interface BoardNeighbour {
 }
 
 export interface ReferenceIndexInvoke {
+  /** Kanban destinations known to the scanner and existing cards linked to this source. */
+  'refs:tasks': { args: [path: WsPath, sessionId: string]; result: { boards: WsPath[]; tasks: LinkedTask[] } };
   /** Every reference whose target is `path`. */
   'refs:incoming': { args: [path: WsPath]; result: Reference[] };
   /** Every reference `path` makes, resolved (Phase 6 decision 7). */

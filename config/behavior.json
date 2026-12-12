@@ -8,6 +8,8 @@
   "renameRetryBackoffMs": 50,
   "conflictFatigueCount": 3,
   "conflictFatigueWindowMs": 60000,
+  "externalReviewLimit": 250,
+  "externalReviewGroupMs": 2000,
   "conflictQuietMs": 30000,
   "historySessionIdleMs": 120000,
   "historySessionIntervalMs": 300000,
@@ -55,6 +57,7 @@
     "newTerminal": "Ctrl+`",
     "searchWorkspace": "Mod+Shift+F",
     "capture": "Mod+Alt+N",
+    "makeTask": "Mod+Alt+K",
     "focusTree": "Mod+Shift+E"
   },
   "webReloadDebounceMs": 100,

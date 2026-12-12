@@ -3,6 +3,7 @@ import type { HistoryEntry } from '../../contracts/history';
 import type { HistoryViewProps } from '../../contracts/views';
 import { editorOptions, languageFor, monaco } from '../code-view/monaco';
 import { api } from '../ipc';
+import { initialVersion } from './external-changes';
 import { entryId, formatSize, formatTime, SOURCE_LABELS } from './labels';
 import './history-view.css';
 
@@ -15,34 +16,52 @@ import './history-view.css';
 export function HistoryView({ path, reviewDraft, onRestore }: HistoryViewProps) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [current, setCurrent] = useState<string | null>(null);
-  const [version, setVersion] = useState<string | null>(null);
+  const [disk, setDisk] = useState<{ text: string; deleted: boolean } | null>(null);
+  const [blob, setBlob] = useState<{ hash: string; text: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const models = useRef<{ original: monaco.editor.ITextModel; modified: monaco.editor.ITextModel } | null>(null);
 
   useEffect(() => {
-    let live = true;
+    let request = 0;
     const load = () => {
-      void api.invoke('history:list', path).then((list) => live && setEntries(list));
-      void api.invoke('fs:readText', path).then((r) => live && setCurrent(r.ok ? r.content.text : ''));
+      const id = ++request;
+      void Promise.all([api.invoke('history:list', path), api.invoke('fs:readText', path)]).then(([list, result]) => {
+        if (id !== request) return;
+        setEntries(list);
+        if (result.ok || result.reason === 'notFound') {
+          setDisk({ text: result.ok ? result.content.text : '', deleted: !result.ok });
+          setError(null);
+        } else {
+          setDisk(null);
+          setError(result.reason === 'binary' ? 'This file has no text preview.' : 'Could not read the current file.');
+        }
+      }).catch(() => {
+        if (id === request) {
+          setDisk(null);
+          setError('Could not load file history.');
+        }
+      });
     };
     load();
     const off = api.on('history:changed', (changed) => changed === path && load());
     return () => {
-      live = false;
+      request++;
       off();
     };
   }, [path]);
 
-  useEffect(() => { if (reviewDraft) setSelectedId(null); }, [reviewDraft]);
-  const draft = reviewDraft ? entries?.find((e) => e.source === 'local-unsaved') : undefined;
-  const selected = entries?.find((e) => entryId(e) === selectedId) ?? draft ?? entries?.[0] ?? null;
+  useEffect(() => { setSelectedId(null); }, [reviewDraft]);
+  const selected = entries?.find((e) => entryId(e) === selectedId) ?? initialVersion(entries ?? [], reviewDraft);
   const selectedHash = selected?.hash ?? null;
+  const version = blob?.hash === selectedHash ? blob.text : undefined;
 
   useEffect(() => {
-    if (!selectedHash) return setVersion(null);
+    if (!selectedHash) return;
     let live = true;
-    void api.invoke('history:readBlob', selectedHash).then((text) => live && setVersion(text));
+    void api.invoke('history:readBlob', selectedHash).catch(() => null).then((text) => {
+      if (live) setBlob({ hash: selectedHash, text });
+    });
     return () => {
       live = false;
     };
@@ -69,9 +88,10 @@ export function HistoryView({ path, reviewDraft, onRestore }: HistoryViewProps) 
   }, [path]);
 
   useEffect(() => models.current?.original.setValue(version ?? ''), [version]);
-  useEffect(() => models.current?.modified.setValue(current ?? ''), [current]);
+  useEffect(() => models.current?.modified.setValue(disk?.text ?? ''), [disk?.text]);
 
-  const same = version !== null && version === current;
+  const same = disk !== null && !disk.deleted && version === disk.text;
+  const caption = selected ? `${SOURCE_LABELS[selected.source]}, ${formatTime(selected.time)} ↔ ${disk?.deleted ? 'deleted from disk' : 'on disk now'}` : 'Select a version';
   return (
     <div className="history-view" data-testid="history-view">
       <ul className="history-view__list" aria-label="Versions">
@@ -95,8 +115,8 @@ export function HistoryView({ path, reviewDraft, onRestore }: HistoryViewProps) 
       </ul>
       <div className="history-view__detail">
         <div className="history-view__bar">
-          <span className="history-view__caption">{selected ? `${SOURCE_LABELS[selected.source]}, ${formatTime(selected.time)} ↔ on disk now` : 'Select a version'}</span>
-          <button type="button" className="history-view__button" disabled={!selected || version === null || same} onClick={() => selected && onRestore(selected)}>
+          <span className="history-view__caption" role="status">{error ?? (version === null ? 'This saved version is unavailable.' : caption)}</span>
+          <button type="button" className="history-view__button" disabled={!selected || !disk || version == null || same} onClick={() => selected && onRestore(selected)}>
             {same ? 'Same as on disk' : 'Restore'}
           </button>
         </div>

@@ -96,6 +96,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `watcherIgnoreGlobs` | `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
 | `renameRetryCount` / `renameRetryBackoffMs` | 5 / 50 ms, doubling | Windows atomic-rename retry |
 | `conflictFatigueCount` / `conflictFatigueWindowMs` | 3 / 60 s | Conflicts on one file within the window collapse the bar to the header indicator |
+| `externalReviewLimit` / `externalReviewGroupMs` | 250 paths / 2 s | Changes keeps the latest external edits per workspace session and groups nearby events |
 | `conflictQuietMs` | 30 s | No external write for this long restores the full bar |
 | `historySessionIdleMs` | 2 min | A gap this long ends an editing session |
 | `historySessionIntervalMs` | 5 min | At most one version per interval inside a session |
@@ -120,7 +121,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Shift+E focus tree | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |
 | `terminalShell` | empty | The terminal's shell; empty: PowerShell on Windows, the login shell elsewhere |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |

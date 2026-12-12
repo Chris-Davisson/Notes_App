@@ -6,10 +6,12 @@ import { api } from '../ipc';
 
 /** Recent Operations (VISION Clarification 8): every workspace operation with Undo and Redo, newest first. */
 export function RecentOperations({
+  allowAction,
   onUndone,
   onRedone,
   onShowHistory,
 }: {
+  allowAction(op: OperationSummary): boolean;
   onUndone(op: OperationSummary): void;
   onRedone?(op: OperationSummary): void;
   onShowHistory(path: WsPath): void;
@@ -30,6 +32,7 @@ export function RecentOperations({
   }, []);
 
   const runAction = async (action: 'undo' | 'redo', op: OperationSummary, force: boolean) => {
+    if (!allowAction(op)) return;
     setError(null);
     setConfirm(null);
     const result = await api.invoke(action === 'undo' ? 'ops:undo' : 'ops:redo', op.id, force);
@@ -77,9 +80,9 @@ export function RecentOperations({
                     </button>
                   ))}
                   <span className="recent-ops__actions">
-                    <button type="button" className="app-shell__link" onClick={() => void runAction(confirm.action, op, true)}>
+                    {op.kind !== 'addTask' && <button type="button" className="app-shell__link" onClick={() => void runAction(confirm.action, op, true)}>
                       {confirm.action === 'undo' ? 'Undo anyway' : 'Redo anyway'}
-                    </button>
+                    </button>}
                     <button type="button" className="app-shell__link" onClick={() => setConfirm(null)}>
                       Cancel
                     </button>

@@ -3,7 +3,7 @@ import type { WorkspaceInfo } from '../../contracts/access';
 import { AUTO_UPDATE_LINKS_KEY, type AppInfo } from '../../contracts/app';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { Bundle, BundleScope } from '../../contracts/context-bundler';
-import type { MoveOptions, OperationSummary } from '../../contracts/operation-stack';
+import type { LinkedTask, MoveOptions, OperationSummary } from '../../contracts/operation-stack';
 import type { Layout, LayoutCommand, PaneNode, SplitEdge, Tab, TabContent } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
 import type { MovedOutside, MovePlan } from '../../contracts/reference-index';
@@ -12,6 +12,7 @@ import type { WhiteboardFiles } from '../../contracts/views';
 import type { Command, CommandRegistry } from '../../contracts/command-palette';
 import { behavior, getConfig } from '../../shared/config';
 import { EMPTY_KANBAN } from '../../shared/kanban-format';
+import { taskBundle } from '../../shared/kanban-format/task-bundle';
 import { isSafeFileName, wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { createBufferStore, type BufferStoreHandle } from '../buffer-store';
 import { CommandPalette, type PaletteMode } from '../command-palette/CommandPalette';
@@ -19,6 +20,7 @@ import { createCommandRegistry } from '../command-palette/registry';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
 import { FileTreeView } from '../file-tree/FileTreeView';
+import { ExternalChanges } from '../history-view/ExternalChanges';
 import { LinksPanel } from '../links-panel/LinksPanel';
 import { api } from '../ipc';
 import { activeTab, applyLayout, emptyLayout, findPane, panesOf, restoreLayout, sameContent } from '../pane-layout/model';
@@ -27,7 +29,8 @@ import { createTerminalSessions } from '../terminal-view/sessions';
 import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
 import { dispatchActiveFormat } from '../view-renderers/active-format';
-import { requestTitleFocus } from '../view-renderers/reveal';
+import { requestReveal, requestTitleFocus } from '../view-renderers/reveal';
+import { canMakeTask, taskSource, type TaskSource } from '../view-renderers/task-source';
 import { allowedViewsFor, needsBuffer, viewRuleFor } from '../view-renderers/rules';
 import { getUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
@@ -35,6 +38,7 @@ import { pendingPageEdits } from '../whiteboard-view/page-draft';
 import { CardEditor, TextCardEditor } from './CardEditor';
 import { BinderSidebar } from './BinderSidebar';
 import { BundlePrompt } from './BundlePrompt';
+import { TaskPrompt } from './TaskPrompt';
 import { MovePrompt } from './MovePrompt';
 import { StartPane, Welcome, WorkspaceActions } from './WorkspaceActions';
 import { PaneView, titleOf } from './PaneView';
@@ -86,6 +90,7 @@ export function AppShell() {
   useEffect(() => {
     if (!registry) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       if (document.body.inert || registry.dispatch(e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -137,7 +142,7 @@ export function AppShell() {
 function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { exit: ReturnType<typeof useWorkspaceExit>; workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
   const [unsavedPrompt, setUnsavedPrompt] = useState<{ path: WsPath; command: LayoutCommand } | null>(null);
-  const [bundlePrompt, setBundlePrompt] = useState<{ label: string; bundle: Bundle | null; error: string | null } | null>(null);
+  const [bundlePrompt, setBundlePrompt] = useState<{ label: string; build(exclude: WsPath[], includeNeighbours?: boolean): Promise<Bundle> } | null>(null);
   const [layout, commitLayout] = useState<Layout | null>(null);
   // The rename itself must always be able to retarget its tab. User opens,
   // replacements and closes can wait for the first edit in the new buffer.
@@ -182,6 +187,14 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const [focusTab, setFocusTab] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [taskPrompt, setTaskPrompt] = useState<TaskSource | null>(null);
+  const [createdTask, setCreatedTask] = useState<{ task: LinkedTask; source: WsPath; excerpt: string; unsaved: boolean; operation: OperationSummary } | null>(null);
+  const preferredBoard = useRef<WsPath | undefined>(undefined);
+  const makeTask = useCallback((tab: Tab) => {
+    const selection = taskSource(tab);
+    if (selection) setTaskPrompt(selection);
+    else setNotice('Select text in an editable note or Page first.');
+  }, []);
   const [outsideMove, setOutsideMove] = useState<MovedOutside | null>(null);
   const [treeReady, setTreeReady] = useState(false);
   const engine = useContext(ThemeContext)!;
@@ -385,6 +398,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     [setLayout],
   );
   const openFile = useCallback((path: WsPath, view?: ViewMode) => openContent(fileTab(path, view)), [openContent]);
+  const openTask = (task: LinkedTask) => {
+    setTaskPrompt(null);
+    requestReveal(task.board, { line: task.line, text: task.raw, ranges: [] });
+    openFile(task.board, 'kanban');
+  };
 
   /*
    * The tree (Phase 3 decision 1): a click puts the file in the active tab, a double-click gives it a tab of its own.
@@ -510,18 +528,17 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const bundle = useCallback(
     (scope: BundleScope) => {
       const label = scope.kind === 'board' ? `${scope.nodeIds.length} ${scope.nodeIds.length === 1 ? 'card' : 'cards'} on ${wsBasename(scope.path)}` : scope.kind === 'folder' ? scope.path || workspace.label : scope.paths.map(wsBasename).join(', ');
-      setBundlePrompt({ label, bundle: null, error: null });
-      const unsaved: Record<string, string> = {};
+      const unsaved: Record<string, string> = Object.create(null);
       for (const p of buffers.unsavedPaths()) {
         const b = buffers.get(p);
         if (b) unsaved[p] = b.text;
       }
-      api.invoke('bundle:build', { scope, unsaved }).then(
-        (built) => setBundlePrompt((s) => (s && s.label === label ? { ...s, bundle: built } : s)),
-        (e: unknown) => setBundlePrompt((s) => (s && s.label === label ? { ...s, error: `Could not build the bundle: ${e instanceof Error ? e.message : String(e)}` } : s)),
-      );
+      setBundlePrompt({
+        label,
+        build: (exclude, includeNeighbours = true) => api.invoke('bundle:build', { scope, unsaved, exclude, includeNeighbours }, workspace.sessionId),
+      });
     },
-    [buffers, workspace.label],
+    [buffers, workspace.label, workspace.sessionId],
   );
 
   const services = useMemo<ViewServices>(() => {
@@ -597,6 +614,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   /** After an undo: retarget moved tabs back, refresh the tree, and refresh touched buffers. */
   const undone = useCallback(
     async (op: OperationSummary) => {
+      setCreatedTask((current) => current?.operation.id === op.id ? null : current);
       if (op.kind === 'move' && op.from && op.touched[0]) {
         commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.touched[0]!, to: op.from! }, newId) : l));
       }
@@ -620,23 +638,29 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     [tree, buffers],
   );
 
+  const allowTaskAction = useCallback((op: OperationSummary) => {
+    if (op.kind !== 'addTask' || !op.touched.some((path) => buffers.unsavedPaths().includes(path))) return true;
+    setNotice('The board has unsaved changes. Review them before undoing or redoing this task.');
+    return false;
+  }, [buffers]);
+
   const undoLatestOperation = useCallback(async () => {
     const list = await api.invoke('ops:list');
     const target = list.find((o) => !o.undone);
-    if (!target) return;
+    if (!target || !allowTaskAction(target)) return;
     const res = await api.invoke('ops:undo', target.id, false);
     if (res.ok) await undone(target);
     else setNotice(res.reason === 'changedSince' ? 'Files changed since that operation — review it in Recent Operations.' : `Undo failed: ${res.message ?? res.reason}`);
-  }, [undone]);
+  }, [undone, allowTaskAction]);
 
   const redoLatestOperation = useCallback(async () => {
     const list = await api.invoke('ops:list');
     const target = list.find((o) => o.undone);
-    if (!target) return;
+    if (!target || !allowTaskAction(target)) return;
     const res = await api.invoke('ops:redo', target.id, false);
     if (res.ok) await redone(target);
     else setNotice(res.reason === 'changedSince' ? 'Files changed since that undo — review it in Recent Operations.' : `Redo failed: ${res.message ?? res.reason}`);
-  }, [redone]);
+  }, [redone, allowTaskAction]);
 
   // A move made outside the app had its references rewritten in main: show it with Undo.
   useEffect(
@@ -800,6 +824,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       { id: 'openSettings', title: 'Open Settings', run: () => openContent({ type: 'settings' }) },
       { id: 'searchWorkspace', title: 'Search Workspace', run: () => openContent({ type: 'search' }) },
       {
+        id: 'makeTask', title: 'Make a Linked Task…',
+        enabled: () => canMakeTask(active().tab),
+        run: () => { const { tab } = active(); if (tab) makeTask(tab); },
+      },
+      {
         id: 'copyContextBundle',
         title: 'Copy Context Bundle',
         // A board is bundled from its selection (the board's Bundle button), not as JSON.
@@ -865,7 +894,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -895,6 +924,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         onRestore={(path, hash) => void restore(path, hash)}
         onRepair={(source, raw, target) => void repair(source, raw, target)}
         onEditDocument={editDocument}
+        onMakeTask={makeTask}
         empty={<StartPane registry={registry} notebook={notebookMode} tree={tree} destination={destination} onOpen={openFile} />}
         draftReview={draftReview}
         workspaceId={workspace.id}
@@ -906,7 +936,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         notebookMode={notebookMode}
       />
     ),
-    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
+    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
   return (
@@ -914,8 +944,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       className={`app-shell${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
       style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
     >
-      {!layout?.zen && (
-        <aside className="app-shell__sidebar" ref={sidebar}>
+        <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
           <div
             className="app-shell__resize"
             role="separator"
@@ -942,6 +971,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             </button>
           </div>
           <WorkspaceActions registry={registry} notebook={notebookMode} destination={destination} />
+          <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />
           <ReattachPrompt workspaceId={workspace.id} />
           <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
             {notebookMode ? (
@@ -996,6 +1026,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           {!notebookMode && (
             <>
               <RecentOperations
+                allowAction={allowTaskAction}
                 onUndone={(op) => void undone(op)}
                 onRedone={(op) => void redone(op)}
                 onShowHistory={(path) => openContent({ type: 'history', path })}
@@ -1004,7 +1035,6 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             </>
           )}
         </aside>
-      )}
       <main className="app-shell__main">
         {exit.error && (
           <div className="recovery-notice is-error" role="alert">
@@ -1043,6 +1073,26 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             </button>
           </div>
         )}
+        {createdTask && (
+          <div className="app-shell__toast" role="status" data-testid="task-created">
+            <span>Task added to {wsBasename(createdTask.task.board)} · {createdTask.task.lane}</span>
+            <button type="button" data-testid="task-open" onClick={() => openTask(createdTask.task)}>Open task</button>
+            <button type="button" data-testid="task-preview" onClick={() => setBundlePrompt({
+              label: 'Task and source at creation',
+              build: async (exclude) => taskBundle(createdTask, exclude),
+            })}>Preview context</button>
+            <button type="button" data-testid="task-undo" onClick={async () => {
+              if (!allowTaskAction(createdTask.operation)) return;
+              const result = await api.invoke('ops:undo', createdTask.operation.id, false);
+              if (result.ok) await undone(createdTask.operation);
+              else if (result.reason === 'changedSince') {
+                setNotice('The board changed after the task was added. Review its History before making further changes.');
+                openContent({ type: 'history', path: createdTask.task.board });
+              } else setNotice(result.message ?? 'Could not undo the task.');
+            }}>Undo</button>
+            <button type="button" aria-label="Dismiss task confirmation" onClick={() => setCreatedTask(null)}>×</button>
+          </div>
+        )}
         {confirmation && (
           <div className="app-shell__toast" role="status">
             <span>{confirmation}</span>
@@ -1072,7 +1122,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           ))}
       </main>
       {palette && <CommandPalette mode={palette} registry={registry} files={() => tree.files()} onOpenFile={(p) => openFile(p)} onClose={() => setPalette(null)} />}
-      {bundlePrompt && <BundlePrompt {...bundlePrompt} onClose={() => setBundlePrompt(null)} />}
+      {taskPrompt && <TaskPrompt source={taskPrompt} sessionId={workspace.sessionId} preferred={preferredBoard.current}
+        buffers={buffers} exists={(path) => tree.has(path)} onClose={() => setTaskPrompt(null)} onOpen={openTask}
+        onAdded={({ operation, task }) => {
+          preferredBoard.current = task.board;
+          setTaskPrompt(null);
+          setCreatedTask({ operation, task, source: taskPrompt.path, excerpt: taskPrompt.excerpt, unsaved: buffers.unsavedPaths().includes(taskPrompt.path) });
+          void Promise.all([tree.refresh(), buffers.refresh(task.board)]).catch(() => setNotice('Task saved, but the board could not be refreshed. Reopen it to see your task.'));
+        }} />}
+      {bundlePrompt && <BundlePrompt {...bundlePrompt} onCopied={() => setConfirmation('Context copied to the clipboard.')} onClose={() => setBundlePrompt(null)} />}
       {movePrompt && (
         <MovePrompt
           from={movePrompt.from}

@@ -4,23 +4,25 @@
 
 ## Purpose
 
-Copy Context Bundle: builds one structured Markdown document for an LLM from a file (with 1-hop neighbors), a folder, or selected board cards (`docs/VISION.md` Clarification 5).
+Build a local Markdown preview from notes, a folder, or selected board cards (`docs/VISION.md` Clarification 5). Copying requires a separate user action.
 
 ## Contract
 
-[`src/contracts/context-bundler.ts`](../../contracts/context-bundler.ts) (`bundle:build`, `bundle:copy`).
+[`src/contracts/context-bundler.ts`](../../contracts/context-bundler.ts) (`bundle:build`, `bundle:copy`). The build handler checks the supplied workspace session.
 
 ## Behavior
 
-- **Scope.** A file: it, plus files it links to and files that link to it (`reference-index`, resolved links only). A board selection: the selected file cards are starting files, text cards are included as cards, every edge with an end in the selection is a relationship and the file at its other end a neighbor, plus links one step out from the selected files. A folder: every file under it, no neighbors. Files that are not text or cannot be read are named in the header.
-- **Size.** `bundleMaxBytes`. Starting files and cards stay whole. If neighbors do not fit in what is left, they share it as excerpts of at least 1,000 bytes, cut at a line end and marked `[…cut]`; those beyond that are named as left out.
-- **Unsaved text.** The request carries the text of buffers with unsaved edits; it is used in place of the file on disk and marked.
-- **Format.** A header (workspace, time, scope, counts, left out, unsaved), `## Relationships` (`A → B (via)`), `## Text cards` in `<card>` blocks, `## Files` in `<file path role [cut] [unsaved]>` blocks. The token estimate is characters ÷ 4.
-- `bundle:copy` writes the system clipboard from main; the renderer's clipboard requires page focus.
+- **Scope.** A file includes its resolved incoming and outgoing links one step away. A board selection includes selected file cards, text cards and their Markdown links, and edges touching a selection. A folder includes its files without expanding links.
+- **Selection.** An `exclude` path removes that file from reads, generated lists and relationships. The included source text stays literal, so it can still mention an omitted file. Setting `includeNeighbours` to false keeps explicitly selected files, cards and edges between selected cards.
+- **Unsaved text.** `sources.ts` overlays the submitted buffers on the saved reference index for the lifetime of one preview. An edited source replaces its previous outgoing links and any matching incoming references, even when all its links were removed. A board or page contributes file nodes and Markdown text links. Ambiguous wikilinks stay unresolved.
+- **Size.** The UTF-8 byte count includes the full header, relationships, excerpts and markers. Starting files and selected cards stay whole. Linked files share the remaining `bundleMaxBytes` budget, with excerpts cut on character boundaries and marked `[…cut]`. `leftOut` lists files omitted for size, `skipped` lists unavailable or non-text files, and `overBudget` warns when the output still exceeds the budget.
+- **Format.** The header identifies scope, omissions and unsaved edits. Relationships, text cards and file bodies follow. The token estimate is characters divided by four.
+- **Task preview.** `src/shared/kanban-format/task-bundle.ts` builds a separate preview directly from a captured excerpt and linked task. It performs no workspace reads or link expansion. Either excerpt can be excluded.
+- `bundle:copy` writes the preview text to the system clipboard from main.
 
 ## Dependencies
 
-reference-index (incoming, outgoing, board neighbors), workspace-scanner (the file list), write-path reads, config
+reference-index, workspace-scanner, write-path, shared reference scanners and resolvers, canvas-format, config
 
 ## Budget rows owned
 
@@ -28,4 +30,4 @@ none
 
 ## Tests
 
-`context-bundler.test.ts`: a file with its neighbors and relationships; a board selection with edges, text cards and one step out; a folder; the cap cutting and leaving out neighbors; unsaved text used and marked.
+`context-bundler.test.ts` covers saved and unsaved links, ambiguity, exclusions, selected cards and board edges, literal text, unreadable files, UTF-8 excerpt boundaries, and whole-document budget warnings. `src/shared/kanban-format/task-bundle.test.ts` covers deterministic task previews and exclusions.

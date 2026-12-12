@@ -1,0 +1,141 @@
+.task-prompt {
+  width: min(90vw, var(--size-dialog-width));
+  max-height: 90vh;
+  padding: 0;
+  overflow: auto;
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.task-prompt::backdrop {
+  background: var(--color-backdrop);
+}
+
+.task-prompt form,
+.task-prompt section {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-6);
+}
+
+.task-prompt h2,
+.task-prompt h3,
+.task-prompt p {
+  margin: 0;
+}
+
+.task-prompt h2 {
+  font-size: var(--font-size-xl);
+}
+
+.task-prompt h3 {
+  font-size: var(--font-size-md);
+}
+
+.task-prompt label,
+.task-prompt__source {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.task-prompt__source {
+  display: flex;
+  align-items: baseline;
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.task-prompt__source span {
+  overflow: hidden;
+  font-weight: var(--font-weight-bold);
+  color: var(--color-accent);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-prompt input,
+.task-prompt select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) var(--space-3);
+  font-family: inherit;
+  font-size: var(--font-size-md);
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.task-prompt :focus-visible {
+  outline: var(--size-edge-width) solid var(--color-focus-ring);
+  outline-offset: var(--size-hairline);
+}
+
+.task-prompt :disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.task-prompt__destination {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--space-3);
+}
+
+.task-prompt p,
+.task-prompt small,
+.task-prompt [role="alert"] {
+  display: block;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-normal);
+  line-height: var(--font-line-height);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.task-prompt [role="alert"] {
+  color: var(--color-danger);
+}
+
+.task-prompt section {
+  gap: var(--space-2);
+  background: var(--color-bg);
+  border-top: var(--size-hairline) solid var(--color-border);
+}
+
+.task-prompt section button {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  padding: var(--space-2);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.task-prompt section button:hover {
+  background: var(--color-surface-hover);
+}
+
+.task-prompt section button span:nth-child(2) {
+  flex: 1;
+}
+
+.task-prompt section button span:first-child,
+.task-prompt section h3 span {
+  color: var(--color-accent);
+}

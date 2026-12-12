@@ -1,7 +1,8 @@
 .history-view {
   display: grid;
-  grid-template-columns: var(--size-sidebar-width) 1fr;
+  grid-template-columns: min(var(--size-sidebar-width), 35%) minmax(0, 1fr);
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 
@@ -30,6 +31,7 @@
   font-size: var(--font-size-sm);
   cursor: pointer;
   border-bottom: var(--size-hairline) solid var(--color-border);
+  overflow-wrap: anywhere;
 }
 
 .history-view__entry:hover {
@@ -66,6 +68,7 @@
 
 .history-view__bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);

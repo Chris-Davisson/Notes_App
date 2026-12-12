@@ -13,6 +13,7 @@ import { activeTab } from '../pane-layout/model';
 import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
 import { requestReveal } from '../view-renderers/reveal';
+import { canMakeTask } from '../view-renderers/task-source';
 import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
 import { displayPageTitle } from './binder-model';
@@ -42,6 +43,7 @@ export interface PaneViewProps {
   onRestore(path: WsPath, hash: string): void;
   onRepair(source: WsPath, raw: string, target: WsPath): void;
   onEditDocument(path: WsPath, choice: 'copy' | 'backup'): Promise<void>;
+  onMakeTask(tab: Tab): void;
   workspaceId: string;
   terminals: TerminalSessions;
   registry?: CommandRegistry;
@@ -187,6 +189,19 @@ export function PaneView(props: PaneViewProps) {
               ↷
             </button>
           </span>
+        )}
+        {tab && canMakeTask(tab) && buffer && buffer.state !== 'readOnly' && (
+          <button type="button" className="app-shell__link" data-testid="make-task"
+            title={`Create a linked task from the selection or view linked tasks (${props.registry?.bindingOf('makeTask') ?? ''})`}
+            onMouseDown={(event) => event.preventDefault()} onClick={() => props.onMakeTask(tab)}>
+            Make task
+          </button>
+        )}
+        {content?.type === 'file' && buffer && content.view !== 'board' && (
+          <button type="button" className="app-shell__link" data-testid="open-context"
+            title="Preview and copy context" onClick={() => props.services.bundle({ kind: 'files', paths: [content.path] })}>
+            Context
+          </button>
         )}
         {content?.type === 'file' && visibleViews.length > 1 && (
           <span className="app-shell__views" role="group" aria-label="View">

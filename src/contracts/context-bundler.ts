@@ -19,6 +19,10 @@ export interface BundleRequest {
   scope: BundleScope;
   /** Text of open buffers with unsaved edits, used in place of the file and marked. */
   unsaved: Record<string, string>;
+  /** Leave these files out of reads, generated relationships and lists. Source text stays literal. */
+  exclude?: WsPath[];
+  /** Include resolved, one-hop links and adjacent cards' files by default. */
+  includeNeighbours?: boolean;
 }
 
 export interface BundleFile {
@@ -32,6 +36,12 @@ export interface BundleFile {
 
 export interface Bundle {
   text: string;
+  /** UTF-8 byte count of the complete clipboard text, including its header. */
+  bytes: number;
+  /** Starting material stays whole even if the resulting text exceeds the suggested budget. */
+  overBudget: boolean;
+  /** Missing, binary, over the text limit, or otherwise unreadable. */
+  skipped: WsPath[];
   files: BundleFile[];
   /** Neighbours with no room left under the cap, named in the header only. */
   leftOut: WsPath[];
@@ -44,7 +54,7 @@ export interface Bundle {
 }
 
 export interface ContextBundlerInvoke {
-  'bundle:build': { args: [request: BundleRequest]; result: Bundle };
+  'bundle:build': { args: [request: BundleRequest, sessionId?: string]; result: Bundle };
   /** Puts text on the system clipboard (the renderer's clipboard needs focus). */
   'bundle:copy': { args: [text: string]; result: void };
 }

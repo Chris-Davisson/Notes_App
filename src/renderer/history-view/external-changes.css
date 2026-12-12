@@ -1,0 +1,209 @@
+.external-changes__trigger {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted);
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: var(--size-hairline) solid var(--color-border);
+  cursor: pointer;
+}
+
+.external-changes__trigger:hover,
+.external-changes button:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.external-changes__trigger svg {
+  flex: none;
+}
+
+.external-changes__count {
+  min-width: var(--size-swatch);
+  margin-left: auto;
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent-text);
+  text-align: center;
+  background: var(--color-accent);
+  border-radius: var(--radius-pill);
+}
+
+.external-changes__count[data-empty="true"] {
+  color: var(--color-text-muted);
+  background: var(--color-surface-hover);
+}
+
+.external-changes {
+  width: min(var(--size-palette-width), 92vw);
+  max-height: 80vh;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-size: var(--font-size-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-md);
+}
+
+.external-changes[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.external-changes::backdrop {
+  background: var(--color-backdrop);
+}
+
+.external-changes header,
+.external-changes h3,
+.external-changes__actions,
+.external-changes__item {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.external-changes header,
+.external-changes footer,
+.external-changes h3,
+.external-changes__item {
+  padding: var(--space-2) var(--space-4);
+}
+
+.external-changes__item + .external-changes__item {
+  border-top: var(--size-hairline) solid var(--color-border);
+}
+
+.external-changes header {
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.external-changes h2 {
+  margin: 0 auto 0 0;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-bold);
+}
+
+.external-changes header span,
+.external-changes h3,
+.external-changes footer,
+.external-changes__file span,
+.external-changes__state {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+}
+
+.external-changes button {
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.external-changes header button {
+  margin-left: var(--space-2);
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.external-changes button:focus-visible,
+.external-changes__trigger:focus-visible {
+  outline: var(--size-edge-width) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-edge-width));
+}
+
+.external-changes__body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.external-changes__body > p {
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+}
+
+.external-changes h3 {
+  position: sticky;
+  top: 0;
+  justify-content: space-between;
+  margin: 0;
+  font-weight: var(--font-weight-medium);
+  background: var(--color-surface-raised);
+}
+
+.external-changes ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.external-changes__item {
+  flex-wrap: wrap;
+}
+
+.external-changes__file {
+  display: grid;
+  flex: 1 1 var(--size-stat-col);
+  min-width: 0;
+}
+
+.external-changes__file strong,
+.external-changes__file span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.external-changes__file strong {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+}
+
+.external-changes__state {
+  display: grid;
+  text-align: right;
+}
+
+.external-changes__state strong {
+  font-weight: var(--font-weight-bold);
+  color: var(--color-warning);
+}
+
+.external-changes__actions {
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.external-changes .external-changes__mark {
+  display: inline-flex;
+  padding: var(--space-1);
+  color: var(--color-text-muted);
+}
+
+.external-changes__mark[aria-pressed="true"] svg {
+  color: var(--color-success);
+}
+
+.external-changes footer {
+  border-top: var(--size-hairline) solid var(--color-border);
+}
+
+.external-changes footer p {
+  margin: var(--space-1) 0;
+}

@@ -8,6 +8,8 @@ import type { ScanSummary } from '../contracts/workspace-scanner';
 import type { MutationHooks, MutationResult } from '../contracts/write-path';
 import { behavior } from '../shared/config';
 import { createIgnoreMatcher } from '../shared/ignore';
+import { parseKanban } from '../shared/kanban-format';
+import { linkedTasks, sourceAnchor } from '../shared/kanban-format/tasks';
 import type { Access } from './access';
 import type { AppState } from './app-state';
 import { createHistory, type History } from './history';
@@ -290,12 +292,31 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return current().ops.move(from, to, options);
   });
   handle('ops:repairReference', (source, raw, target) => current().ops.repairReference(source, raw, target));
+  handle('ops:addTask', (request, sessionId) => current(sessionId ?? '').ops.addTask(request));
   /** Current text of a file for the reference index, or null. */
   const readOrNull = (s: Session) => async (path: WsPath) => {
     const r = await s.writePath.readText(path);
     return r.ok ? r.content.text : null;
   };
   // The reference index is built by the background pass; asking for it starts that pass.
+  handle('refs:tasks', async (path, sessionId) => {
+    const s = current(sessionId ?? '');
+    s.startBackground();
+    const boards = (await s.refs.taskBoards()).filter((p) => p !== path);
+    const incoming = new Map<WsPath, Set<string>>();
+    for (const link of await s.refs.incoming(path)) {
+      if (link.kind !== 'mdLink' || !sourceAnchor(link.raw) || !boards.includes(link.source)) continue;
+      const urls = incoming.get(link.source) ?? new Set<string>();
+      urls.add(link.raw);
+      incoming.set(link.source, urls);
+    }
+    const tasks = [];
+    for (const [board, urls] of incoming) {
+      const text = await readOrNull(s)(board);
+      if (text !== null) tasks.push(...linkedTasks(board, parseKanban(text), urls));
+    }
+    return { boards, tasks };
+  });
   handle('refs:incoming', (path) => {
     current().startBackground();
     return current().refs.incoming(path);
@@ -330,14 +351,21 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return s.text ? s.text.search(query, limit, verifyAll) : Promise.resolve({ hits: [], total: 0, ready: false });
   });
   handle('search:snippets', (query, paths) => current().text?.snippets(query, paths) ?? Promise.resolve({}));
-  handle('bundle:build', async (request) => {
-    const s = current();
+  handle('bundle:build', async (request, sessionId) => {
+    const s = current(sessionId);
     s.startBackground();
+    const entries = s.scanner.list().filter((f) => f.kind === 'file');
+    const max = behavior('textSizeLimitBytes');
+    const oversized = new Set(entries.filter((f) => f.size > max).map((f) => f.path));
     return buildBundle(request, {
-      read: readOrNull(s),
+      read: async (path) => {
+        if (oversized.has(path)) return null;
+        const read = await s.writePath.readText(path);
+        return read.ok && read.content.readOnly !== 'tooLarge' ? read.content.text : null;
+      },
       incoming: (path) => s.refs.incoming(path),
       outgoing: (path) => s.refs.outgoing(path),
-      files: () => s.scanner.list().flatMap((f) => (f.kind === 'file' ? [f.path] : [])),
+      files: () => entries.map((f) => f.path),
       workspaceLabel: access.workspace?.label ?? '',
       caseInsensitive,
       maxBytes: behavior('bundleMaxBytes'),

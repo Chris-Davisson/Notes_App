@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import type { MoveOptions, OperationResult, OperationSummary, RedoResult, UndoResult } from '../../contracts/operation-stack';
+import type { AddTaskRequest, AddTaskResult, MoveOptions, OperationResult, OperationSummary, RedoResult, UndoResult } from '../../contracts/operation-stack';
 import type { WsPath } from '../../contracts/paths';
 import type { MutationResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
 import type { RewriteResult } from '../../shared/references/rewrite';
+import { insertLinkedTask } from '../../shared/kanban-format/tasks';
 import { sourceType } from '../../shared/references/scan';
 import { wsBasename, wsDirname, wsIsWithin, wsPathKey } from '../../shared/workspace-path';
 import type { RewriteSource } from '../reference-index';
@@ -23,7 +24,7 @@ export interface OperationStackOptions {
     readText(path: WsPath): Promise<ReadTextResult>;
     writeText(request: WriteTextRequest): Promise<MutationResult>;
     move(request: { from: WsPath; to: WsPath }): Promise<MutationResult>;
-    trash(path: WsPath): Promise<MutationResult>;
+    trash(path: WsPath, expectedHash?: string): Promise<MutationResult>;
   };
   history: { readBlob(hash: string): Promise<string | null> };
   access: { resolve(path: WsPath): Promise<string> };
@@ -51,6 +52,7 @@ interface Rewritten {
 
 /** What undo and redo need, per kind. `mtimeMs` is the touched file's mtime right after the operation. */
 type Inverse =
+  | { kind: 'task'; path: WsPath; previous: string | null; next: string; bom: boolean; version: AddTaskRequest['version'] }
   | { kind: 'move'; from: WsPath; to: WsPath; mtimeMs: number; undoneMtimeMs: number | null; rewrites: Rewritten[] }
   | {
       kind: 'restore';
@@ -105,7 +107,7 @@ export function createOperationStack(options: OperationStackOptions) {
     }
   }
 
-  function push(kind: OperationSummary['kind'], label: string, touched: WsPath[], inverse: Inverse): OperationResult {
+  function push(kind: OperationSummary['kind'], label: string, touched: WsPath[], inverse: Inverse): Extract<OperationResult, { ok: true }> {
     const summary: OperationSummary = {
       id: newId(),
       kind,
@@ -120,7 +122,7 @@ export function createOperationStack(options: OperationStackOptions) {
     return { ok: true, operation: { ...summary, touched: [...touched] } };
   }
 
-  function failed(result: Exclude<MutationResult, { ok: true }>): OperationResult {
+  function failed(result: Exclude<MutationResult, { ok: true }>): Extract<OperationResult, { ok: false }> {
     if (result.reason === 'conflict') return { ok: false, reason: 'conflict' };
     if (result.reason === 'exists' || result.reason === 'notFound') return { ok: false, reason: result.reason, ...(result.message ? { message: result.message } : {}) };
     return { ok: false, reason: 'error', message: result.reason === 'denied' ? `Denied: ${result.message ?? ''}` : (result.message ?? 'Failed') };
@@ -159,8 +161,57 @@ export function createOperationStack(options: OperationStackOptions) {
 
   const linkNote = (links: number, files: number) => (links ? ` (${plural(links, 'link')} in ${plural(files, 'file')})` : '');
 
+  // Task undo must never replace later board work, even if a caller requests
+  // a forced undo or a manual edit retained the previous modification time.
+  async function replayTask(op: Operation, inv: Extract<Inverse, { kind: 'task' }>, undo: boolean): Promise<UndoResult & RedoResult> {
+    const { path, version, bom } = inv;
+    const text = undo ? inv.previous : inv.next;
+    const written = text === null
+      ? await options.writePath.trash(path, version!.hash)
+      : await options.writePath.writeText({
+          path, text, bom, expectedMtimeMs: version?.mtimeMs ?? null,
+          ...(version ? { expectedHash: version.hash } : {}), source: 'rewrite',
+        });
+    if (!written.ok) {
+      if (written.reason === 'conflict' || written.reason === 'exists' || written.reason === 'notFound') return { ok: false, reason: 'changedSince', changed: [path] };
+      return { ok: false, reason: 'error', message: written.message ?? written.reason };
+    }
+    inv.version = text === null ? null : { hash: written.contentHash!, mtimeMs: written.stat.mtimeMs };
+    op.summary.undone = undo;
+    changed();
+    return { ok: true };
+  }
+
   return {
     list,
+
+    addTask: (request: AddTaskRequest): Promise<AddTaskResult> =>
+      serial(async () => {
+        const { source, board, version } = request;
+        if (key(source) === key(board) || (await mtimeOf(source)) === null) return { ok: false, reason: 'notFound', message: 'The source note has moved or is unavailable.' };
+        const read = version ? await options.writePath.readText(board) : null;
+        if (read && (!read.ok || read.content.readOnly || !version?.hash || read.content.contentHash !== version.hash || read.content.mtimeMs !== version.mtimeMs)) {
+          return { ok: false, reason: 'conflict', message: 'This board changed. Reload its lists before adding the task.' };
+        }
+        const previous = read?.ok ? read.content.text : null;
+        const bom = read?.ok ? read.content.bom : false;
+        let planned: ReturnType<typeof insertLinkedTask>;
+        try {
+          planned = insertLinkedTask(request, previous);
+        } catch (error) {
+          return { ok: false, reason: 'error', message: error instanceof Error ? error.message : 'Could not add this task.' };
+        }
+        const written = await options.writePath.writeText({
+          path: board, text: planned.text, bom, expectedMtimeMs: version?.mtimeMs ?? null,
+          ...(version ? { expectedHash: version.hash } : {}), source: 'rewrite',
+        });
+        if (!written.ok) return failed(written);
+        const result = push('addTask', `Add task to ${wsBasename(board)}`, [board], {
+          kind: 'task', path: board, previous, next: planned.text, bom,
+          version: { mtimeMs: written.stat.mtimeMs, hash: written.contentHash! },
+        });
+        return { ...result, task: planned.task };
+      }),
 
     /** Write-path move; history renames the log through its hook. With `rewriteReferences`, every reference follows. */
     move: (from: WsPath, to: WsPath, moveOptions?: MoveOptions): Promise<OperationResult> =>
@@ -250,6 +301,7 @@ export function createOperationStack(options: OperationStackOptions) {
         if (!op) return { ok: false, reason: 'notFound' };
         if (op.summary.undone) return { ok: false, reason: 'alreadyUndone' };
         const inv = op.inverse;
+        if (inv.kind === 'task') return replayTask(op, inv, true);
 
         const expected: { path: WsPath; mtimeMs: number }[] =
           inv.kind === 'restore' ? [{ path: inv.path, mtimeMs: inv.mtimeMs }] : inv.kind === 'move' ? [{ path: inv.to, mtimeMs: inv.mtimeMs }, ...inv.rewrites] : inv.rewrites;
@@ -295,6 +347,7 @@ export function createOperationStack(options: OperationStackOptions) {
         if (!op) return { ok: false, reason: 'notFound' };
         if (!op.summary.undone) return { ok: false, reason: 'notUndone' };
         const inv = op.inverse;
+        if (inv.kind === 'task') return replayTask(op, inv, false);
 
         const expected: { path: WsPath; mtimeMs: number | null }[] =
           inv.kind === 'restore'
