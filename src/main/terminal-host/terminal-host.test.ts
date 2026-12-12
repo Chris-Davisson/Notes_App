@@ -1,5 +1,8 @@
+import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { chooseShell, createTerminalHost, shellEnv, type Pty, type SpawnPty } from '.';
+import { chooseShell, createTerminalHost, ensureSpawnHelper, shellEnv, type Pty, type SpawnPty } from '.';
 
 const ID = '0f6b2c1e-1d2a-4b3c-8d4e-5f6a7b8c9d0e';
 const ID2 = '1f6b2c1e-1d2a-4b3c-8d4e-5f6a7b8c9d0e';
@@ -104,5 +107,16 @@ describe('terminal-host', () => {
 
   it("passes the app's environment without Electron's switches", () => {
     expect(shellEnv({ PATH: '/bin', ELECTRON_RUN_AS_NODE: '1', HOME: '/h', EMPTY: undefined })).toEqual({ PATH: '/bin', HOME: '/h', TERM: 'xterm-256color', COLORTERM: 'truecolor' });
+  });
+
+  it.skipIf(process.platform === 'win32')("makes node-pty's macOS spawn-helper executable before the first spawn (node-pty issue 845)", () => {
+    const pty = mkdtempSync(join(tmpdir(), 'pty-'));
+    const prebuilt = join(pty, 'prebuilds', 'darwin-arm64');
+    mkdirSync(prebuilt, { recursive: true });
+    writeFileSync(join(prebuilt, 'spawn-helper'), '');
+    chmodSync(join(prebuilt, 'spawn-helper'), 0o644);
+    ensureSpawnHelper(pty, 'arm64');
+    expect(statSync(join(prebuilt, 'spawn-helper')).mode & 0o777).toBe(0o755);
+    expect(() => ensureSpawnHelper(join(pty, 'missing'), 'arm64')).not.toThrow();
   });
 });

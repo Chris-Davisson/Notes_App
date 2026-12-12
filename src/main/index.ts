@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AppInfo, LeaveReason } from '../contracts/app';
 import { MEDIA_SCHEME } from '../contracts/media-protocol';
 import type { WsPath } from '../contracts/paths';
@@ -16,7 +16,7 @@ import { emit, handle, onSend, setIpcWindow } from './ipc';
 import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
 import { findSelfSourceRoot, inspectSelfStatus, runSelfBuild } from './self-host';
 import { SettingsStore } from './settings';
-import { chooseShell, createTerminalHost, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
+import { chooseShell, createTerminalHost, ensureSpawnHelper, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
 import { workerChannel } from './text-index';
 import { createWebSandbox, guardWebFrames, type WebSandbox } from './web-sandbox';
 import { createMainWindow } from './window';
@@ -46,7 +46,12 @@ let selfSourceRoot: string | null = null;
 
 /** node-pty loads with the first terminal, never on the start path (Phase 7 decision 7). */
 let spawnPty: SpawnPty | null = null;
-const loadPty = (): SpawnPty => (spawnPty ??= (createRequire(__filename)('node-pty') as { spawn: SpawnPty }).spawn);
+const loadPty = (): SpawnPty => {
+  if (spawnPty) return spawnPty;
+  const load = createRequire(__filename);
+  if (process.platform === 'darwin') ensureSpawnHelper(dirname(load.resolve('node-pty/package.json')));
+  return (spawnPty = (load('node-pty') as { spawn: SpawnPty }).spawn);
+};
 
 /** The app needs no camera, microphone, location, or notifications. Page frames get nothing (Phase 5 decision 8). */
 const ALLOWED_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']);
