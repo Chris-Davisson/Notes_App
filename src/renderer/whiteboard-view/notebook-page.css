@@ -38,16 +38,22 @@
 /* ---------------------------------------------------------------- paper header */
 
 .nb-page__header {
+  position: sticky;
+  left: 0;
+  width: 100%;
+  flex-wrap: wrap;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: var(--space-4);
-  padding: var(--space-8) var(--size-page-pad) var(--space-4);
+  min-height: calc(var(--ui-header) * 2);
+  padding: var(--ui-gutter) min(var(--size-page-pad), 8%);
   border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
 .nb-page__heading {
-  flex: 1;
+  flex: 1 1 12em;
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -90,6 +96,7 @@
 }
 
 .nb-page__meta {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   gap: var(--space-2);
@@ -106,17 +113,12 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-shrink: 0;
-  opacity: 0.65;
-  transition: opacity var(--motion-fast) var(--motion-easing);
-}
-
-.nb-page__header:hover .nb-page__quick,
-.nb-page__quick:focus-within {
-  opacity: 1;
+  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .nb-page__quick-btn {
+  min-height: var(--ui-control);
   padding: var(--space-1) var(--space-2);
   font: inherit;
   font-size: var(--font-size-xs);

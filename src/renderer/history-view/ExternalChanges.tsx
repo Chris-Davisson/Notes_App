@@ -1,3 +1,4 @@
+import { Icon } from '../styles/Icon';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { BufferStore } from '../../contracts/buffer-store';
 import type { WsPath } from '../../contracts/paths';
@@ -70,16 +71,15 @@ export function ExternalChanges({ buffers, onReview, onOpen }: Props) {
   const close = () => dialog.current?.close();
   return (
     <>
-      <button type="button" className="external-changes__trigger" data-testid="external-changes" aria-haspopup="dialog"
+      <button type="button" className="workspace-row external-changes__trigger" data-testid="external-changes" aria-haspopup="dialog"
         aria-expanded={open} aria-label={`External changes, ${unread} unreviewed`} onClick={() => {
           dialog.current?.showModal();
           setOpen(true);
         }}>
-        <svg aria-hidden="true" width="1.25em" height="1.25em" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M4 12a8 8 0 1 1 2.3 5.7M4 6v6h6M12 7v5l3 2" />
-        </svg>
-        <span>External changes</span>
-        <span className="external-changes__count" data-empty={!unread}>{unread}</span>
+        <Icon name="activity" />
+        <span><span className="workspace-long">External changes</span><span className="workspace-short">Changes</span></span>
+        <span className="workspace-count external-changes__count" data-empty={!unread}>{unread}</span>
+        <Icon name="down" />
       </button>
       <dialog className="external-changes" aria-labelledby="external-changes-heading" aria-modal={open || undefined} ref={dialog}
         data-testid="external-changes-dialog" onClose={(event) => { if (!event.currentTarget.open) setOpen(false); }}>

@@ -1,4 +1,5 @@
 .history-view {
+  container: history / inline-size;
   display: grid;
   grid-template-columns: min(var(--size-sidebar-width), 35%) minmax(0, 1fr);
   flex: 1;
@@ -67,11 +68,12 @@
 }
 
 .history-view__bar {
+  min-height: var(--ui-header);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: var(--space-1) var(--ui-gutter);
   border-bottom: var(--size-hairline) solid var(--color-border);
 }
 
@@ -85,6 +87,7 @@
 }
 
 .history-view__button {
+  min-height: var(--ui-control);
   font: inherit;
   font-size: var(--font-size-sm);
   padding: var(--space-1) var(--space-3);
@@ -127,4 +130,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@container history (width < 38em) {
+  .history-view__list {
+    grid-column: 1 / -1;
+    max-height: 25vh;
+    border-right: 0;
+    border-bottom: var(--ui-rule);
+  }
+
+  .history-view__detail { grid-column: 1 / -1; }
 }

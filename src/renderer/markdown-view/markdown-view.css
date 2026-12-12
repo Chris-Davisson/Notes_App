@@ -41,10 +41,10 @@
 .md-view .cm-content {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(var(--size-dialog-width) * 1.75);
+  max-width: calc(var(--size-writing-width) + 2 * var(--space-8));
   margin: 0 auto;
-  padding: var(--space-6) var(--space-8);
-  caret-color: var(--color-text);
+  padding: var(--space-6) clamp(var(--ui-gutter), 5%, var(--space-8)) var(--size-page-trail);
+  caret-color: var(--color-accent);
 }
 
 .md-view--card .cm-content {
@@ -79,11 +79,13 @@
 }
 
 .md-view .md-h1 {
-  font-size: 1.75em;
+  font-size: 2em;
+  letter-spacing: -0.025em;
 }
 
 .md-view .md-h2 {
-  font-size: 1.45em;
+  font-size: 1.375em;
+  letter-spacing: -0.015em;
 }
 
 .md-view .md-h3 {
@@ -152,7 +154,7 @@
 .md-view .md-quote {
   padding-left: 1em;
   color: var(--color-text-muted);
-  border-left: var(--size-card-border) solid var(--color-border-strong);
+  border-left: var(--size-binder-stripe) solid var(--color-accent);
 }
 
 .md-view .md-callout {
@@ -197,9 +199,31 @@
 }
 
 .md-view .md-task-box {
-  margin: 0 0.4em 0 0;
-  vertical-align: middle;
+  margin: 0 var(--ui-gap) 0 0;
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+  appearance: none;
+  border: var(--size-hairline) solid var(--color-text-faint);
+  border-radius: var(--space-1);
+  background: transparent;
   cursor: pointer;
+}
+
+.md-view .md-task-box:checked {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.md-view .md-task-box:checked::after {
+  content: "";
+  display: block;
+  width: 36%;
+  height: 65%;
+  margin: 5% auto;
+  transform: rotate(45deg);
+  border: solid var(--color-accent-text);
+  border-width: 0 var(--size-edge-width) var(--size-edge-width) 0;
 }
 
 .md-view .md-task-done {
@@ -303,4 +327,45 @@
   margin-left: var(--space-2);
   font-style: normal;
   color: var(--color-text-faint);
+}
+
+.md-view:not(.md-view--card) .cm-content {
+  line-height: 1.625;
+}
+
+.md-view .cm-placeholder {
+  color: var(--color-text-faint);
+}
+
+.md-view .cm-panels.cm-panels-bottom {
+  border-top: var(--ui-rule);
+  background: var(--color-bg);
+  color: var(--color-text-faint);
+}
+
+.writing-status {
+  container: writing-status / inline-size;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-gap);
+  padding: var(--space-1) var(--ui-gutter);
+  min-height: calc(var(--ui-strip) - var(--size-hairline));
+  font: var(--font-size-xs) var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+.writing-status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container writing-status (width < 15em) {
+  .writing-status span:last-child { display: none; }
+}
+
+.app-shell.is-zen .md-view:not(.md-view--card) .cm-panels-bottom {
+  display: none;
 }

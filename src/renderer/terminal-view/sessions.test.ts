@@ -20,6 +20,20 @@ function fakeApi(start: unknown = { ok: true, shell: 'pwsh' }) {
 }
 
 describe('terminal sessions', () => {
+  it('keeps a fast exit visible when the start reply arrives later and allows restart', async () => {
+    const { api, fire } = fakeApi();
+    const sessions = createTerminalSessions(api);
+    sessions.connect();
+    const session = sessions.session('short');
+    const started = session.start(80, 24);
+    fire('terminal:exit', 'short', 0);
+    await started;
+    expect(session.state).toBe('exited');
+    expect(session.message).toContain('code 0');
+    await session.start(80, 24);
+    expect(session.state).toBe('running');
+  });
+
   it('starts a shell, holds output until a screen exists, and marks an exit', async () => {
     const { api, calls, fire } = fakeApi();
     const t = createTerminalSessions(api);

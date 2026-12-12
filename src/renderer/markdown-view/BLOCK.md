@@ -12,6 +12,8 @@ The view takes `ViewRendererProps` ([`src/contracts/view-renderers.ts`](../../co
 
 ## How it works
 
+- `writing.ts` tracks estimated prose words per note. Changes recount the touched lines, including joins and splits. The panel counts selected words separately and shows the caret line and column. Standalone Markdown notes use `writing-width` and extra trailing space. Board cards omit the writing panel.
+
 - **Syntax** (`syntax.ts`): CommonMark with GFM and a `WikiLink` inline extension, built from `commonmarkLanguage` without `markdown()` (avoids bundling HTML/CSS/JS language packs); Enter continues lists and quotes, Backspace removes their markup. `frontmatterEnd` locates a leading `---` block.
 - **Preview** (`preview.ts`, `live-preview.ts`): `previewSpecs` walks the viewport's syntax tree and returns plain specs (hide, mark, line class, bullet, checkbox, image); `toDecorations` turns them into CodeMirror decorations. Block marks hide off lines the selection does not touch, inline marks hide off elements it does not touch, and all marks hide when unfocused. A view plugin rebuilds on edits, selection, viewport, focus, parse progress and `refreshLinks`; the frontmatter strip is a block widget supplied by a state field. Focus is tracked in state (`focusedField`).
 - **Surface** (`surface.ts`): one `EditorView` per mount (`kind: 'md'` for live preview, `kind: 'txt'` for plain wrapped lines on entered `.txt` board cards). Local edits go to `onText` at once; `setText` applies external text as one minimal change (`reload.ts`) with `addToHistory` off. CRLF buffers set CodeMirror's line separator. Mod+click opens links and wikilinks through `rich-editor/context.ts`; links re-check when workspace files change. A fresh note starts below its frontmatter.
@@ -31,5 +33,7 @@ buffer-store, code-view (read-only fallback), rich-editor (`context.ts` link res
 `keystrokeToPaint`, `enterCardRich` — values in `config/budgets.json`.
 
 ## Tests
+
+`writing.test.ts` covers Markdown markers, link labels, selection text, contractions and multi-cursor edits. `scripts/desktop/layout.mjs` exercises the footer and Zen mode in Electron.
 
 `markdown-view.test.ts`: hidden and shown text and classes for every Markdown construct (focused and unfocused), editing commands and formatting adapter, table edits and Tab with CRLF preserved, minimal reloads, and `[[` completion options.

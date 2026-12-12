@@ -115,7 +115,7 @@ export function BundlePrompt({ label, build, onClose, onCopied }: BundlePromptPr
   const [selection, setSelection] = useState<Selection>(() => ({ exclude: new Set(), includeNeighbours: true }));
   const [proposed, setProposed] = useState<Selection | null>(null);
   const request = useMemo(() => ({ build, selection }), [build, selection]);
-  const [result, setResult] = useState<{ request: typeof request; bundle?: Bundle; error?: string }>();
+  const [result, setResult] = useState<{ request: typeof request; bundle?: Bundle; preview?: string; error?: string }>();
   const [files, setFiles] = useState<BundleFile[]>([]);
   const [showLinks, setShowLinks] = useState(false);
   const [text, setText] = useState('');
@@ -125,10 +125,10 @@ export function BundlePrompt({ label, build, onClose, onCopied }: BundlePromptPr
   const loading = result?.request !== request;
   const bundle = loading ? undefined : result.bundle;
   const buildError = loading ? undefined : result.error;
-  const edited = !!bundle && text !== bundle.text;
-  const bytes = useMemo(() => edited ? encoder.encode(text).byteLength : bundle?.bytes ?? 0, [bundle, edited, text]);
+  const edited = !!bundle && text !== result?.preview;
+  const bytes = useMemo(() => encoder.encode(text).byteLength, [text]);
   const limit = behavior('bundleMaxBytes');
-  const overBudget = edited ? bytes > limit : bundle?.overBudget;
+  const overBudget = !!bundle && bytes > limit;
   const hasContent = bundle && (edited || bundle.files.length || bundle.cards || bundle.relationships) && text.trim().length > 0;
 
   useLayoutEffect(() => {
@@ -169,8 +169,11 @@ export function BundlePrompt({ label, build, onClose, onCopied }: BundlePromptPr
         if (!active) return;
         setFiles((prev) => sources(prev, next.files, exclude));
         if (next.relationships || next.leftOut.length || next.files.some((file) => file.role === 'neighbour')) setShowLinks(true);
-        setText(next.text);
-        setResult({ request, bundle: next });
+        // Textareas normalize line endings. Use the same string for initial
+        // copy, redaction, reset and the displayed UTF-8 byte count.
+        const preview = next.text.replace(/\r\n?/g, '\n');
+        setText(preview);
+        setResult({ request, bundle: next, preview });
       } catch (error) {
         if (active) setResult({ request, error: `Could not build the bundle. ${message(error)}` });
       }
@@ -231,7 +234,7 @@ export function BundlePrompt({ label, build, onClose, onCopied }: BundlePromptPr
         </div>
         <div className="bundle-review__summary" data-testid="bundle-summary">
           {bundle && <>
-            <strong>{count(bytes, 'byte')} · about {count(edited ? Math.ceil(text.length / 4) : bundle.estimatedTokens, 'token')}</strong>
+            <strong>{count(bytes, 'byte')} · about {count(Math.ceil(text.length / 4), 'token')}</strong>
             <span>{[count(bundle.files.length, 'file'), bundle.cards > 0 && count(bundle.cards, 'text card'),
               bundle.relationships > 0 && count(bundle.relationships, 'relationship')].filter(Boolean).join(' · ')}</span>
           </>}
@@ -246,7 +249,7 @@ export function BundlePrompt({ label, build, onClose, onCopied }: BundlePromptPr
             {bundle && <>
               <button type="button" data-testid="bundle-redact" disabled={!hasSelection} onMouseDown={(e) => e.preventDefault()} onClick={redact}>Redact selection</button>
               <button type="button" data-testid="bundle-reset" disabled={!edited}
-                onClick={() => { setText(bundle.text); setHasSelection(false); editor.current?.focus(); }}>Reset edits</button>
+                onClick={() => { setText(result?.preview ?? ''); setHasSelection(false); editor.current?.focus(); }}>Reset edits</button>
             </>}
           </div>
           {loading && <div className="bundle-review__status" role="status">Building preview…</div>}

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { NotesApi } from '../../contracts/ipc';
 import type { FileStat, WsPath } from '../../contracts/paths';
+import { createFileTree } from '.';
 import { TreeModel } from './model';
 import {
   EMPTY_SELECTION,
@@ -53,9 +55,79 @@ describe('file-tree model', () => {
     m.setEntries([dir('old'), dir('old/sub'), file('old/sub/x.md')]);
     m.toggle('old' as WsPath);
     m.toggle('old/sub' as WsPath);
-    m.moveExpanded('old' as WsPath, 'new' as WsPath);
-    m.setEntries([dir('new'), dir('new/sub'), file('new/sub/x.md')]);
+    m.move('old' as WsPath, 'new' as WsPath);
+    expect(m.files()).toEqual(['new/sub/x.md']);
+    expect(m.get('old' as WsPath)).toBeUndefined();
     expect(names(m)).toEqual(['new', '  sub', '    x.md']);
+  });
+
+  it('updates a case-only rename and keeps similarly named sibling paths intact', () => {
+    const m = new TreeModel(true);
+    m.setEntries([dir('A'), file('A/x.page'), file('A/xy.page'), dir('AB'), file('AB/x.page')]);
+    m.toggle('A' as WsPath);
+    m.move('A/x.page' as WsPath, 'A/X.page' as WsPath);
+    m.move('A' as WsPath, 'a' as WsPath);
+    expect(names(m)).toEqual(['a', '  X.page', '  xy.page', 'AB']);
+    expect(m.get('AB/x.page' as WsPath)?.path).toBe('AB/x.page');
+  });
+
+  it('makes a confirmed rename visible to tabs immediately and rejects late pre-move snapshots', async () => {
+    const before = file('Untitled.page');
+    const after = file('Meeting.page');
+    const requests: ((entries: FileStat[]) => void)[] = [];
+    const api = {
+      invoke(channel: string) {
+        if (channel === 'scanner:getEntries') return new Promise<FileStat[]>((resolve) => requests.push(resolve));
+        if (channel === 'ops:move') return Promise.resolve({ ok: true, operation: { touched: [after.path] } });
+        return Promise.resolve();
+      },
+    } as Pick<NotesApi, 'invoke' | 'on'>;
+    const observed: WsPath[][] = [];
+    const tree = createFileTree({
+      workspaceId: 'workspace', api, caseInsensitive: false,
+      afterMove: () => observed.push(tree.files()),
+    });
+    const load = tree.load();
+    requests.shift()!([before]);
+    await load;
+    const stale = tree.refresh();
+    const rename = tree.run({ type: 'rename', path: before.path, newName: after.path });
+    await Promise.resolve();
+    expect(observed).toEqual([[after.path]]);
+    requests.shift()!([before]);
+    await stale;
+    expect(tree.has(after.path)).toBe(true);
+    requests.shift()!([after]);
+    expect(await rename).toBe(true);
+    const undo = tree.followMove(after.path, before.path);
+    const redo = tree.followMove(before.path, after.path);
+    requests.pop()!([after]);
+    await redo;
+    requests.pop()!([before]);
+    await undo;
+    expect(tree.files()).toEqual([after.path]);
+    expect(observed).toEqual([[after.path], [before.path], [after.path]]);
+  });
+
+  it('keeps the moved file and reports a listing failure without cancelling the rename', async () => {
+    const before = file('Untitled.page');
+    const after = file('Meeting.page');
+    let listed = false;
+    const api = {
+      async invoke(channel: string) {
+        if (channel === 'ops:move') return { ok: true, operation: { touched: [after.path] } };
+        if (channel !== 'scanner:getEntries') return;
+        if (listed) throw new Error('Listing failed');
+        listed = true;
+        return [before];
+      },
+    } as Pick<NotesApi, 'invoke' | 'on'>;
+    const failed: WsPath[] = [];
+    const tree = createFileTree({ workspaceId: 'w', api, caseInsensitive: false, onMoveRefreshError: (to) => failed.push(to) });
+    await tree.load();
+    expect(await tree.run({ type: 'rename', path: before.path, newName: after.path })).toBe(true);
+    expect(failed).toEqual([after.path]);
+    expect(tree.files()).toEqual([after.path]);
   });
 
   it('flattens a 10,000-file tree quickly and only for expanded folders', () => {

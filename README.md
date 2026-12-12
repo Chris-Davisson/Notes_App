@@ -13,7 +13,13 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 ## What It Does Today
 
 - Use **New** or `Mod+Alt+N` to start a Markdown note in Workspace or a Page in Notebook. The arrow beside **New** offers both formats, Canvas and Kanban. **Search** (`Mod+Shift+F`) finds saved text, including offscreen Page columns and Canvas cards.
+- Click the workspace name to open another folder. Drag the sidebar edge to resize it. Links and Recent Operations scroll separately, and External changes stays at the bottom.
+- In Markdown, select a passage to count its words. Zen mode hides the navigation, formatting bar and writing footer. Use the **Tt** button to show formatting while writing in Zen. In narrower panes, **…** opens more actions.
+- Select text in a Page or Markdown note and choose **Make task** (`Mod+Alt+K`). Pick a Kanban board and list, or create a board. Use the card’s **Source** link to go back. The task lives on the board and the original note stays intact.
+- Choose **Context** to preview text before copying. Remove linked files or redact a selection, then copy when ready. After creating a task, its preview includes just the task and captured excerpt.
+- **External changes** groups recent file activity. Compare a file in History and mark it reviewed without changing the file or resolving a conflict.
 - On folder switch, reload or quit, the app checks that pending edits were saved or copied to the original workspace’s History. **Review draft** opens the latest unsaved version beside the current file. Failed saves offer **Retry** and **Save a copy**.
+- If Code fails to load, choose **Open Page** to return to the Page or **Reload app** to retry after a save check. If the editor stops responding during quit, the wait dialog closes when it replies. **Quit Anyway** requires a second confirmation and can lose unsaved edits.
 - **Two shell modes:** **Workspace mode** (virtualized live file tree, split panes, tabs, terminal tabs, Recent Operations, Links panel) and **Notebook / Binder mode** (OneNote-style 2-column Sections → Pages binder over plain folders, single focused pane, persistent Settings gear).
 - **Notes, plain text & Office docs:**
   - `.md` / `.markdown` / `.mdx` open in **Markdown** (CodeMirror live preview over the file's raw text with formatting toolbar and `[[` link completion) and switch to raw **Text** (Monaco).
@@ -22,7 +28,7 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 - **OneNote-style `.page` & infinite `.canvas` boards:** Both store standard JSON Canvas 1.0 (`nodes` + `edges`). `.page` opens as a 100%-scale paper sheet with click-anywhere plain-text → Markdown columns, interactive checkboxes, VS Code-style keyboard editing, local undo/redo, hover drag bars, and live media/YouTube/PDF/HTML embeds; `.canvas` opens as an infinite zoomable whiteboard with connectors, shapes, auto-layout, minimap, and presentation mode. Both switch between `Page`, `Board`, and `Code` views, and render self-contained inline HTML/CSS/JS text nodes live in sandboxed frames.
 - **Kanban boards:** `.kanban` files (and `.md` files carrying Obsidian `kanban-plugin:` YAML frontmatter) open as drag-and-drop Kanban boards with Board/List layouts, `#tag` filters, due dates, WIP limits, and archives, switching cleanly to `Markdown` or `Code`/`Text`.
 - **Live Web & Data/Media studios:** Sandboxed offline `workspace-web://` preview with hot-reload for `.html`/`.css`/`.js`, plus built-in viewers/editors for PDF, images/SVG, video/audio, CSV/TSV/JSONL spreadsheets, JSON/GeoJSON, Jupyter `.ipynb`, Mermaid/Excalidraw diagrams, 3D meshes, archives/Office/EPUB, read-only SQLite, fonts, and WASM/hex.
-- **Safe co-editing with AI agents:** Mtime-checked atomic writes (`Auto-Save` or `Manual Save`), content-addressed local file history with Monaco diff & Restore, conflict-bar fatigue collapse, undoable cross-file moves with link rewriting, worker-thread full-text search, and one-click LLM Context Bundles.
+- **Safe co-editing with AI agents:** Mtime-checked atomic writes (`Auto-Save` or `Manual Save`), content-addressed local file history with Monaco diff & Restore, conflict-bar fatigue collapse, undoable cross-file moves with link rewriting, worker-thread full-text search, and editable context previews.
 
 ## Requirements
 
@@ -40,9 +46,11 @@ Node 22.22.2 or later. Windows PowerShell 5.1 has no `&&`; run commands one at a
 | `npm run typecheck` | Type-check renderer and Node/Electron tsconfigs |
 | `npm run lint` | ESLint (including tunable-literal rules in `eslint-rules/`) + Stylelint |
 | `npm run test:desktop` | Build and exercise the desktop app in a temporary profile with disposable workspaces, including save failures, restart and recovery |
+| `npm run test:layout` | Check alignment, typography, keyboard access and narrow panes in an isolated Electron workspace. Set `NOTES_TEST_SCREENSHOTS` to save previews. |
 | `npm test` | Run full Vitest suite (includes `docs:check` and markdown corpus gates) |
 | `npm run docs:check` | Mechanically verify config keys, budget rows, blocks, and doc paths |
 | `npm run bench:generate` | Generate deterministic `bench/workspace/` |
 | `npm run bench` | Build and run performance budget probes on a fresh temporary workspace and profile |
 | `npm run package:win` | Build unpacked Windows app in `release/win-unpacked/` (when cross-packaging from macOS using bundled prebuilds: `npx electron-builder --win dir --x64 -c.npmRebuild=false`) |
 | `npm run package:mac` | Build unpacked macOS arm64 app in `release/mac-arm64/` |
+| `npm run test:packaged:mac` | Verify the Mac package signature, file watcher, first-line save and draft recovery in a disposable profile. With the default terminal setting it also checks the terminal helper. Pass `-- "/path/to/Notes App.app"` to check a different local build. |

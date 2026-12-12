@@ -71,7 +71,7 @@
 .pane__tabs {
   display: flex;
   flex: none;
-  height: var(--size-header-height);
+  height: var(--ui-header);
   overflow-x: auto;
   overflow-y: hidden;
   background-color: var(--color-surface);
@@ -83,9 +83,9 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: var(--space-1);
-  max-width: var(--size-tab-width);
-  padding: 0 var(--space-1) 0 var(--space-3);
+  gap: var(--ui-gap);
+  max-width: min(100%, max(var(--size-tab-width), 13em));
+  padding: 0 var(--ui-gap) 0 var(--ui-gutter);
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
   border-right: var(--size-hairline) solid var(--color-border);
@@ -129,7 +129,7 @@
 
 .pane__tab-close {
   flex: none;
-  padding: 0 var(--space-1);
+  padding: var(--space-1);
   font: inherit;
   color: var(--color-text-faint);
   background: none;
@@ -137,6 +137,10 @@
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
+
+.pane__tab-close .ui-icon { width: var(--space-3); height: var(--space-3); }
+
+.pane__tab.is-active > .ui-icon { color: var(--color-accent); }
 
 .pane__tab-close:hover {
   color: var(--color-text);

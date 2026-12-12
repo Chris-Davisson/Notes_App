@@ -50,6 +50,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
   5. Only then design a new abstraction, add its contract to `src/contracts/`, and document why nothing existing fit.
 - **Nothing visual or tunable is hardcoded.** Sizes, spacing, colors, fonts, radii, shadows, z-order, animation timing, zoom thresholds, culling margins, debounce intervals, size limits, retention windows, and budget targets all come from config:
   - `config/tokens.json` holds visual design tokens and the 6 built-in themes (`dark`, `light`, `obsidian`, `nord`, `solarized`, `cyberpunk`). It compiles to `src/renderer/generated/tokens.css`, and every style references a token. Custom themes are token overrides.
+  - Align navigation, tabs, pane headers and writing controls to the same spacing scale. Give file lists and writing room to breathe. At small widths, group secondary actions in keyboard-accessible menus and keep the primary action visible.
   - `config/behavior.json` holds behavioral values (autosave debounce, culling margin, zoom thresholds, text size limit, history retention, tombstone window, default keymap, etc.).
   - `config/budgets.json` holds the Performance Budget gates read by `npm run bench`.
   - Code reads config through `src/shared/config`. Custom ESLint and Stylelint rules (`eslint-rules/`) reject hardcoded pixel lengths other than `0px` and `1px`, raw hex/`rgb()`/`hsl()` colors, and non-zero numeric timer delays in `src/`. Tests, `scripts/`, `bench/`, and `fixtures/` are exempt.
@@ -91,7 +92,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | :--- | :--- | :--- |
 | `autosaveDebounceMs` | 500 ms | Quiet time after the last edit before autosave |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
-| `closeFlushTimeoutMs` | 2 s | Time before a pending save offers Keep waiting or Cancel |
+| `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
 | `watcherIgnoreGlobs` | `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
 | `renameRetryCount` / `renameRetryBackoffMs` | 5 / 50 ms, doubling | Windows atomic-rename retry |
@@ -212,9 +213,11 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 - **Extract to Note File:** Inline text cards on `.canvas` boards and cards on `.kanban` boards support one-click creation of real `.md` files in the workspace.
 - **Frictionless LLM Feeding:**
   1. **Direct Vault Co-Editing:** Any CLI/IDE AI agent reads and edits the folder directly while the app reflects changes live.
-  2. **One-Click "Copy Context Bundle":** Build and copy a structured Markdown bundle from any file (with 1-hop neighbors and relationships), folder, or whiteboard card selection—incorporating unsaved buffer edits and respecting `bundleMaxBytes`.
+  2. **Copy Context Bundle** opens an editable preview for files, folders and selected board cards. Unsaved text and one-hop relationships are included where applicable. Files may be excluded and text redacted before copying. `bundleMaxBytes` limits linked material.
+  3. **Make task** links one board card to the source Page or note. Completion belongs to the board. The task and captured excerpt can be previewed together.
 
 ### Clarification 6: Local File History (The Safety Net for Unlocked Files)
+- External changes are grouped for review in the current workspace session. Marking a file reviewed leaves disk, History and conflict decisions unchanged.
 - **The Architecture:** Every text file under `textSizeLimitBytes` (including `.canvas`, `.page`, `.kanban`, and `.docx`/`.rtf` as Markdown) is versioned in app data under `history/<workspace-id>/`, keeping the workspace folder clean.
   - **Storage:** Content-addressed blobs (`blobs/<sha256>`) plus append-only per-file logs (`log/<sha256-of-case-folded-path>.jsonl`) recording `{ time, hash, source: "app" | "external" | "restore" | "delete" | "initial" | "local-unsaved", size }`, plus an `index.json` cache snapshot. Renames/moves through `write-path` follow the file.
   - **Workspace identity:** Random UUID in app data keyed by absolute root path; `access:reattach` rebinds moved workspace folders to their previous history.
@@ -233,7 +236,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 - **Three scoped undo stacks, one visible surface:**
   1. **Per-editor text undo:** Owned by each open editor (CodeMirror, Monaco, ProseMirror, Kanban buffer undo, or Notebook Page column undo) and wired to the pane header `↶`/`↷` buttons.
   2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears on external disk reload so commands never replay over an agent's rewrite.
-  3. **Workspace operation stack (`operation-stack`):** Cross-file moves with link rewrites, History restores, and Broken Reference repairs undo/redo together with per-file `mtime` verification (surfacing conflicts instead of overwriting later edits), exposed in *Recent Operations*.
+  3. **Workspace operations** in Recent Operations include moves with link rewrites, History restores, reference repairs and linked task creation. Check each affected file before undo and redo. Task operations must preserve later board edits even when timestamps match.
 - **External changes never enter undo:** Undo is for your actions; History is for everyone's.
 
 ---

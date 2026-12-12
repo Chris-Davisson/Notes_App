@@ -1225,6 +1225,13 @@ function NotebookPaper(props: NotebookPaperProps) {
                 className={`nb-page__title${!readOnly && onRename ? ' is-editable' : ''}`}
                 data-testid="notebook-page-title"
                 title={!readOnly && onRename ? 'Click to rename page' : undefined}
+                tabIndex={!readOnly && onRename ? 0 : undefined}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  startTitleEdit();
+                }}
                 onClick={startTitleEdit}
               >
                 {pageTitleFromPath(path)}

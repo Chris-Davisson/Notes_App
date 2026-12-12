@@ -1,3 +1,4 @@
+import { FileIcon } from '../styles/Icon';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { TREE_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
@@ -250,6 +251,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
                     <button
                       type="button"
                       className={`binder__section${sec.id === activeSection ? ' is-active' : ''}`}
+                      title={sec.name}
                       data-testid={`binder-section-${sec.id || 'root'}`}
                       style={{ '--section-accent': `var(--color-canvas-${sec.accent})` } as CSSProperties}
                       onClick={() => setSelectedSection(sec.id)}
@@ -287,10 +289,11 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
         {/* Right column: Pages inside the selected section */}
         <nav className="binder__pages" aria-label="Pages" onContextMenu={openBlankPagesMenu}>
           <div className="binder__col-header">
-            <span className="binder__col-title">{sectionObj.name}</span>
+            <span className="binder__col-title" title={sectionObj.name}><span className="binder__current">{sectionObj.name}</span><span className="binder__short">Pages</span></span>
             {contents.assetCount > 0 && (
               <button
                 type="button"
+                aria-pressed={showAssets}
                 className={`binder__filter${showAssets ? ' is-active' : ''}`}
                 title="Show images, PDFs, videos, and other files in this section so you can drag them onto a page"
                 onClick={() => setShowAssets((v) => !v)}
@@ -334,8 +337,9 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
                               onClick={() => onOpen(item.path)}
                               onContextMenu={(e) => openPageMenu(e, item)}
                             >
+                              <FileIcon path={item.path} />
                               <span className="binder__page-title">{item.title}</span>
-                              {item.badge && <span className="binder__badge">{item.badge}</span>}
+                              {item.badge && !item.isNote && <span className="binder__badge">{item.badge}</span>}
                             </button>
                           )}
                         </li>

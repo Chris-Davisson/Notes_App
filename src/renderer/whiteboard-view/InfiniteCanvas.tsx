@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -38,6 +39,7 @@ import { behavior } from '../../shared/config';
 import { fileKindOf } from '../../shared/file-kind';
 import { youtubeEmbedUrl } from '../../shared/youtube';
 import { toWsPath, wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
+import { Icon } from '../styles/Icon';
 import { lengthToken } from '../tokens';
 import {
   BoardMinimap,
@@ -263,6 +265,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const [showMinimap, setShowMinimap] = useState(false);
   const [presentIndex, setPresentIndex] = useState<number | null>(null);
   const [quickSpawn, setQuickSpawn] = useState<QuickSpawnState | null>(null);
+  const toolsId = useId();
   const [openMenu, setOpenMenu] = useState<'layout' | 'export' | 'shape' | null>(null);
   const [draft, setDraft] = useState<DraftEdge | null>(null);
   const [marquee, setMarquee] = useState<CanvasRect | null>(null);
@@ -652,6 +655,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     const el = container.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if ((e.target as Element | null)?.closest?.('.wb-toolbar__extra:popover-open')) return;
       const s = interaction.current;
       if (s.mode === 'resize') {
         e.preventDefault();
@@ -992,6 +996,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   fitToContentRef.current = fitToContent;
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if ((e.target as Element).closest('.wb-toolbar')) return;
     const mod = e.ctrlKey || e.metaKey;
     const inField = (e.target as Element).closest('input, textarea, .is-entered [data-card-body]');
     if (e.key === 'Escape') {
@@ -1260,111 +1265,122 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
                 )}
               </div>
             )}
-            {!readOnly && videoUrl === null && (
-              <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">
-                + Video
-              </button>
-            )}
-            {!readOnly && videoUrl !== null && (
-              <input
-                className="wb-toolbar__input"
-                data-testid="video-url"
-                autoFocus
-                placeholder="YouTube link, then Enter"
-                value={videoUrl}
-                onChange={(e) => setVideoUrl(e.target.value)}
-                onBlur={() => !videoUrl && setVideoUrl(null)}
-                onKeyDown={(e) => {
-                  e.stopPropagation();
-                  if (e.key === 'Enter') addVideo(videoUrl);
-                  else if (e.key === 'Escape') setVideoUrl(null);
-                }}
-              />
-            )}
-            {!readOnly && (
-              <button type="button" disabled={selected.size === 0} onClick={groupSelection} title="Group the selection (Ctrl+G)">
-                Group
-              </button>
-            )}
-            <button type="button" data-testid="bundle-selection" disabled={selected.size === 0} onClick={() => props.onBundle([...selected])} title="Copy the selected cards, their files and the edges between them as context for an LLM">
-              Bundle
+            <button type="button" className="wb-toolbar__more" popoverTarget={toolsId} title="More board tools" aria-label="More board tools">
+              <Icon name="more" />
             </button>
-            {!readOnly && selectedText && (
-              <button type="button" data-testid="extract-note" onClick={() => void extract(selectedText)} title="Move this card's text into a note file beside the board">
-                Extract to Note
-              </button>
-            )}
-            {!readOnly && data.nodes.length > 1 && (
-              <div className="wb-dropdown-anchor">
-                <button type="button" onClick={() => setOpenMenu((m) => (m === 'layout' ? null : 'layout'))} title="Auto-layout cards">
-                  Layout ▾
+            <div id={toolsId} className="wb-toolbar__extra" popover="auto" onClick={(e) => {
+              const button = (e.target as Element).closest('button');
+              if (!button || button.matches('[data-testid="add-video"], .wb-dropdown-anchor > button') || !e.currentTarget.matches(':popover-open')) return;
+              e.currentTarget.hidePopover();
+            }} onToggle={(event) => {
+              if (event.newState === 'closed') setOpenMenu(null);
+            }}>
+              {!readOnly && videoUrl === null && (
+                <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">
+                  + Video
                 </button>
-                {openMenu === 'layout' && (
-                  <div className="wb-dropdown">
-                    <button type="button" onClick={() => runLayout('LR')}>
-                      Layered Flow (Left → Right)
-                    </button>
-                    <button type="button" onClick={() => runLayout('TB')}>
-                      Layered Flow (Top → Bottom)
-                    </button>
-                    <button type="button" onClick={() => runLayout('radial')}>
-                      Radial Mind-Map
-                    </button>
-                    <button type="button" onClick={() => runLayout('grid')}>
-                      Tidy Grid Pack
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            {data.nodes.length > 0 && (
-              <div className="wb-dropdown-anchor">
-                <button type="button" onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))} title="Export board to SVG or Markdown">
-                  Export ▾
+              )}
+              {!readOnly && videoUrl !== null && (
+                <input
+                  className="wb-toolbar__input"
+                  data-testid="video-url"
+                  autoFocus
+                  placeholder="YouTube link, then Enter"
+                  value={videoUrl}
+                  onChange={(e) => setVideoUrl(e.target.value)}
+                  onBlur={() => !videoUrl && setVideoUrl(null)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') addVideo(videoUrl);
+                    else if (e.key === 'Escape') setVideoUrl(null);
+                  }}
+                />
+              )}
+              {!readOnly && (
+                <button type="button" disabled={selected.size === 0} onClick={groupSelection} title="Group the selection (Ctrl+G)">
+                  Group
                 </button>
-                {openMenu === 'export' && (
-                  <div className="wb-dropdown">
-                    <button type="button" onClick={() => void exportBoard('svg')}>
-                      Export Vector .svg
-                    </button>
-                    <button type="button" onClick={() => void exportBoard('md')}>
-                      Export Canvas Doc .md
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-            <span className="wb-toolbar__gap" />
-            <button type="button" disabled={!props.canUndo} onClick={() => doc.undo()} title="Undo (Ctrl+Z)">
-              Undo
-            </button>
-            <button type="button" disabled={!props.canRedo} onClick={() => doc.redo()} title="Redo (Ctrl+Shift+Z)">
-              Redo
-            </button>
-            <span className="wb-toolbar__gap" />
-            <button type="button" className={snapEnabled ? 'is-active' : undefined} onClick={() => setSnapEnabled((s) => !s)} title="Toggle smart alignment snap guides">
-              Snap
-            </button>
-            <button type="button" className={showMinimap ? 'is-active' : undefined} onClick={() => setShowMinimap((m) => !m)} title="Toggle bird's-eye minimap">
-              Map
-            </button>
-            {presentationFrames.length > 0 && (
-              <button type="button" onClick={() => stepPresentation(0)} title="Present groups/sections as an interactive spatial deck">
-                Present
+              )}
+              <button type="button" data-testid="bundle-selection" disabled={selected.size === 0} onClick={() => props.onBundle([...selected])} title="Copy the selected cards, their files and the edges between them as context for an LLM">
+                Bundle
               </button>
-            )}
-            <span className="wb-toolbar__gap" />
-            <button type="button" onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
-              −
-            </button>
-            <span className="wb-toolbar__zoom">{`${Math.round(vp.zoom * 100)}%`}</span>
-            <button type="button" onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
-              +
-            </button>
-            <button type="button" onClick={fit} title="Fit the board">
-              Fit
-            </button>
-            {readOnly && <span className="wb-toolbar__note">Read-only</span>}
+              {!readOnly && selectedText && (
+                <button type="button" data-testid="extract-note" onClick={() => void extract(selectedText)} title="Move this card's text into a note file beside the board">
+                  Extract to Note
+                </button>
+              )}
+              {!readOnly && data.nodes.length > 1 && (
+                <div className="wb-dropdown-anchor">
+                  <button type="button" onClick={() => setOpenMenu((m) => (m === 'layout' ? null : 'layout'))} title="Auto-layout cards">
+                    Layout ▾
+                  </button>
+                  {openMenu === 'layout' && (
+                    <div className="wb-dropdown">
+                      <button type="button" onClick={() => runLayout('LR')}>
+                        Layered Flow (Left → Right)
+                      </button>
+                      <button type="button" onClick={() => runLayout('TB')}>
+                        Layered Flow (Top → Bottom)
+                      </button>
+                      <button type="button" onClick={() => runLayout('radial')}>
+                        Radial Mind-Map
+                      </button>
+                      <button type="button" onClick={() => runLayout('grid')}>
+                        Tidy Grid Pack
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {data.nodes.length > 0 && (
+                <div className="wb-dropdown-anchor">
+                  <button type="button" onClick={() => setOpenMenu((m) => (m === 'export' ? null : 'export'))} title="Export board to SVG or Markdown">
+                    Export ▾
+                  </button>
+                  {openMenu === 'export' && (
+                    <div className="wb-dropdown">
+                      <button type="button" onClick={() => void exportBoard('svg')}>
+                        Export Vector .svg
+                      </button>
+                      <button type="button" onClick={() => void exportBoard('md')}>
+                        Export Canvas Doc .md
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              <span className="wb-toolbar__gap" />
+              <button type="button" disabled={!props.canUndo} onClick={() => doc.undo()} title="Undo (Ctrl+Z)">
+                Undo
+              </button>
+              <button type="button" disabled={!props.canRedo} onClick={() => doc.redo()} title="Redo (Ctrl+Shift+Z)">
+                Redo
+              </button>
+              <span className="wb-toolbar__gap" />
+              <button type="button" className={snapEnabled ? 'is-active' : undefined} onClick={() => setSnapEnabled((s) => !s)} title="Toggle smart alignment snap guides">
+                Snap
+              </button>
+              <button type="button" className={showMinimap ? 'is-active' : undefined} onClick={() => setShowMinimap((m) => !m)} title="Toggle bird's-eye minimap">
+                Map
+              </button>
+              {presentationFrames.length > 0 && (
+                <button type="button" onClick={() => stepPresentation(0)} title="Present groups/sections as an interactive spatial deck">
+                  Present
+                </button>
+              )}
+              <span className="wb-toolbar__gap" />
+              <button type="button" onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
+                −
+              </button>
+              <span className="wb-toolbar__zoom">{`${Math.round(vp.zoom * 100)}%`}</span>
+              <button type="button" onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
+                +
+              </button>
+              <button type="button" onClick={fit} title="Fit the board">
+                Fit
+              </button>
+              {readOnly && <span className="wb-toolbar__note">Read-only</span>}
+            </div>
           </div>
         )}
 

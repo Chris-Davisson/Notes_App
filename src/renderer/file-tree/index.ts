@@ -1,6 +1,6 @@
 import type { FileTree, TreeCommand } from '../../contracts/file-tree';
 import type { NotesApi } from '../../contracts/ipc';
-import type { MoveOptions, OperationResult, OperationSummary } from '../../contracts/operation-stack';
+import type { MoveOptions, OperationResult } from '../../contracts/operation-stack';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { MutationResult } from '../../contracts/write-path';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
@@ -22,8 +22,9 @@ export interface FileTreeOptions {
    * it, moves rewrite nothing.
    */
   confirmMove?(from: WsPath, to: WsPath): Promise<MoveOptions | null>;
-  /** After a rename or move landed, with the operation (for refreshing rewritten buffers) and the path it moved from. */
-  afterMove?(operation: OperationSummary, from: WsPath): void;
+  /** The tree already knows the new paths when the shell retargets its tabs. */
+  afterMove?(from: WsPath, to: WsPath, rewritten: WsPath[]): void;
+  onMoveRefreshError?(to: WsPath): void;
 }
 
 export type FileTreeHandle = FileTree & {
@@ -41,6 +42,8 @@ export type FileTreeHandle = FileTree & {
   connect(): () => void;
   /** Re-fetches entries after an app operation the watcher does not report (undo, restore). */
   refresh(): Promise<void>;
+  /** Follow a confirmed move, including a move replayed by Undo or Redo. */
+  followMove(from: WsPath, to: WsPath, rewritten?: WsPath[]): Promise<void>;
 };
 
 export class TreeCommandError extends Error {
@@ -56,9 +59,31 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
   const notify = () => listeners.forEach((l) => l());
   const saveExpanded = () => void api.invoke('appState:set', workspaceId, EXPANDED_KEY, model.expandedPaths());
 
+  let requested = 0;
+  let applied = 0;
   const refresh = async () => {
-    model.setEntries(await api.invoke('scanner:getEntries'));
+    const revision = ++requested;
+    const entries = await api.invoke('scanner:getEntries');
+    if (revision < applied) return;
+    applied = revision;
+    model.setEntries(entries);
     notify();
+  };
+
+  const followMove = async (from: WsPath, to: WsPath, rewritten: WsPath[] = []) => {
+    // An older listing must not put the previous name back after a move.
+    applied = ++requested;
+    model.move(from, to);
+    options.afterMove?.(from, to, rewritten);
+    saveExpanded();
+    notify();
+    try {
+      await refresh();
+    } catch {
+      // The move already succeeded. Treating this as a cancelled rename
+      // would hand the user's draft back to the retired path.
+      options.onMoveRefreshError?.(to);
+    }
   };
 
   const check = (result: MutationResult | OperationResult, command: TreeCommand) => {
@@ -67,7 +92,10 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
 
   return {
     async load() {
+      const revision = ++requested;
       const [entries, expanded] = await Promise.all([api.invoke('scanner:getEntries'), api.invoke('appState:get', workspaceId, EXPANDED_KEY)]);
+      if (revision < applied) return;
+      applied = revision;
       model.setEntries(entries);
       if (Array.isArray(expanded)) model.setExpanded(expanded.filter((k): k is string => typeof k === 'string'));
       notify();
@@ -110,10 +138,9 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
           if (!moveOptions) return false;
           // An operation, so Recent Operations can undo it (VISION Clarification 8).
           const result = await api.invoke('ops:move', command.path, to, moveOptions);
-          check(result, command);
-          model.moveExpanded(command.path, to);
-          if (result.ok) options.afterMove?.(result.operation, command.path);
-          break;
+          if (!result.ok) throw new TreeCommandError(result.reason, command);
+          await followMove(command.path, to, result.operation.touched.slice(1));
+          return true;
         }
         case 'duplicate':
           check(await api.invoke('fs:copy', command.path, wsDuplicateName(command.path, (c) => model.get(c) !== undefined)), command);
@@ -143,5 +170,6 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
         notify();
       }),
     refresh,
+    followMove,
   };
 }

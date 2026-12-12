@@ -31,6 +31,42 @@ afterEach(async () => {
 });
 
 describe('workspace wiring', () => {
+  it('keeps a linked task attached to the same Page column on rename and undo', async () => {
+    const source = 'Planning #1.page';
+    const renamed = 'Renamed %.page';
+    const board = 'Boards/Project.md';
+    const content = JSON.stringify({ nodes: [{ id: 'agenda', type: 'text', text: 'Discuss rollout', x: 10, y: 10, width: 240, height: 120 }], edges: [] });
+    const original = '---\nkanban-plugin: board\n---\n\n## Next\n\nKeep this paragraph\n';
+    ws = await tempWorkspace({ ['local/' + source]: content, ['local/' + board]: original, 'local/plain.md': '## Next', 'other/plain.md': 'Other' });
+    const access = await Access.create({ registryFile: ws.abs('registry.json'), caseInsensitive: false });
+    host = createWorkspaceHost(access, false, { historyRoot: ws.abs('history') });
+    const { sessionId } = await host.open(ws.abs('local'));
+    await host.history!.ready;
+    const tasks = (path: string) => invoke('refs:tasks', path, sessionId);
+    const disk = (path: string) => readFile(ws.abs('local/' + path), 'utf8');
+    expect(await tasks(source)).toEqual({ boards: [board], tasks: [] });
+    const read = await invoke('fs:readText', board, sessionId) as { content: { contentHash: string; mtimeMs: number } };
+    const request = {
+      source, board, title: 'Send proposal', anchor: { kind: 'node', id: 'agenda' }, lane: 0,
+      version: { hash: read.content.contentHash, mtimeMs: read.content.mtimeMs },
+    };
+    expect(await invoke('ops:addTask', request, sessionId)).toMatchObject({ ok: true });
+    const linked = await disk(board);
+    expect(linked).toContain('Keep this paragraph');
+    expect(await disk(source)).toBe(content);
+    const task = { board, title: request.title, raw: '../Planning%20%231.page#node=agenda' };
+    expect(await tasks(source)).toMatchObject({ tasks: [task] });
+    expect(await invoke('ops:addTask', request, sessionId)).toMatchObject({ ok: false, reason: 'conflict' });
+    const move = await invoke('ops:move', source, renamed, { rewriteReferences: true }) as { operation: { id: string } };
+    expect(await tasks(renamed)).toMatchObject({ tasks: [{ ...task, raw: '../Renamed%20%25.page#node=agenda' }] });
+    expect(await invoke('ops:undo', move.operation.id, false)).toEqual({ ok: true });
+    expect(await disk(board)).toBe(linked);
+    expect(await tasks(source)).toMatchObject({ tasks: [task] });
+    await host.open(ws.abs('other'));
+    expect(() => invoke('ops:addTask', request, sessionId)).toThrow(/session has ended/);
+    await expect(tasks(source)).rejects.toThrow(/session has ended/);
+  });
+
   it('keeps the previous session on a failed open and rejects late buffer and history requests after switching', async () => {
     ws = await tempWorkspace({ 'a/Plan.md': 'Alpha', 'b/Plan.md': 'Bravo' });
     const access = await Access.create({ registryFile: ws.abs('registry.json'), caseInsensitive: false });

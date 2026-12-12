@@ -12,6 +12,8 @@ Infinite Whiteboard (`WhiteboardView`, `InfiniteCanvas.tsx`, `CanvasNode.tsx`, `
 
 ## Behavior
 
+The Page heading stays aligned to the viewport as the paper scrolls sideways. Enter and Space begin a title edit. Board tools move into a keyboard-accessible popover in narrow panes, with Card and Shape remaining on the board when editable.
+
 Workspace search selects and centers matching Page columns and Canvas nodes or edges. During title rename the loading view keeps a text input available so typing can continue until the destination opens. Navigation waits until the first line reaches the destination buffer or a cancelled rename returns it to the original. If the destination cannot accept edits, the Page holds the draft for copying.
 
 - **Viewport.** Pan and zoom are local state, so a gesture re-renders only the canvas component. Wheel zooms at the cursor, a trackpad pans, Ctrl/Cmd+wheel always zooms; zoom stays within `canvasMinZoom`–`canvasMaxZoom`. Left drag on empty board or middle drag anywhere pans. The viewport persists per board in workspace app state (`whiteboard.viewport:<path>`) when the board closes; a board with none opens fitted to its content.

@@ -18,6 +18,7 @@
 }
 
 .settings__banner-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -47,6 +48,8 @@
 }
 
 .settings__row {
+  flex-wrap: wrap;
+  min-height: var(--ui-strip);
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -60,7 +63,10 @@
 
 .settings__row input[type='text'],
 .settings__row select {
-  flex: 1;
+  min-height: var(--ui-control);
+  flex: 1 1 12em;
+  min-width: 0;
+  max-width: 100%;
   padding: var(--space-1) var(--space-2);
   font: inherit;
   color: var(--color-text);
@@ -133,7 +139,7 @@
 
 .settings__theme-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--size-theme-card), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-theme-card)), 1fr));
   gap: var(--space-2);
   margin: var(--space-3) 0;
 }
@@ -184,7 +190,7 @@
 
 .settings__color-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--size-inspector-sidebar), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--size-inspector-sidebar)), 1fr));
   gap: var(--space-2);
   margin-top: var(--space-3);
 }

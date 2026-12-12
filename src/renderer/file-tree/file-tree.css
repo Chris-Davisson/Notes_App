@@ -36,6 +36,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  margin-block: var(--ui-gap);
   outline: none;
 }
 
@@ -46,12 +47,12 @@
 
 .file-tree__row {
   position: absolute;
-  left: 0;
-  right: 0;
+  inset-inline: var(--ui-gap);
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding-left: calc(var(--space-2) + var(--depth) * var(--space-3));
+  gap: var(--ui-gap);
+  padding-left: min(48%, calc(var(--ui-gap) + var(--depth) * var(--ui-gutter)));
+  border-radius: var(--radius-md);
   padding-right: var(--space-2);
   white-space: nowrap;
   color: var(--color-text-muted);
@@ -79,7 +80,12 @@
 
 .file-tree__row.is-active {
   color: var(--color-text);
-  box-shadow: inset var(--size-card-border) 0 0 var(--color-accent);
+  background: var(--ui-active);
+  font-weight: var(--font-weight-medium);
+}
+
+.file-tree__row.is-active .ui-icon {
+  color: var(--color-accent);
 }
 
 .file-tree__row.is-cut {
@@ -94,17 +100,19 @@
 
 .file-tree__twisty {
   flex: none;
-  width: var(--space-3);
-  text-align: center;
   color: var(--color-text-faint);
 }
 
-.file-tree__twisty.is-closed::before {
-  content: '▸';
+.file-tree__twisty.is-closed .ui-icon {
+  transform: rotate(-90deg);
 }
 
-.file-tree__twisty.is-open::before {
-  content: '▾';
+.file-tree__twisty:is(.is-open, .is-closed) {
+  cursor: pointer;
+}
+
+.file-tree__twisty:is(.is-open, .is-closed) .ui-icon {
+  width: var(--space-3);
 }
 
 .file-tree__name {

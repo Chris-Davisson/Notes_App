@@ -61,6 +61,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       text: buffer.text,
       eol: buffer.eol,
       kind: /\.txt$/i.test(path) ? 'txt' : 'md',
+      writing: showBar && /\.(md|mdx|markdown)$/i.test(path),
       readOnly: false,
       autoFocus: false,
       ctx,

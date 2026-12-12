@@ -20,6 +20,10 @@ buffer-store, code-view, markdown-view, rich-editor, whiteboard-view, web-view, 
 
 ## Notes
 
+`FormatToolbar` keeps the editor selection on pointer presses. It uses the pane width to move secondary commands into a native popover. Below `compact-bar`, Bold and Italic remain visible beside More formatting.
+
+`task-source.ts` registers the active Markdown or Page selection by tab and checks the path before capture. Kanban source links use the reveal mechanism to return to the selected line or column.
+
 Kanban edits preserve the original source around cards, including prose, comments, blank lines and mixed line endings. The editor checks the draft’s source before applying changes and protects stale drafts in History. Search can reveal a matching task by source range or unique matching text.
 
 - `rules.ts`: `.md`/`.markdown`/`.mdx` open in Markdown (live preview) and switch to raw Text (`code`, labeled `Text` via `viewLabelFor`); `.md` files bearing Obsidian `kanban-plugin:` YAML frontmatter auto-open in Kanban and include `Kanban` via `allowedViewsFor`; `.txt` renders only as plain text (`code`, no Markdown or Rich offered); `.docx` and `.rtf` open in Rich and switch to Markdown (plus Office preview for `.docx`), through `rich-docs` (`src/main/rich-docs/BLOCK.md`); `.html`/`.htm` open as Live Web (`web`, `code`); `.canvas` opens as Whiteboard (`board`, `page`, `code`); `.page` opens as Notebook Page (`page`, `board`, `code`); `.kanban` opens as Kanban Board (`kanban`, `markdown`, `code`); tabular, notebook, diagram, SVG, and text 3D files open as Data/Media (`media`, `code`); `.json`/`.har`/`.webmanifest` open as Code (`code`, `media`); images, video, audio, PDF, fonts, archives, Office/EPUB, SQLite, WASM, and binary open as Data/Media (`media`); anything else opens as Code (`code`). `needsBuffer` says which views read the file's text so the pane holds its buffer.

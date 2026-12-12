@@ -10,6 +10,29 @@ app.setPath('sessionData', profile);
 // Fail only a named fixture's last rename, independently of History writes.
 // The marker lives outside the watched folders. No production hooks required.
 if (process.env.NOTES_TEST_FAILURES === '1') {
+  // Let the test type on both sides of a rename while the scanner reply is
+  // outstanding. No fixed delay can reliably hit this window on every Mac.
+  const { ipcMain } = require('electron');
+  const handle = ipcMain.handle.bind(ipcMain);
+  let holdListing = false;
+  ipcMain.handle = (channel, listener) => {
+    if (channel === 'ops:move') return handle(channel, async (event, ...args) => {
+      const result = await listener(event, ...args);
+      if (result.ok && args[1] === 'Handover 4.page') {
+        await new Promise((resolve) => app.once('test:deliver-move', resolve));
+        holdListing = true;
+      }
+      return result;
+    });
+    if (channel === 'scanner:getEntries') return handle(channel, async (event, ...args) => {
+      if (holdListing) {
+        holdListing = false;
+        await new Promise((resolve) => app.once('test:deliver-listing', resolve));
+      }
+      return listener(event, ...args);
+    });
+    return handle(channel, listener);
+  };
   const rename = fs.rename;
   fs.rename = async (from, to) => {
     if (to === join(profile, '..', 'Alpha', 'Slow rename.page')) {

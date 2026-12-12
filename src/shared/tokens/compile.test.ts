@@ -8,8 +8,8 @@ describe('compileTokens', () => {
     const css = compileTokens(getConfig().tokens);
     expect(css).toContain('--font-ui:');
     expect(css).toContain('--space-4: 16px;');
-    expect(css).toMatch(/:root \{[^}]*--color-bg: #090d16;/s);
-    expect(css).toMatch(/\[data-theme="light"\] \{[^}]*--color-bg: #f8fafc;/s);
+    expect(css.split(':root {')[1]?.split('}')[0]).toContain(`--color-bg: ${getConfig().tokens.themes.dark!.color!.bg};`);
+    expect(css.split('[data-theme="light"]')[1]?.split('}')[0]).toContain(`--color-bg: ${getConfig().tokens.themes.light!.color!.bg};`);
   });
 
   it('a token override changes only the computed property', () => {

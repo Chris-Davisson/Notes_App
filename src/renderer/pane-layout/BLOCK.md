@@ -20,6 +20,8 @@ config (`minPaneSizePx`). Renders pane content via `app-shell`'s `renderPane` an
 
 ## Notes
 
+Tabs share the workspace header height. The active tab scrolls into view. Left and Right cycle between tabs, and Home and End activate the first and last tab.
+
 - `model.ts` is pure: `applyLayout(layout, command, newId)` returns the next layout or the same reference when unchanged. Splits nest only across directions: splitting a pane horizontally inside a row inserts a sibling in that row.
 - Terminal tabs (`{ type: 'terminal', id }`) match identity by `id`; splitting a terminal tab creates a fresh `id` (and fresh shell).
 - Tool tabs (`search`, `settings`, `deletedFiles`, `brokenReferences`) are deduplicated per pane.

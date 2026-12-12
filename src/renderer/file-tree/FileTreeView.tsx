@@ -1,3 +1,4 @@
+import { FileIcon, Icon } from '../styles/Icon';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ClipboardEvent,
@@ -63,7 +64,7 @@ interface Props extends FileTreeViewProps {
 export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const rowHeight = lengthToken('size', 'row-height');
+  const rowHeight = lengthToken('size', 'nav-row');
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: () => rowHeight, overscan: 12 });
 
   const [selection, setSelection] = useState<TreeSelection>(EMPTY_SELECTION);
@@ -629,6 +630,7 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
                 className={classes}
                 style={{ top: item.start, height: rowHeight, ['--depth' as string]: row.depth }}
                 data-path={row.path}
+                title={row.path}
                 draggable={!isEditing}
                 onDragStart={(e) => {
                   const bundle = selection.selected.has(row.path) ? [...selection.selected] : [row.path];
@@ -680,7 +682,10 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
                     setSelection((cur) => (cur.selected.has(row.path) ? { ...cur, focused: row.path } : selectSingle(row.path)));
                     tree.toggle(row.path);
                   }}
-                />
+                >
+                  {row.kind === 'dir' ? <Icon name="down" /> : <FileIcon path={row.path} />}
+                </span>
+                {row.kind === 'dir' && <Icon name={row.expanded ? 'open' : 'folder'} />}
                 {isEditing ? <NameInput initial={editing.name} onDone={submit} /> : <span className="file-tree__name">{row.name}</span>}
               </div>
             );

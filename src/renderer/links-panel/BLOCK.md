@@ -12,6 +12,8 @@ Sidebar Links section showing incoming links, outgoing links, and board connecti
 
 ## Behavior
 
+The count sums unique incoming files, distinct outgoing destinations and individual board edges. Empty groups are omitted. Rows expose full paths on hover and scroll separately from Recent Operations.
+
 Follows the active tab's file in Workspace mode. *Linked from*: files referencing it (deduplicated). *Links to*: files it links to, with broken or ambiguous links shown as written in red. *On boards*: each `.canvas`/`.page` edge touching a card showing the file, with direction, label, neighbor card, and board name to open it. Re-queries on `refs:changed`; collapsible.
 
 ## Dependencies

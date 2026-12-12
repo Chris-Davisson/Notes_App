@@ -33,9 +33,11 @@ async function eventually(check) {
   }
 }
 
+// Exercise macOS node-pty without running a login shell or reading shell startup files.
+const testPty = process.platform === 'darwin' && !JSON.parse(await readFile('config/behavior.json', 'utf8')).terminalShell;
 const launch = () => electron.launch({
   args: ['scripts/desktop/isolated.cjs', '--bench-workspace', alpha],
-  env: { ...process.env, NOTES_TEST_PROFILE: profile, NOTES_TEST_FAILURES: '1', NODE_ENV: 'production' },
+  env: { ...process.env, ...(testPty ? { SHELL: '/usr/bin/true' } : {}), NOTES_TEST_PROFILE: profile, NOTES_TEST_FAILURES: '1', NODE_ENV: 'production' },
 });
 
 async function regression(app) {
@@ -171,8 +173,42 @@ async function regression(app) {
     await page.getByRole('button', { name: 'Dismiss confirmation' }).click();
     console.log('OK  Failed save and unavailable History block switching, Save a copy and Retry recover the edit');
     await testBundle({ app, page, alpha, open, by, autosave, eventually });
+    await page.getByRole('button', { name: 'Dismiss confirmation' }).click();
     await testChanges({ page, alpha, by, eventually });
     await testTasks({ page, alpha, open, by, eventually });
+
+    const scale = (value) => page.evaluate((scale) =>
+      window.notesApi.invoke('settings:set', { typography: { scale, uiFont: null, monoFont: null } }), value);
+    await scale(1.5);
+    await page.getByRole('button', { name: 'Split right' }).click();
+    await by('md-content').nth(1).waitFor();
+    const headers = page.locator('.pane .app-shell__header');
+    await eventually(async () => {
+      assert.equal(await headers.count(), 2);
+      assert.ok(await headers.evaluateAll((els) => els.every((el) =>
+        el.scrollWidth <= el.clientWidth && el.querySelector('.app-shell__title').clientWidth > 0)));
+    });
+    await headers.last().getByTestId('make-task').focus();
+    await page.keyboard.press('Enter');
+    await by('task-title').waitFor();
+    await page.keyboard.press('Escape');
+    await by('task-title').waitFor({ state: 'hidden' });
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+w');
+    await headers.nth(1).waitFor({ state: 'detached' });
+    await scale(1);
+    console.log('OK  Split panes at 150% text retain a visible filename and keyboard access to Make task');
+
+    if (testPty) {
+      await by('new-terminal').click();
+      const terminal = by('terminal-view');
+      const exited = terminal.getByText('Exited with code 0', { exact: true });
+      await exited.waitFor();
+      await by('terminal-start').click();
+      await exited.waitFor();
+      await page.keyboard.press('Meta+w');
+      await terminal.waitFor({ state: 'hidden' });
+      console.log('OK  macOS starts and restarts a real pseudo-terminal without loading a login shell');
+    }
 
     await open('Launch.kanban');
     await by('kanban-card-check').first().click();
@@ -213,8 +249,31 @@ async function regression(app) {
       await by('binder-add-page').click();
       await by('notebook-page-title-input').fill(title);
       await page.keyboard.press('Enter');
-      await page.keyboard.type('First line ' + i);
+      if (i === 4) {
+        const waiting = (name) => eventually(async () =>
+          assert.ok(await app.evaluate(({ app }, event) => app.listenerCount(event) > 0, name), name));
+        const deliver = (name) => app.evaluate(({ app }, event) => app.emit(event), name);
+        try {
+          await page.keyboard.type('Fir');
+          await waiting('test:deliver-move');
+          await deliver('test:deliver-move');
+          await waiting('test:deliver-listing');
+          const pane = page.locator('[data-testid="pane-ready"][data-path="Handover 4.page"]');
+          const body = pane.getByTestId('page-column-editor');
+          await body.waitFor();
+          assert.equal(await body.inputValue(), 'Fir');
+          await page.keyboard.type('st line 4');
+          assert.equal(await body.inputValue(), 'First line 4');
+        } finally {
+          await deliver('test:deliver-move');
+          await deliver('test:deliver-listing');
+        }
+      } else {
+        await page.keyboard.type('First line ' + i);
+      }
       await eventually(async () => assert.equal(JSON.parse(await disk(title + '.page')).nodes[0]?.text, 'First line ' + i));
+      assert.equal(await by('pane-ready').getAttribute('data-path'), title + '.page');
+      assert.ok(await by('page-column-editor').evaluate((el) => el === document.activeElement));
     }
     assert.equal(await disk('Shapes.page'), shapes);
     console.log('OK  Blank shape and edge preserved, typing immediately after rename saved');

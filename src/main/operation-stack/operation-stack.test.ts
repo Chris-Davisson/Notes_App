@@ -69,6 +69,32 @@ async function setup(files: Record<string, string>) {
 }
 
 describe('operation-stack', () => {
+  it('undoes and redoes a new linked board without replacing another file or deleting later edits', async () => {
+    const { ops, exists } = await setup({ 'Source.md': 'Call Bob' });
+    const board = p('Tasks.kanban');
+    const request = { board, source: p('Source.md'), title: 'Call Bob', anchor: { kind: 'line' as const, line: 1 }, lane: 0, version: null };
+    expect(await ops.addTask(request)).toMatchObject({ ok: true, operation: { id: 'op1', kind: 'addTask' } });
+    const text = await readFile(ws.abs(board), 'utf8');
+    expect(text).toContain('[Source](./Source.md#L1)');
+    expect(await ops.addTask(request)).toMatchObject({ ok: false });
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await exists(board)).toBe(false);
+    await writeFile(ws.abs(board), 'Another board');
+    expect(await ops.redo('op1', true)).toMatchObject({ ok: false, reason: 'changedSince' });
+    expect(await readFile(ws.abs(board), 'utf8')).toBe('Another board');
+    await rm(ws.abs(board));
+    expect(await ops.redo('op1', false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs(board), 'utf8')).toBe(text);
+    const { mtime, atime } = await stat(ws.abs(board));
+    const edited = text.replace('Call Bob', 'Call Sam');
+    await writeFile(ws.abs(board), edited);
+    await utimes(ws.abs(board), atime, mtime);
+    const versions = await history.list(board);
+    expect(await ops.undo('op1', true)).toMatchObject({ ok: false, reason: 'changedSince' });
+    expect(await readFile(ws.abs(board), 'utf8')).toBe(edited);
+    expect(await history.list(board)).toEqual(versions);
+  });
+
   it('moves a file, lists the operation, and undoes it', async () => {
     const { ops, lists, exists } = await setup({ 'a.md': 'A' });
     const moved = await ops.move(p('a.md'), p('notes/b.md'));

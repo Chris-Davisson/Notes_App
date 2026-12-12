@@ -192,33 +192,50 @@ let nextRequest = 0;
 let leaving = false;
 async function confirmFlush(win: BrowserWindow, request: number, reason: LeaveReason): Promise<boolean> {
   if (win.webContents.isCrashed()) return true;
+  const prompt = new AbortController();
+  let answer: boolean | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let off = () => {};
-  const reply = new Promise<boolean>((resolve) => {
-    off = onSend('app:flushComplete', (id, safe) => {
-      if (id === request) resolve(safe === true);
-    });
-    emit('app:flushBeforeClose', request, reason);
-  });
   try {
-    for (;;) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const result = await Promise.race([
-        reply,
-        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), behavior('closeFlushTimeoutMs')); }),
-      ]);
-      clearTimeout(timer);
-      if (result !== null) return result;
-      if (win.isDestroyed()) return false;
-      const choice = await dialog.showMessageBox(win, {
-        type: 'warning',
-        message: 'Still protecting your changes',
-        detail: 'Some files have not finished saving. Wait for them or cancel and return to your notes.',
-        buttons: ['Keep waiting', 'Cancel'],
-        cancelId: 1,
+    const reply = new Promise<boolean>((resolve) => {
+      off = onSend('app:flushComplete', (id, safe) => {
+        if (id !== request || answer !== undefined) return;
+        answer = safe === true;
+        resolve(answer);
+        // A late acknowledgement dismisses either sheet. A failed save
+        // always returns the user to their workspace.
+        prompt.abort();
       });
-      if (choice.response !== 0) return false;
-    }
+      emit('app:flushBeforeClose', request, reason);
+    });
+    const result = await Promise.race([
+      reply,
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), behavior('closeFlushTimeoutMs')); }),
+    ]);
+    if (result !== null) return result;
+    if (win.isDestroyed()) return false;
+
+    // One sheet waits for the actual acknowledgement, without a repeating
+    // timeout. Folder switches and reloads can never bypass the save check.
+    const action = reason === 'quit' ? 'Quit' : reason === 'close' ? 'Close' : null;
+    const show = (message: string, detail: string, buttons: string[]) => dialog.showMessageBox(win, {
+      type: 'warning', message, detail, buttons, defaultId: 0, cancelId: 0, signal: prompt.signal,
+    });
+    const choice = await show(
+      'Waiting for the editor',
+      'Notes hasn’t confirmed that your edits are saved. This message will close when the editor responds. Choose Cancel to return to your notes.',
+      action ? ['Cancel', action + ' Anyway…'] : ['Cancel'],
+    );
+    if (answer !== undefined) return answer;
+    if (!action || choice.response !== 1 || win.isDestroyed()) return false;
+    const confirm = await show(
+      action + ' without confirming saves?',
+      'Unsaved edits in any open tab may be lost, including edits that haven’t reached History. Only continue if the editor is stuck.',
+      ['Cancel', action + ' Anyway'],
+    );
+    return answer ?? (confirm.response === 1 && !win.isDestroyed());
   } finally {
+    clearTimeout(timer);
     off();
   }
 }

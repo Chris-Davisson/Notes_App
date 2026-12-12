@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent } from 'react';
+import { Icon, type IconName } from '../styles/Icon';
+import { useCompactBar } from '../styles/useCompactBar';
 
 /**
  * Block: view-renderers. The formatting bar above the Rich and Markdown
@@ -59,18 +61,21 @@ const keep = (e: ReactMouseEvent) => e.preventDefault();
 const MOD = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
 export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
+  const { ref: barRef, compact } = useCompactBar();
+  const moreId = useId();
   const state = useSyncExternalStore(adapter.subscribe, adapter.state);
   const [linking, setLinking] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
+  const extra = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (linking !== null) input.current?.focus();
   }, [linking !== null]);
 
-  const button = (key: string, label: string, title: string, active: boolean, run: () => void, cls = '') => (
+  const button = (key: IconName, title: string, active: boolean, run: () => void) => (
     <button
       key={key}
       type="button"
-      className={`format-bar__button${active ? ' is-active' : ''}${cls ? ` ${cls}` : ''}`}
+      className={`format-bar__button${active ? ' is-active' : ''}`}
       data-testid={`format-${key}`}
       title={title}
       aria-label={title}
@@ -78,46 +83,48 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
       onMouseDown={keep}
       onClick={run}
     >
-      {label}
+      <Icon name={key} />
     </button>
   );
   const sep = (key: string) => <span key={key} className="format-bar__sep" aria-hidden />;
   const finishLink = (url: string | null) => {
     setLinking(null);
+    if (extra.current?.matches(':popover-open')) extra.current.hidePopover();
     if (url !== null) adapter.setLink(url.trim());
     adapter.focus();
   };
 
-  return (
-    <div className="format-bar" role="toolbar" aria-label="Formatting" data-testid="format-bar" onMouseDown={(e) => e.target === e.currentTarget && keep(e)}>
-      <select
-        className="format-bar__style"
-        data-testid="format-style"
-        title="Paragraph style"
-        value={state.block}
-        onChange={(e) => {
-          adapter.setBlock(e.target.value as BlockStyle);
-          adapter.focus();
-        }}
-      >
-        {STYLES.map((s) => (
-          <option key={s.value} value={s.value}>
-            {s.label}
-          </option>
-        ))}
-      </select>
-      {sep('s1')}
-      {button('bold', 'B', `Bold (${MOD}B)`, state.marks.bold, () => adapter.toggleMark('bold'), 'format-bar__button--bold')}
-      {button('italic', 'I', `Italic (${MOD}I)`, state.marks.italic, () => adapter.toggleMark('italic'), 'format-bar__button--italic')}
-      {button('strike', 'S', 'Strikethrough', state.marks.strike, () => adapter.toggleMark('strike'), 'format-bar__button--strike')}
-      {button('code', '</>', 'Inline code', state.marks.code, () => adapter.toggleMark('code'), 'format-bar__button--mono')}
+  const styleMenu = (
+    <select
+      className="format-bar__style"
+      data-testid="format-style"
+      title="Paragraph style"
+      aria-label="Paragraph style"
+      value={state.block}
+      onChange={(e) => {
+        adapter.setBlock(e.target.value as BlockStyle);
+        adapter.focus();
+      }}
+    >
+      {STYLES.map((s) => (
+        <option key={s.value} value={s.value}>
+          {s.label}
+        </option>
+      ))}
+    </select>
+  );
+  const secondary = (
+    <>
+      {button('strike', 'Strikethrough', state.marks.strike, () => adapter.toggleMark('strike'))}
+      {button('code', 'Inline code', state.marks.code, () => adapter.toggleMark('code'))}
       {linking === null ? (
-        button('link', '🔗', state.link ? 'Edit or remove link' : 'Link', state.link, () => setLinking(''))
+        button('link', state.link ? 'Edit or remove link' : 'Link', state.link, () => setLinking(''))
       ) : (
         <input
           ref={input}
           className="format-bar__link"
           data-testid="format-link-input"
+          aria-label="Link address"
           placeholder={state.link ? 'New address, or empty to remove' : 'https://… then Enter'}
           value={linking}
           onChange={(e) => setLinking(e.target.value)}
@@ -131,14 +138,37 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
           }}
         />
       )}
-      {sep('s2')}
-      {button('bullet', '•≡', 'Bulleted list', state.list === 'bullet', () => adapter.toggleList('bullet'))}
-      {button('ordered', '1≡', 'Numbered list', state.list === 'ordered', () => adapter.toggleList('ordered'))}
-      {button('check', '☑', 'Checklist', state.list === 'check', () => adapter.toggleList('check'))}
-      {sep('s3')}
-      {button('quote', '❝', 'Quote', state.quote, () => adapter.toggleQuote())}
-      {button('rule', '―', 'Horizontal line', false, () => adapter.insertRule())}
-      {button('table', '⊞', 'Insert table', false, () => adapter.insertTable())}
+    </>
+  );
+
+  return (
+    <div ref={barRef} className="format-bar" role="toolbar" aria-label="Formatting" data-testid="format-bar" onMouseDown={(e) => e.target === e.currentTarget && keep(e)}>
+      {!compact && styleMenu}
+      {sep('s1')}
+      {button('bold', `Bold (${MOD}B)`, state.marks.bold, () => adapter.toggleMark('bold'))}
+      {button('italic', `Italic (${MOD}I)`, state.marks.italic, () => adapter.toggleMark('italic'))}
+      {!compact && secondary}
+      <button type="button" className="format-bar__button format-more" popoverTarget={moreId} title="More formatting" aria-label="More formatting" onMouseDown={keep}>
+        <Icon name="more" />
+      </button>
+      <div ref={extra} className="format-extra" id={moreId} popover="auto" onClick={(e) => {
+        const action = (e.target as Element).closest('button');
+        if (action && action.dataset.testid !== 'format-link' && e.currentTarget.matches(':popover-open')) {
+          e.currentTarget.hidePopover();
+          adapter.focus();
+        }
+      }}>
+        {compact && styleMenu}
+        {compact && secondary}
+        {sep('s2')}
+        {button('bullet', 'Bulleted list', state.list === 'bullet', () => adapter.toggleList('bullet'))}
+        {button('ordered', 'Numbered list', state.list === 'ordered', () => adapter.toggleList('ordered'))}
+        {button('check', 'Checklist', state.list === 'check', () => adapter.toggleList('check'))}
+        {sep('s3')}
+        {button('quote', 'Quote', state.quote, () => adapter.toggleQuote())}
+        {button('rule', 'Horizontal line', false, () => adapter.insertRule())}
+        {button('table', 'Insert table', false, () => adapter.insertTable())}
+      </div>
     </div>
   );
 }

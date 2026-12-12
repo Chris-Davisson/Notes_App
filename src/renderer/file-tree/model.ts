@@ -132,9 +132,27 @@ export class TreeModel {
     this.cache = null;
   }
 
-  /** Keeps expansion when a folder is renamed or moved. */
-  moveExpanded(from: WsPath, to: WsPath): void {
+  /** Project a confirmed disk move before the tabs follow it. The next scanner
+   * snapshot reconciles metadata, but can arrive many keystrokes later. */
+  move(from: WsPath, to: WsPath): void {
     const f = this.key(from);
+    const source = this.entries.get(f);
+    if (source?.kind === 'file') {
+      this.apply([{ type: 'delete', path: from }, { type: 'create', stat: { ...source, path: to } }]);
+      return;
+    }
+    if (source) {
+      const destination = this.key(to);
+      const stats: FileStat[] = [];
+      for (const [key, stat] of this.entries) {
+        if (key === f || key.startsWith(`${f}/`)) {
+          stats.push({ ...stat, path: (to + stat.path.slice(source.path.length)) as WsPath });
+        } else if (key !== destination && !key.startsWith(`${destination}/`)) {
+          stats.push(stat);
+        }
+      }
+      this.setEntries(stats);
+    }
     for (const k of [...this.expanded]) {
       if (k === f || k.startsWith(`${f}/`)) {
         this.expanded.delete(k);

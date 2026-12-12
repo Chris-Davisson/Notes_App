@@ -41,7 +41,8 @@ export async function testBundle({ app, page, alpha, open, by, autosave, eventua
   const writes = () => clipboardStub.evaluate((stub) => stub.writes);
   try {
     await writeFile(join(alpha, 'BundleA.md'), 'Previous linked material');
-    await writeFile(join(alpha, 'BundleB.md'), 'Current linked material');
+    const windowsText = 'Current linked material\r\nConfidential notes\r\n';
+    await writeFile(join(alpha, 'BundleB.md'), windowsText);
     await writeFile(join(alpha, source), disk);
     await open(source);
     const editor = page.locator('[data-testid="pane-ready"][data-path="BundleSource.md"] .cm-content');
@@ -105,6 +106,14 @@ export async function testBundle({ app, page, alpha, open, by, autosave, eventua
     await by('bundle-copy').click();
     await by('bundle-prompt').waitFor({ state: 'hidden' });
     assert.deepEqual(await writes(), [redacted]);
+    await show();
+    const untouched = await preview.inputValue();
+    assert.ok(untouched.includes('Current linked material\nConfidential notes'));
+    await checkSize(untouched);
+    await by('bundle-copy').click();
+    await by('bundle-prompt').waitFor({ state: 'hidden' });
+    assert.deepEqual(await writes(), [redacted, untouched]);
+    assert.equal(await readFile(join(alpha, 'BundleB.md'), 'utf8'), windowsText);
     assert.equal(await readFile(join(alpha, source), 'utf8'), disk);
     await autosave(true);
     await eventually(async () => assert.equal(await readFile(join(alpha, source), 'utf8'), draft));

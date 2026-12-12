@@ -1,6 +1,7 @@
 /* Block: whiteboard-view. Every size, color and layer comes from config/tokens.json. */
 
 .whiteboard {
+  container: whiteboard / inline-size;
   position: relative;
   flex: 1;
   min-height: 0;
@@ -513,9 +514,11 @@
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  height: var(--size-toolbar-height);
+  flex-wrap: wrap;
+  max-width: calc(100% - var(--ui-gutter));
+  min-height: var(--ui-strip);
   padding: 0 var(--space-1);
-  font-size: var(--font-size-xs);
+  font-size: var(--font-size-sm);
   background-color: var(--color-surface-raised);
   border: var(--size-hairline) solid var(--color-border);
   border-radius: var(--radius-md);
@@ -523,6 +526,8 @@
 }
 
 .wb-toolbar button {
+  min-height: var(--ui-control);
+  min-width: var(--ui-control);
   padding: var(--space-1) var(--space-2);
   font: inherit;
   color: var(--color-text);
@@ -541,7 +546,41 @@
   cursor: default;
 }
 
+.wb-toolbar__more { display: none; }
+.wb-toolbar__extra:not(:popover-open) { display: contents; }
+
+.wb-toolbar__extra:popover-open {
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  inset: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  width: min(80vw, var(--size-toolbar-input));
+  max-height: 60vh;
+  overflow: auto;
+  margin: var(--space-1) 0;
+  padding: var(--ui-gap);
+  font: inherit;
+  background: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.wb-toolbar__extra:popover-open .wb-toolbar__gap { display: none; }
+.wb-toolbar__extra:popover-open .wb-dropdown-anchor:has(.wb-dropdown) { width: 100%; }
+.wb-toolbar__extra:popover-open .wb-dropdown { position: static; min-width: 0; }
+.wb-toolbar__extra:popover-open .wb-dropdown button { white-space: normal; }
+
+@container whiteboard (width < 76em) {
+  .wb-toolbar__extra:not(:popover-open) { display: none; }
+  .wb-toolbar__more { display: grid; place-items: center; }
+}
+
 .wb-toolbar__input {
+  max-width: 100%;
   width: var(--size-toolbar-input);
   padding: var(--space-1) var(--space-2);
   font: inherit;

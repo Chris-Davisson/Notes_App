@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReattachCandidate } from '../../contracts/access';
 import type { OperationSummary } from '../../contracts/operation-stack';
 import type { WsPath } from '../../contracts/paths';
+import { Icon } from '../styles/Icon';
 import { api } from '../ipc';
 
 /** Recent Operations (VISION Clarification 8): every workspace operation with Undo and Redo, newest first. */
@@ -49,14 +50,14 @@ export function RecentOperations({
   if (ops.length === 0) return null;
   return (
     <section className="recent-ops" data-testid="recent-operations">
-      <button type="button" className="recent-ops__header" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
-        Recent Operations ({ops.length})
+      <button type="button" className="workspace-row recent-ops__header" aria-label={`Recent Operations (${ops.length})`} title="Recent Operations" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
+        <Icon name="history" /><span>Recent<span className="workspace-long"> Operations</span></span><span className="workspace-count">{ops.length}</span><Icon name="down" />
       </button>
       {expanded && (
         <ul className="recent-ops__list">
           {ops.map((op) => (
             <li key={op.id} className="recent-ops__item">
-              <span className="recent-ops__label" title={new Date(op.time).toLocaleString()}>
+              <span className="recent-ops__label" title={`${op.label} · ${new Date(op.time).toLocaleString()}`}>
                 {op.label}
               </span>
               {op.undone ? (

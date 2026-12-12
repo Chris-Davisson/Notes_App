@@ -80,7 +80,8 @@ export function createTerminalSessions(api: NotesApi): TerminalSessions {
       if (this.state === 'starting' || this.state === 'running') return;
       this.set('starting', null);
       const result = await api.invoke('terminal:start', this.id, cols, rows);
-      if (sessions.get(this.id) !== this) return;
+      // A very short process can report its exit before the start reply.
+      if (sessions.get(this.id) !== this || this.state === 'exited') return;
       if (result.ok) {
         this.shell = result.shell;
         this.set('running', null);
@@ -120,7 +121,7 @@ export function createTerminalSessions(api: NotesApi): TerminalSessions {
       const offData = api.on('terminal:data', (id, data) => sessions.get(id)?.write(data));
       const offExit = api.on('terminal:exit', (id, code) => {
         const s = sessions.get(id);
-        if (!s || s.state !== 'running') return;
+        if (!s || (s.state !== 'running' && s.state !== 'starting')) return;
         s.write(`\r\n[Process exited with code ${code}]\r\n`);
         s.set('exited', `Exited with code ${code}`);
       });

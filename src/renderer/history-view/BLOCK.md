@@ -12,6 +12,8 @@ Review external changes, compare saved versions with disk, and recover deleted f
 
 ## Behavior
 
+A narrow History pane stacks the scrollable version list above the comparison. The External changes control shares the sidebar footer alignment and exposes an unread count.
+
 - `ExternalChanges` groups nearby `watcher:externalChanges` events using `externalReviewGroupMs`. The current workspace session keeps the latest event per path up to `externalReviewLimit`, with a notice when it drops older rows. Each path can be marked reviewed or unreviewed. Further edits reopen review. The dialog reads buffer status only for visible rows. Open shows an existing file, and History marks the item reviewed and opens its versions, including deleted files. Reviewing items never writes files or resolves conflicts.
 - When the latest disk entry is external, History initially compares the preceding different disk version against the current file. Review draft instead selects the latest unsaved entry. Version entries are keyboard-focusable buttons. Restore waits for the selected blob and a successful disk read or a confirmed deletion.
 

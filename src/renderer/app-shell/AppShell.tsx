@@ -21,6 +21,7 @@ import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { ExternalChanges } from '../history-view/ExternalChanges';
+import { Icon } from '../styles/Icon';
 import { LinksPanel } from '../links-panel/LinksPanel';
 import { api } from '../ipc';
 import { activeTab, applyLayout, emptyLayout, findPane, panesOf, restoreLayout, sameContent } from '../pane-layout/model';
@@ -45,6 +46,7 @@ import { PaneView, titleOf } from './PaneView';
 import { ReattachPrompt, RecentOperations } from './Sidebar';
 import { clampSidebarWidth } from './sidebar-width';
 import { RecoveryNotices, useWorkspaceExit } from './recovery';
+import { ViewBoundary } from './ViewBoundary';
 import { useTabHolds } from './tab-holds';
 import './app-shell.css';
 
@@ -129,7 +131,9 @@ export function AppShell() {
   if (!info || !registry) return <div className="app-shell" />;
   return workspace && buffers ? (
     <ThemeContext.Provider value={theme}>
-      <Workspace key={workspace.sessionId} exit={exit} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} />
+      <ViewBoundary key={workspace.sessionId} label="the workspace">
+        <Workspace exit={exit} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} />
+      </ViewBoundary>
     </ThemeContext.Provider>
   ) : (
     <Welcome
@@ -260,10 +264,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           return new Promise<MoveOptions | null>((resolve) => setMovePrompt({ from, to, plan, skip, resolve }));
         },
         // Tabs follow the moved file; rewritten files the watcher never reports are refreshed (the moved file comes first).
-        afterMove: (operation, from) => {
-          if (from) commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to: operation.touched[0]! }, newId) : l));
-          operation.touched.slice(1).forEach((path) => void buffers.refresh(path));
+        afterMove: (from, to, rewritten) => {
+          commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to }, newId) : l));
+          rewritten.forEach((path) => void buffers.refresh(path));
         },
+        onMoveRefreshError: (to) => setNotice(`Moved to ${to}. Could not refresh the file list.`),
       }),
     [workspace.id, info, buffers],
   );
@@ -316,7 +321,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         .map(activeTab)
         .filter((t): t is Tab => t?.content.type === 'file');
       firstPaint.pending = new Set(active.filter((t) => t.content.type === 'file' && needsBuffer(t.content.path, t.content.view)).map((t) => t.id));
-      for (const t of active) if (t.content.type === 'file') void preloadView(t.content.view).then(() => t.content.type === 'file' && t.content.view !== 'board' && performance.mark(t.content.view === 'rich' ? 'rich:loaded' : t.content.view === 'markdown' ? 'markdown:loaded' : 'monaco:loaded'));
+      for (const { content } of active) {
+        if (content.type !== 'file') continue;
+        const { view } = content;
+        // Preload is speculative. The mounted pane owns the error UI and
+        // releases firstPaint even if the editor cannot start.
+        void preloadView(view).then(() => {
+          if (view !== 'board') performance.mark(view === 'rich' ? 'rich:loaded' : view === 'markdown' ? 'markdown:loaded' : 'monaco:loaded');
+        }, () => {});
+      }
       // A restored terminal tab waits for Start: no shell runs until asked for (Phase 7 decision 5).
       terminals.markRestored(panesOf(l.root).flatMap((p) => p.tabs.flatMap((t) => (t.content.type === 'terminal' ? [t.content.id] : []))));
       commitLayout(l);
@@ -616,9 +629,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     async (op: OperationSummary) => {
       setCreatedTask((current) => current?.operation.id === op.id ? null : current);
       if (op.kind === 'move' && op.from && op.touched[0]) {
-        commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.touched[0]!, to: op.from! }, newId) : l));
-      }
-      await tree.refresh();
+        await tree.followMove(op.touched[0], op.from);
+      } else await tree.refresh();
       const moved = op.kind === 'move' ? op.touched[0] : undefined;
       for (const path of op.touched) if (!moved || !wsIsWithin(path, moved, info.caseInsensitivePaths)) await buffers.refresh(path);
       if (op.kind === 'move' && op.from) await buffers.refresh(op.from);
@@ -630,9 +642,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const redone = useCallback(
     async (op: OperationSummary) => {
       if (op.kind === 'move' && op.from && op.touched[0]) {
-        commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.from!, to: op.touched[0]! }, newId) : l));
-      }
-      await tree.refresh();
+        await tree.followMove(op.from, op.touched[0]);
+      } else await tree.refresh();
       for (const path of op.touched) await buffers.refresh(path);
     },
     [tree, buffers],
@@ -912,6 +923,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const renderPane = useCallback(
     (pane: PaneNode, active: boolean) => (
       <PaneView
+        workspaceLabel={workspace.label}
+        zen={!!layout?.zen}
         pane={pane}
         active={active}
         services={services}
@@ -936,7 +949,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         notebookMode={notebookMode}
       />
     ),
-    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
+    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
   return (
@@ -944,97 +957,93 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       className={`app-shell${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
       style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
     >
-        <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
-          <div
-            className="app-shell__resize"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize sidebar (double-click resets)"
-            data-testid="sidebar-resize"
-            onPointerDown={startSidebarDrag}
-            onDoubleClick={() => void engine.set({ sidebarWidth: null })}
-          />
-          <div className="app-shell__header">
-            <span className="app-shell__title" title={workspace.label}>{workspace.label}</span>
-            <button
-              type="button"
-              className="app-shell__icon"
-              data-testid="open-settings"
-              title="Settings"
-              aria-label="Settings"
-              onClick={() => openContent({ type: 'settings' })}
-            >
-              ⚙
-            </button>
-            <button type="button" className="app-shell__link" onClick={() => void api.invoke('access:openWorkspaceDialog')}>
-              Open…
-            </button>
-          </div>
-          <WorkspaceActions registry={registry} notebook={notebookMode} destination={destination} />
-          <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />
-          <ReattachPrompt workspaceId={workspace.id} />
-          <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
-            {notebookMode ? (
-              <BinderSidebar
-                tree={tree}
-                activePath={activePath}
-                renameRequest={renameRequest}
-                onOpen={openInPlace}
-                onSection={setSection}
-                onNewPage={newPage}
-                onNewKanban={newKanban}
-                onOpenSettings={() => openContent({ type: 'settings' })}
-              />
-            ) : (
-              <FileTreeView
-                tree={tree}
-                activePath={activePath}
-                renameRequest={renameRequest}
-                caseInsensitive={info.caseInsensitivePaths}
-                onOpen={openInPlace}
-                onOpenInNewTab={openInNewTab}
-                onUndoOperation={() => void undoLatestOperation()}
-                onRedoOperation={() => void redoLatestOperation()}
-                extraItems={(row, selectedPaths) => {
-                  const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
-                  const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
-                  const targetDir = row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath);
-                  return [
-                    ...(row?.kind === 'file' && selectedPaths.length <= 1 ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
-                    {
-                      label: bundleLabel,
-                      run: () =>
-                        bundle(
-                          filesInSelection.length > 1
-                            ? { kind: 'files', paths: filesInSelection }
-                            : row?.kind === 'file'
-                              ? { kind: 'files', paths: [row.path] }
-                              : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
-                        ),
-                    },
-                    { label: 'New Page', run: () => void newPage(targetDir) },
-                    { label: 'New Board', run: () => void newBoard(targetDir) },
-                    { label: 'New Kanban Board', run: () => void newKanban(targetDir) },
-                    { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
-                    { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
-                    { label: 'Settings', run: () => openContent({ type: 'settings' }) },
-                  ];
-                }}
-              />
-            )}
-          </div>
-          {!notebookMode && (
-            <>
-              <RecentOperations
-                allowAction={allowTaskAction}
-                onUndone={(op) => void undone(op)}
-                onRedone={(op) => void redone(op)}
-                onShowHistory={(path) => openContent({ type: 'history', path })}
-              />
-              <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
-            </>
+      <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
+        <div
+          className="app-shell__resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar (double-click resets)"
+          data-testid="sidebar-resize"
+          onPointerDown={startSidebarDrag}
+          onDoubleClick={() => void engine.set({ sidebarWidth: null })}
+        />
+        <div className="app-shell__header workspace-heading">
+          <button type="button" className="workspace-heading__open" aria-label="Open…" title={`${workspace.label} · Open another workspace`}
+            onClick={() => void api.invoke('access:openWorkspaceDialog')}>
+            <img src="./icon.svg" alt="" draggable={false} />
+            <span className="app-shell__title">{workspace.label}</span>
+            <Icon name="down" />
+          </button>
+          <button type="button" className="app-shell__icon" data-testid="open-settings" title="Settings"
+            aria-label="Settings" onClick={() => openContent({ type: 'settings' })}>
+            <Icon name="settings" />
+          </button>
+        </div>
+        <WorkspaceActions registry={registry} notebook={notebookMode} destination={destination} />
+        <ReattachPrompt workspaceId={workspace.id} />
+        <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
+          {notebookMode ? (
+            <BinderSidebar
+              tree={tree}
+              activePath={activePath}
+              renameRequest={renameRequest}
+              onOpen={openInPlace}
+              onSection={setSection}
+              onNewPage={newPage}
+              onNewKanban={newKanban}
+              onOpenSettings={() => openContent({ type: 'settings' })}
+            />
+          ) : (
+            <FileTreeView
+              tree={tree}
+              activePath={activePath}
+              renameRequest={renameRequest}
+              caseInsensitive={info.caseInsensitivePaths}
+              onOpen={openInPlace}
+              onOpenInNewTab={openInNewTab}
+              onUndoOperation={() => void undoLatestOperation()}
+              onRedoOperation={() => void redoLatestOperation()}
+              extraItems={(row, selectedPaths) => {
+                const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
+                const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
+                const targetDir = row ? (row.kind === 'dir' ? row.path : wsDirname(row.path)) : ('' as WsPath);
+                return [
+                  ...(row?.kind === 'file' && selectedPaths.length <= 1 ? [{ label: 'History', run: () => openContent({ type: 'history', path: row.path }) }] : []),
+                  {
+                    label: bundleLabel,
+                    run: () =>
+                      bundle(
+                        filesInSelection.length > 1
+                          ? { kind: 'files', paths: filesInSelection }
+                          : row?.kind === 'file'
+                            ? { kind: 'files', paths: [row.path] }
+                            : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
+                      ),
+                  },
+                  { label: 'New Page', run: () => void newPage(targetDir) },
+                  { label: 'New Board', run: () => void newBoard(targetDir) },
+                  { label: 'New Kanban Board', run: () => void newKanban(targetDir) },
+                  { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
+                  { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
+                  { label: 'Settings', run: () => openContent({ type: 'settings' }) },
+                ];
+              }}
+            />
           )}
-        </aside>
+        </div>
+        <div className="workspace-foot">
+          {!notebookMode && <>
+            <RecentOperations
+              allowAction={allowTaskAction}
+              onUndone={(op) => void undone(op)}
+              onRedone={(op) => void redone(op)}
+              onShowHistory={(path) => openContent({ type: 'history', path })}
+            />
+            <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
+          </>}
+          <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />
+        </div>
+      </aside>
       <main className="app-shell__main">
         {exit.error && (
           <div className="recovery-notice is-error" role="alert">

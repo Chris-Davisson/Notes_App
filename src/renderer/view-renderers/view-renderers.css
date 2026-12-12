@@ -730,88 +730,93 @@
 /* ---------------------------------------------------------------- formatting bar (FormatToolbar.tsx) */
 
 .format-bar {
+  container: format / inline-size;
   display: flex;
   flex-shrink: 0;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1);
-  min-height: var(--size-toolbar-height);
-  padding: 0 var(--space-3);
-  background: var(--color-surface);
-  border-bottom: var(--size-hairline) solid var(--color-border);
+  min-height: var(--ui-header);
+  padding: var(--space-1) var(--ui-gutter);
+  font-size: var(--font-size-sm);
+  background: var(--color-bg);
+  border-bottom: var(--ui-rule);
   user-select: none;
 }
 
-.format-bar__style {
-  height: calc(var(--size-toolbar-height) - var(--space-2));
+.format-bar__style,
+.format-bar__button,
+.format-bar__link {
+  display: grid;
+  place-items: center;
+  min-width: var(--ui-control);
+  height: var(--ui-control);
   padding: 0 var(--space-1);
   font: inherit;
-  font-size: var(--font-size-sm);
-  color: var(--color-text);
-  background: var(--color-surface-raised);
-  border: var(--size-hairline) solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-}
-
-.format-bar__button {
-  min-width: calc(var(--size-toolbar-height) - var(--space-2));
-  height: calc(var(--size-toolbar-height) - var(--space-2));
-  padding: 0 var(--space-1);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-md);
-  line-height: 1;
   color: var(--color-text-muted);
   background: none;
   border: var(--size-hairline) solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   cursor: pointer;
 }
 
-.format-bar__button:hover {
+.format-bar__style { max-width: 100%; color: var(--color-text); }
+.format-bar__button:hover, .format-bar__style:hover {
   color: var(--color-text);
   background: var(--color-surface-hover);
 }
 
 .format-bar__button.is-active {
-  color: var(--color-accent-text);
-  background: color-mix(in srgb, var(--color-accent) 20%, transparent);
-  border-color: color-mix(in srgb, var(--color-accent) 50%, transparent);
-}
-
-.format-bar__button--bold {
-  font-weight: var(--font-weight-bold);
-}
-
-.format-bar__button--italic {
-  font-style: italic;
-  font-family: Georgia, serif;
-}
-
-.format-bar__button--strike {
-  text-decoration: line-through;
-}
-
-.format-bar__button--mono {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
+  color: var(--color-accent);
+  background: var(--ui-active);
 }
 
 .format-bar__sep {
   width: var(--size-hairline);
-  height: calc(var(--size-toolbar-height) - var(--space-3));
+  height: var(--space-4);
   margin: 0 var(--space-1);
-  background: var(--color-border);
+  background: var(--color-border-strong);
 }
 
 .format-bar__link {
-  width: var(--size-toolbar-input);
-  height: calc(var(--size-toolbar-height) - var(--space-2));
-  padding: 0 var(--space-2);
-  font: inherit;
-  font-size: var(--font-size-sm);
+  width: min(100%, var(--size-toolbar-input));
+  padding-inline: var(--ui-gap);
   color: var(--color-text);
   background: var(--color-surface-raised);
-  border: var(--size-hairline) solid var(--color-accent);
-  border-radius: var(--radius-sm);
-  outline: none;
+  border-color: var(--color-accent);
+  cursor: text;
+}
+
+.format-extra:not(:popover-open) { display: contents; }
+.format-more { display: none; }
+
+.format-extra:popover-open {
+  max-width: min(90vw, var(--size-toolbar-input));
+  max-height: 70vh;
+  overflow: auto;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  inset: auto;
+  margin: var(--space-1) 0;
+  padding: var(--space-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  font: inherit;
+  background: var(--color-surface-raised);
+  border: var(--size-hairline) solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+
+.format-extra:popover-open .format-bar__sep:first-child { display: none; }
+
+@container format (width < max(44em, 36rem)) {
+  .format-extra:not(:popover-open) { display: none; }
+  .format-more { display: grid; }
+}
+
+@container format (width < 26em) {
+  .format-bar__sep { display: none; }
 }

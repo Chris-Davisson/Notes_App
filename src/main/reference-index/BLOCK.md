@@ -20,6 +20,7 @@ Maps target paths to every referencing location across the workspace; plans move
 - **Move planning** (`refs:planMove`, `prepareRewrite`). Affected files are those referencing into the moved file or folder, plus moved notes and HTML pages with relative links. Wikilinks resolve against the workspace before the move. Each file is rewritten in memory with `md-bridge` (`src/shared/references/rewrite.ts`) to count exactly. HTML is counted and listed, never rewritten. Files with unsaved edits (`skip`) and links `md-bridge` cannot locate exactly are reported as skipped.
 - **Broken References** (`refs:broken`). Broken and ambiguous references in notes and boards; HTML is omitted because it is never rewritten. Markdown candidates are kept only if `md-bridge` finds the same target in that file. Suggestions are existing files with the same name.
 - **Links of one file.** `refs:incoming` and `refs:outgoing` (resolved references), plus `refs:boardNeighbours` (every board edge touching a card showing the file, with the card at the other end). Used by `links-panel` and `context-bundler`. These come from the fast scanner; nothing is rewritten without `md-bridge`.
+- `refs:tasks` uses the saved board list and incoming Markdown links to find cards with source anchors. Reading those boards supplies current titles, lists and completion state.
 - `md-bridge` (remark) loads lazily on first use, so it adds nothing to startup.
 
 ## Dependencies

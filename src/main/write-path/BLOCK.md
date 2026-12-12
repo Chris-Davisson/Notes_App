@@ -15,6 +15,7 @@ The sole disk mutation funnel: `mtime` check, history recording, atomic write/re
 Buffer saves check a SHA-256 digest and modification time. Immediately before each rename attempt the app rechecks identity, size, modification and change times. New files and file copies use an exclusive hard link or an exclusive copy on volumes without hard links. Word and RTF overwrites require the exact version approved by `fs:backUpDocument` or produced in this session.
 
 - Saves preserve permission bits. Symlinked files read and write through to their workspace target without replacing the symlink (with no self-change suppression so the watcher reports the target's change). Self-change expectations are armed before the final atomic rename so self-writes never echo back.
+- Task undo checks the expected content hash before recording a deletion in History, then rechecks the file version before moving a newly created board to Trash.
 - Word and RTF documents (`.docx`, `.rtf`) read as Markdown and write back in their native format over the existing file (`src/main/rich-docs/BLOCK.md`).
 - `WriteTextRequest.source` is `app`, `restore`, or `rewrite` (an operation's link rewrite) for History.
 - `fs:readPreview` (for board file cards) reads at most the requested byte cap, trimmed to a valid UTF-8 boundary, without notifying History.

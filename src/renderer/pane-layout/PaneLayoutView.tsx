@@ -1,4 +1,5 @@
-import { useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { FileIcon, Icon } from '../styles/Icon';
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { TREE_DRAG_TYPE } from '../../contracts/file-tree';
 import type { Layout, LayoutCommand, LayoutNode, PaneNode, SplitEdge, SplitNode, Tab } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
@@ -123,6 +124,12 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
     else props.onDropPath(pane.id, path as WsPath, edge);
   };
 
+  const tabStrip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const current = tabStrip.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [pane.active]);
+
   const dropOnBar = (e: DragEvent, index?: number) => {
     const tab = e.dataTransfer.getData(TAB_DRAG_TYPE);
     if (!tab) return;
@@ -137,7 +144,7 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
       data-pane-id={pane.id}
       onPointerDownCapture={() => !active && dispatch({ type: 'focus', pane: pane.id })}
     >
-      <div className="pane__tabs" role="tablist" onDragOver={(e) => draggingTab(e) && e.preventDefault()} onDrop={(e) => dropOnBar(e)}>
+      <div ref={tabStrip} className="pane__tabs" role="tablist" onDragOver={(e) => draggingTab(e) && e.preventDefault()} onDrop={(e) => dropOnBar(e)}>
         {pane.tabs.map((tab, i) => {
           const marker = props.tabMarker(tab);
           return (
@@ -145,6 +152,17 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
               key={tab.id}
               role="tab"
               aria-selected={tab.id === pane.active}
+              tabIndex={tab.id === pane.active ? 0 : -1}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                const index = e.key === 'ArrowLeft' ? (i + pane.tabs.length - 1) % pane.tabs.length
+                  : e.key === 'ArrowRight' ? (i + 1) % pane.tabs.length
+                  : e.key === 'Home' ? 0 : e.key === 'End' ? pane.tabs.length - 1 : -1;
+                if (index < 0) return;
+                e.preventDefault();
+                dispatch({ type: 'activate', pane: pane.id, tab: pane.tabs[index]!.id });
+                tabStrip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
+              }}
               className={`pane__tab${tab.id === pane.active ? ' is-active' : ''}`}
               title={props.tabTooltip(tab)}
               draggable
@@ -154,6 +172,8 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
               onClick={() => dispatch({ type: 'activate', pane: pane.id, tab: tab.id })}
               onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', pane: pane.id, tab: tab.id })}
             >
+              {tab.content.type === 'file' ? <FileIcon path={tab.content.path} /> :
+                <Icon name={tab.content.type === 'search' ? 'search' : tab.content.type === 'terminal' ? 'terminal' : tab.content.type === 'settings' ? 'settings' : 'history'} />}
               <span className="pane__tab-title">{props.tabTitle(tab)}</span>
               {marker && <span className={`pane__tab-marker is-${marker}`} aria-label={marker === 'dirty' ? 'Unsaved' : 'Not saved: conflict'} />}
               <button
@@ -165,7 +185,7 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
                   dispatch({ type: 'close', pane: pane.id, tab: tab.id });
                 }}
               >
-                ×
+                <Icon name="close" />
               </button>
             </div>
           );

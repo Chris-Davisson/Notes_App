@@ -20,6 +20,8 @@ none
 
 ## Notes
 
+`src/renderer/styles/base.css` derives common control, section and header heights, gaps, gutters, rules and focus styling from the active tokens. `scripts/desktop/layout.mjs` checks each preset and both ends of `fontScaleRange`.
+
 - Preset themes (`dark`, `light`, `obsidian`, `nord`, `solarized`, `cyberpunk` in `config/tokens.json`) switch via `data-theme` on `:root` against compiled `tokens.css`. Custom themes apply inline custom-property overrides on top of their base preset. Typography sets UI/mono font stacks and multiplies every font-size token by `scale`. Components read only CSS `var(--…)` tokens.
 - Settings live app-wide in app data (`settings.json` + `themes/*.json`): theme, typography, `sidebarWidth` (clamped to `sidebarWidthRange`), `autoSave` (default `true`), `shellMode` (`'workspace'` or `'notebook'`), and `keymap` overrides. Main validates token overrides (rejecting `;{}<>`), clamps `scale` to `fontScaleRange`, and broadcasts `settings:changed`.
 - Starts alongside `app:getInfo` before first paint so the saved theme renders on frame 1.

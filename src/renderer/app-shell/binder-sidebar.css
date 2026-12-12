@@ -1,6 +1,7 @@
 /* Block: app-shell. OneNote-style 2-column Binder sidebar (Sections -> Pages). Every size and color comes from config/tokens.json. */
 
 .binder {
+  container: binder / inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -11,7 +12,7 @@
 
 .binder__columns {
   display: grid;
-  grid-template-columns: var(--size-binder-sections) minmax(0, 1fr);
+  grid-template-columns: min(42%, var(--size-binder-sections)) minmax(0, 1fr);
   flex: 1;
   min-height: 0;
 }
@@ -34,6 +35,8 @@
 }
 
 .binder__col-header {
+  min-height: var(--ui-strip);
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -42,7 +45,9 @@
 }
 
 .binder__col-title {
-  padding: var(--space-2) var(--space-3);
+  min-height: var(--ui-strip);
+  line-height: calc(var(--ui-strip) - var(--space-4));
+  padding: var(--space-2) var(--ui-gutter);
   font-size: var(--font-size-xs);
   font-weight: var(--font-weight-medium);
   text-transform: uppercase;
@@ -53,7 +58,11 @@
   white-space: nowrap;
 }
 
+.binder__short { display: none; }
+
 .binder__filter {
+  min-height: var(--space-6);
+  max-width: 100%;
   flex-shrink: 0;
   padding: 0 var(--space-1);
   font: inherit;
@@ -68,13 +77,13 @@
 .binder__filter:hover,
 .binder__filter.is-active {
   color: var(--color-text);
-  background-color: var(--color-surface-raised);
+  background-color: var(--ui-active);
   border-color: var(--color-accent);
 }
 
 .binder__list {
   margin: 0;
-  padding: 0 var(--space-1);
+  padding: 0 var(--ui-gap);
   list-style: none;
 }
 
@@ -109,7 +118,7 @@
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  min-height: var(--size-row-height);
+  min-height: var(--ui-control);
   padding: var(--space-1) var(--space-2);
   font: inherit;
   font-size: var(--font-size-sm);
@@ -121,10 +130,13 @@
   cursor: pointer;
 }
 
-.binder__section {
-  border-left: var(--size-binder-stripe) solid var(--section-accent, var(--color-accent));
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
-  margin-bottom: var(--size-hairline);
+.binder__section::before {
+  content: "";
+  width: var(--space-1);
+  height: var(--space-4);
+  flex: none;
+  border-radius: var(--radius-sm);
+  background: var(--section-accent, var(--color-accent));
 }
 
 .binder__section:hover,
@@ -136,13 +148,13 @@
 .binder__section.is-active {
   color: var(--color-text);
   font-weight: var(--font-weight-medium);
-  background-color: var(--color-surface-raised);
+  background-color: var(--ui-active);
 }
 
 .binder__page.is-active {
   color: var(--color-text);
   font-weight: var(--font-weight-medium);
-  background-color: var(--color-surface-raised);
+  background-color: var(--ui-active);
 }
 
 .binder__page.is-asset {
@@ -178,6 +190,7 @@
 }
 
 .binder__add {
+  min-height: var(--ui-control);
   flex-shrink: 0;
   margin: var(--space-2);
   padding: var(--space-1) var(--space-2);
@@ -260,4 +273,23 @@
 
 .binder__menu button.is-danger {
   color: var(--color-danger);
+}
+
+@container binder (width < 22em) {
+  .binder__columns {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .binder__sections { border-right: 0; border-bottom: var(--ui-rule); }
+  .binder__col-header { flex-wrap: nowrap; }
+  .binder__col-title { min-width: 0; }
+  .binder__count, .binder__badge { display: none; }
+  .binder__add { margin-block: var(--space-1); }
+}
+
+@container binder (width < 13em) {
+  .binder__current { display: none; }
+  .binder__short { display: inline; }
+  .binder__col-header .binder__col-title { padding-right: 0; }
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
@@ -7,6 +7,9 @@ import type { FileStat, WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
 import { isObsidianKanbanMarkdown } from '../../shared/kanban-format';
+import { wsDirname } from '../../shared/workspace-path';
+import { Icon } from '../styles/Icon';
+import { useCompactBar } from '../styles/useCompactBar';
 import { ConflictBar } from '../conflict-bar/ConflictBar';
 import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
@@ -16,6 +19,7 @@ import { requestReveal } from '../view-renderers/reveal';
 import { canMakeTask } from '../view-renderers/task-source';
 import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
+import { ViewBoundary } from './ViewBoundary';
 import { displayPageTitle } from './binder-model';
 
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
@@ -45,6 +49,8 @@ export interface PaneViewProps {
   onEditDocument(path: WsPath, choice: 'copy' | 'backup'): Promise<void>;
   onMakeTask(tab: Tab): void;
   workspaceId: string;
+  workspaceLabel: string;
+  zen: boolean;
   terminals: TerminalSessions;
   registry?: CommandRegistry;
   onRefreshTree?(): Promise<void>;
@@ -119,13 +125,65 @@ export function PaneView(props: PaneViewProps) {
 
   const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
   const visibleViews = notebookMode ? allowedViews.filter((v) => v !== 'code') : allowedViews;
+  const view = content?.type === 'file' ? content.view : undefined;
+  const alternate = visibleViews.find((v) => v !== view);
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
   const isDirtyManual = !autoSave && buffer?.state === 'dirty' && path !== null;
+  const toolsId = useId();
+  const { ref: barRef, compact: narrow } = useCompactBar();
+  const compact = narrow || props.zen;
+  const [showFormatting, setShowFormatting] = useState(false);
+  const actions = (
+    <>
+      {undoRedo.available && (
+        <span className="app-shell__undo-group" role="group" aria-label="Undo and Redo">
+          <button
+            type="button"
+            className="app-shell__icon"
+            data-testid="pane-undo"
+            disabled={!undoRedo.canUndo}
+            title="Undo (Mod+Z)"
+            aria-label="Undo"
+            onClick={() => getUndoRedo(tab?.id)?.undo()}
+          >
+            <Icon name="undo" />
+          </button>
+          <button
+            type="button"
+            className="app-shell__icon"
+            data-testid="pane-redo"
+            disabled={!undoRedo.canRedo}
+            title="Redo (Mod+Shift+Z / Ctrl+Y)"
+            aria-label="Redo"
+            onClick={() => getUndoRedo(tab?.id)?.redo()}
+          >
+            <Icon name="redo" />
+          </button>
+        </span>
+      )}
+      {tab && canMakeTask(tab) && buffer && buffer.state !== 'readOnly' && (
+        <button type="button" className="pane-action" aria-label="Make task" data-testid="make-task"
+          title={`Create a linked task from the selection or view linked tasks (${props.registry?.bindingOf('makeTask') ?? ''})`}
+          onMouseDown={(event) => event.preventDefault()} onClick={() => props.onMakeTask(tab)}>
+          <Icon name="makeTask" /><span>Make task</span>
+        </button>
+      )}
+      {content?.type === 'file' && buffer && content.view !== 'board' && (
+        <button type="button" className="pane-action" aria-label="Context" data-testid="open-context"
+          title="Preview and copy context" onClick={() => props.services.bundle({ kind: 'files', paths: [content.path] })}>
+          <Icon name="context" /><span>Context</span>
+        </button>
+      )}
+    </>
+  );
   const headerTitle =
     !content ? 'No file open' : notebookMode && content.type === 'file' ? displayPageTitle(content.path) : titleOf(content);
   return (
     <>
-      <div className={`app-shell__header${notebookMode ? ' is-notebook' : ''}`}>
+      <div ref={barRef} className={`app-shell__header${notebookMode ? ' is-notebook' : ''}`}>
+        {path && !notebookMode && <span className="pane-crumb"><Icon name="folder" />
+          <span>{wsDirname(path) || props.workspaceLabel}</span><Icon name="down" />
+        </span>}
         <span className="app-shell__title" title={path ?? undefined}>
           {headerTitle}
         </span>
@@ -164,65 +222,7 @@ export function PaneView(props: PaneViewProps) {
             </button>
           </span>
         )}
-        {undoRedo.available && (
-          <span className="app-shell__undo-group" role="group" aria-label="Undo and Redo">
-            <button
-              type="button"
-              className="app-shell__icon"
-              data-testid="pane-undo"
-              disabled={!undoRedo.canUndo}
-              title="Undo (Mod+Z)"
-              aria-label="Undo"
-              onClick={() => getUndoRedo(tab?.id)?.undo()}
-            >
-              ↶
-            </button>
-            <button
-              type="button"
-              className="app-shell__icon"
-              data-testid="pane-redo"
-              disabled={!undoRedo.canRedo}
-              title="Redo (Mod+Shift+Z / Ctrl+Y)"
-              aria-label="Redo"
-              onClick={() => getUndoRedo(tab?.id)?.redo()}
-            >
-              ↷
-            </button>
-          </span>
-        )}
-        {tab && canMakeTask(tab) && buffer && buffer.state !== 'readOnly' && (
-          <button type="button" className="app-shell__link" data-testid="make-task"
-            title={`Create a linked task from the selection or view linked tasks (${props.registry?.bindingOf('makeTask') ?? ''})`}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => props.onMakeTask(tab)}>
-            Make task
-          </button>
-        )}
-        {content?.type === 'file' && buffer && content.view !== 'board' && (
-          <button type="button" className="app-shell__link" data-testid="open-context"
-            title="Preview and copy context" onClick={() => props.services.bundle({ kind: 'files', paths: [content.path] })}>
-            Context
-          </button>
-        )}
-        {content?.type === 'file' && visibleViews.length > 1 && (
-          <span className="app-shell__views" role="group" aria-label="View">
-            {visibleViews.map((v) => (
-              <button
-                key={v}
-                type="button"
-                className={`app-shell__view${v === content.view ? ' is-active' : ''}`}
-                data-testid={`view-${v}`}
-                onClick={() => switchView(v)}
-              >
-                {viewLabelFor(content.path, v)}
-              </button>
-            ))}
-          </span>
-        )}
-        {!notebookMode && content?.type === 'file' && (
-          <button type="button" className="app-shell__link" data-testid="show-history" onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'history', path: content.path } })}>
-            History
-          </button>
-        )}
+        {!compact && actions}
         {content?.type === 'history' && (
           <button
             type="button"
@@ -243,18 +243,54 @@ export function PaneView(props: PaneViewProps) {
             Done
           </button>
         )}
-        {!notebookMode && (
-          <>
-            <button type="button" className="app-shell__icon" title="Split right" aria-label="Split right" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'right' })}>
-              ⇥
-            </button>
-            <button type="button" className="app-shell__icon" title="Split down" aria-label="Split down" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'bottom' })}>
-              ⤓
-            </button>
-          </>
+        {props.zen && content?.type === 'file' && (content.view === 'markdown' || content.view === 'rich') && (
+          <button type="button" className="app-shell__icon zen-format" title="Formatting toolbar" aria-label="Formatting toolbar"
+            aria-pressed={showFormatting} onMouseDown={(event) => event.preventDefault()} onClick={() => setShowFormatting((visible) => !visible)}>
+            <Icon name="type" />
+          </button>
         )}
-        <button type="button" className="app-shell__icon" title="Zen mode" aria-label="Zen mode" onClick={() => dispatch({ type: 'toggleZen' })}>
-          ⤢
+        <button type="button" className="app-shell__icon pane-more" popoverTarget={toolsId} title="More pane actions" aria-label="More pane actions">
+          <Icon name="more" />
+        </button>
+        <div id={toolsId} className="pane-tools" popover="auto" role="group" aria-label="Pane actions"
+          onClick={(event) => {
+            if ((event.target as Element).closest('button') && event.currentTarget.matches(':popover-open')) event.currentTarget.hidePopover();
+          }}>
+          {compact && actions}
+          {content?.type === 'file' && visibleViews.length > 1 && (
+            <span className="app-shell__views" role="group" aria-label="View">
+              {visibleViews.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className={`app-shell__view${v === content.view ? ' is-active' : ''}`}
+                  aria-pressed={v === content.view}
+                  data-testid={`view-${v}`}
+                  onClick={() => switchView(v)}
+                >
+                  {viewLabelFor(content.path, v)}
+                </button>
+              ))}
+            </span>
+          )}
+          {!notebookMode && content?.type === 'file' && (
+            <button type="button" className="pane-action" aria-label="History" title="History" data-testid="show-history" onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'history', path: content.path } })}>
+              <Icon name="history" /><span>History</span>
+            </button>
+          )}
+          {!notebookMode && !props.zen && (
+            <span className="pane-splits">
+              <button type="button" className="app-shell__icon" title="Split right" aria-label="Split right" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'right' })}>
+                <Icon name="rightSplit" /><span>Split right</span>
+              </button>
+              <button type="button" className="app-shell__icon" title="Split down" aria-label="Split down" onClick={() => dispatch({ type: 'split', pane: pane.id, edge: 'bottom' })}>
+                <Icon name="downSplit" /><span>Split down</span>
+              </button>
+            </span>
+          )}
+        </div>
+        <button type="button" className="app-shell__icon" title={props.zen ? 'Exit Zen mode' : 'Zen mode'} aria-pressed={props.zen} aria-label="Zen mode" onClick={() => dispatch({ type: 'toggleZen' })}>
+          <Icon name={props.zen ? 'restore' : 'zen'} />
         </button>
       </div>
       {!collapsed && bar(false)}
@@ -267,67 +303,75 @@ export function PaneView(props: PaneViewProps) {
       )}
       <div
         className="app-shell__content"
+        data-hide-format={props.zen && !showFormatting ? true : undefined}
         data-testid={active ? 'pane-ready' : 'pane'}
         data-ready={waitsForPaint ? String(readyTab === tab?.id) : 'true'}
         data-path={path ?? ''}
       >
-        {!tab && props.empty}
-        {/* Pages open their own document. Mount immediately so a title rename always has an input target. */}
-        {tab && content?.type === 'file' && (content.view === 'page' || !needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
-          <ViewRenderer
-            key={tab.id}
-            path={content.path}
-            view={content.view}
-            services={services}
-            viewKey={tab.id}
-            autoFocus={props.focusTab === tab.id}
-            onSwitchView={switchView}
-            onReady={onReady}
-          />
-        )}
-        {tab && content?.type === 'history' && (
-          <Suspense fallback={null}>
-            <HistoryView key={content.path} path={content.path} reviewDraft={props.draftReview === content.path} onRestore={(entry: HistoryEntry) => props.onRestore(content.path, entry.hash)} />
-          </Suspense>
-        )}
-        {content?.type === 'deletedFiles' && (
-          <Suspense fallback={null}>
-            <DeletedFilesView onRestore={(file: DeletedFile) => props.onRestore(file.path, file.lastHash)} />
-          </Suspense>
-        )}
-        {content?.type === 'brokenReferences' && (
-          <Suspense fallback={null}>
-            <BrokenReferencesView onOpen={(p) => services.open(p)} onRepair={props.onRepair} />
-          </Suspense>
-        )}
-        {content?.type === 'settings' && (
-          <Suspense fallback={null}>
-            <SettingsView
-              workspaceId={props.workspaceId}
-              registry={props.registry}
-              onOpenFile={(p) => services.open(p)}
-              onRefreshTree={props.onRefreshTree}
-            />
-          </Suspense>
-        )}
-        {tab && content?.type === 'search' && (
-          <Suspense fallback={null}>
-            <SearchView
-              workspaceId={props.workspaceId}
-              hasUnsaved={buffers.unsavedPaths().length > 0}
+        <ViewBoundary
+          key={JSON.stringify([tab?.id, path, view])}
+          label={path && view ? viewLabelFor(path, view) + ' view' : 'this tab'}
+          alternate={path && alternate ? { label: viewLabelFor(path, alternate), open: () => switchView(alternate) } : undefined}
+          onFailure={onReady}
+        >
+          {!tab && props.empty}
+          {/* Pages open their own document. Mount immediately so a title rename always has an input target. */}
+          {tab && content?.type === 'file' && (content.view === 'page' || !needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
+            <ViewRenderer
+              key={tab.id}
+              path={content.path}
+              view={content.view}
+              services={services}
+              viewKey={tab.id}
               autoFocus={props.focusTab === tab.id}
-              onOpen={(p, snippet) => {
-                if (snippet) requestReveal(p, snippet);
-                services.open(p, snippet?.target?.kind === 'edge' ? 'board' : undefined);
-              }}
+              onSwitchView={switchView}
+              onReady={onReady}
             />
-          </Suspense>
-        )}
-        {tab && content?.type === 'terminal' && (
-          <Suspense fallback={null}>
-            <TerminalView key={content.id} session={props.terminals.session(content.id)} autoFocus={props.focusTab === tab.id} />
-          </Suspense>
-        )}
+          )}
+          {tab && content?.type === 'history' && (
+            <Suspense fallback={null}>
+              <HistoryView key={content.path} path={content.path} reviewDraft={props.draftReview === content.path} onRestore={(entry: HistoryEntry) => props.onRestore(content.path, entry.hash)} />
+            </Suspense>
+          )}
+          {content?.type === 'deletedFiles' && (
+            <Suspense fallback={null}>
+              <DeletedFilesView onRestore={(file: DeletedFile) => props.onRestore(file.path, file.lastHash)} />
+            </Suspense>
+          )}
+          {content?.type === 'brokenReferences' && (
+            <Suspense fallback={null}>
+              <BrokenReferencesView onOpen={(p) => services.open(p)} onRepair={props.onRepair} />
+            </Suspense>
+          )}
+          {content?.type === 'settings' && (
+            <Suspense fallback={null}>
+              <SettingsView
+                workspaceId={props.workspaceId}
+                registry={props.registry}
+                onOpenFile={(p) => services.open(p)}
+                onRefreshTree={props.onRefreshTree}
+              />
+            </Suspense>
+          )}
+          {tab && content?.type === 'search' && (
+            <Suspense fallback={null}>
+              <SearchView
+                workspaceId={props.workspaceId}
+                hasUnsaved={buffers.unsavedPaths().length > 0}
+                autoFocus={props.focusTab === tab.id}
+                onOpen={(p, snippet) => {
+                  if (snippet) requestReveal(p, snippet);
+                  services.open(p, snippet?.target?.kind === 'edge' ? 'board' : undefined);
+                }}
+              />
+            </Suspense>
+          )}
+          {tab && content?.type === 'terminal' && (
+            <Suspense fallback={null}>
+              <TerminalView key={content.id} session={props.terminals.session(content.id)} autoFocus={props.focusTab === tab.id} />
+            </Suspense>
+          )}
+        </ViewBoundary>
       </div>
     </>
   );

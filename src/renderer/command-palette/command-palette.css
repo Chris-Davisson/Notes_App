@@ -13,7 +13,7 @@
 .palette {
   display: flex;
   flex-direction: column;
-  width: var(--size-palette-width);
+  width: min(92vw, var(--size-palette-width));
   max-height: 60%;
   overflow: hidden;
   background-color: var(--color-surface-raised);
@@ -24,7 +24,8 @@
 }
 
 .palette__input {
-  padding: var(--space-2) var(--space-3);
+  min-height: var(--ui-header);
+  padding: var(--ui-gap) var(--ui-gutter);
   font: inherit;
   color: var(--color-text);
   background-color: var(--color-surface);
@@ -41,17 +42,18 @@
 }
 
 .palette__item {
+  min-height: var(--ui-strip);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
+  padding: var(--space-1) var(--ui-gutter);
   font-size: var(--font-size-sm);
   color: var(--color-text);
   cursor: pointer;
 }
 
 .palette__item.is-selected {
-  background-color: var(--color-surface-hover);
+  background-color: var(--ui-active);
 }
 
 .palette__label {

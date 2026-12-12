@@ -18,7 +18,8 @@ Restore and link rewrites pass the content hash from the latest read to the writ
 - `ops:repairReference` (`referenceRepair`): points every link in one note or board written as `raw` at another file (Broken References).
 - `externalMoves` (main only, `referenceRepair`): after `reference-index` matches moves made outside the app, rewrites what referenced them. The moves already happened, so undo reverts only the rewrites.
 - `ops:restore`: reads the history blob, then `fs:writeText` with `source: 'restore'` against the current `mtime`, keeping the file's BOM. A deleted file is recreated (folders included). Touched: the file. The text on disk before the restore is kept in the operation for undo.
-- Each operation records every touched file's `mtime` right after it ran. `ops:undo` compares them with disk and returns `changedSince`, listing every changed file, unless `force`. Undo writes each rewritten file's previous text back, then moves back; undo of a restore writes the previous text back as a `restore`, or sends a recreated file to the Trash. A write conflict during undo also returns `changedSince`.
+- `ops:addTask` verifies the target list against a board revision and writes one card with a relative source link. Undo restores the previous text or sends an unchanged new board to Trash. Redo recreates a new board exclusively. Later changes block either operation even with `force`.
+- Moves, restores and repairs record modification times. Undo checks for later changes unless forced, restores prior content and reverses any move. A conflict during a write returns `changedSince`.
 - Operations and undos run one at a time. The stack lives for the workspace session in memory; `ops:list` is newest first and `ops:changed` carries the whole list.
 - The watcher suppresses these writes like any app write, so the renderer refreshes the tree and open buffers itself after an operation or undo.
 

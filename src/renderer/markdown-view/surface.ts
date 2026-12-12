@@ -2,7 +2,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
-import { drawSelection, EditorView, keymap } from '@codemirror/view';
+import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import type { LineEnding } from '../../contracts/paths';
 import type { RichContext } from '../rich-editor/context';
 import { imageUrl, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
@@ -12,6 +12,7 @@ import type { PreviewLinks } from './preview';
 import { textDiff } from './reload';
 import { frontmatterEnd, markdownSyntax } from './syntax';
 import { moveCell } from './tables';
+import { wordCount, writingPanel } from './writing';
 import { wikiCompletion } from './wiki-complete';
 
 /**
@@ -26,6 +27,7 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
+  writing?: boolean;
   readOnly: boolean;
   autoFocus: boolean;
   ctx: RichContext;
@@ -90,6 +92,7 @@ export class MarkdownSurface {
       }),
       EditorView.domEventHandlers({ mousedown: (e, view) => this.clickLink(e, view) }),
     ];
+    if (opts.writing) extensions.push(wordCount, writingPanel, placeholder('Start writing…'));
     if (opts.eol === 'crlf') extensions.push(EditorState.lineSeparator.of('\r\n'));
     if (opts.kind === 'md') {
       extensions.push(
