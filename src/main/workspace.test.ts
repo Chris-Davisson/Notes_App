@@ -31,21 +31,45 @@ afterEach(async () => {
 });
 
 describe('workspace wiring', () => {
+  it('keeps the previous session on a failed open and rejects late buffer and history requests after switching', async () => {
+    ws = await tempWorkspace({ 'a/Plan.md': 'Alpha', 'b/Plan.md': 'Bravo' });
+    const access = await Access.create({ registryFile: ws.abs('registry.json'), caseInsensitive: false });
+    host = createWorkspaceHost(access, false, { historyRoot: ws.abs('history') });
+    const alpha = await host.open(ws.abs('a'));
+    await host.history!.ready;
+    await expect(host.open(ws.abs('missing'))).rejects.toThrow();
+    expect(access.workspace).toEqual(alpha);
+    await invoke('history:recordLocalUnsaved', 'Plan.md', 'Alpha draft', alpha.sessionId);
+    const bravo = await host.open(ws.abs('b'));
+    await host.history!.ready;
+    const file = await readFile(ws.abs('b/Plan.md'), 'utf8');
+    expect(() => invoke('history:recordLocalUnsaved', 'Plan.md', 'stale draft', alpha.sessionId)).toThrow(/session has ended/);
+    expect(() => invoke('fs:writeText', { path: 'Plan.md', text: 'stale write' }, alpha.sessionId)).toThrow(/session has ended/);
+    await expect(invoke('fs:readText', 'Plan.md', alpha.sessionId)).rejects.toThrow(/session has ended/);
+    expect(await invoke('fs:readText', 'Plan.md', bravo.sessionId)).toMatchObject({ content: { text: file } });
+    expect(await invoke('history:list', 'Plan.md')).toEqual([expect.objectContaining({ source: 'initial' })]);
+    const again = await host.open(ws.abs('a'));
+    expect(again.id).toBe(alpha.id);
+    expect(again.sessionId).not.toBe(alpha.sessionId);
+    expect((await invoke('history:list', 'Plan.md') as { source: string }[])[0]?.source).toBe('local-unsaved');
+  });
+
   it('opens a workspace, lists it, writes through write-path, and reports only external changes', async () => {
+    sent.length = 0;
     ws = await tempWorkspace({ 'notes/a.md': 'alpha\r\n', 'node_modules/x.js': 'x' });
     const access = await Access.create({ registryFile: join(ws.root, '..', `reg-${process.pid}.json`), caseInsensitive: false });
     const historyRoot = join(ws.root, '..', `history-${process.pid}`);
     host = createWorkspaceHost(access, false, { historyRoot });
-    registerAccessHandlers(access, host, new AppState(join(ws.root, '..', `state-${process.pid}`)), ws.root, historyRoot);
+    registerAccessHandlers(access, host, new AppState(join(ws.root, '..', `state-${process.pid}`)), ws.root);
 
-    const info = (await invoke('access:openLastWorkspace')) as { id: string };
+    const info = (await invoke('access:openLastWorkspace')) as { id: string; sessionId: string };
     expect(sent.find(([c]) => c === 'access:workspaceChanged')?.[1]).toEqual([info]);
     const entries = (await invoke('scanner:getEntries')) as { path: string }[];
     expect(entries.map((e) => e.path).sort()).toEqual(['notes', 'notes/a.md']);
 
     const read = (await invoke('fs:readText', 'notes/a.md')) as { ok: true; content: { mtimeMs: number; eol: string } };
     expect(read.content.eol).toBe('crlf');
-    const write = (await invoke('fs:writeText', { path: 'notes/a.md', text: 'mine\r\n', bom: false, expectedMtimeMs: read.content.mtimeMs })) as { ok: boolean };
+    const write = (await invoke('fs:writeText', { path: 'notes/a.md', text: 'mine\r\n', bom: false, expectedMtimeMs: read.content.mtimeMs }, info.sessionId)) as { ok: boolean };
     expect(write.ok).toBe(true);
     expect(await readFile(ws.abs('notes/a.md'), 'utf8')).toBe('mine\r\n');
 

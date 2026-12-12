@@ -678,9 +678,20 @@ export function createHistory(options: HistoryOptions): History {
     },
 
     async recordLocalUnsaved(path, text) {
-      const entry = await serial(() => record(path, text, 'local-unsaved'));
-      if (!entry) throw new Error(`Too large for history: ${path}`);
-      return entry;
+      return serial(async () => {
+        const entry = await record(path, text, 'local-unsaved');
+        if (!entry) throw new Error(`Too large for history: ${path}`);
+        // A deduplicated blob may have disappeared since the last scan.
+        // Verify it while the queue still protects the entry from replacement.
+        const file = blobFile(entry.hash);
+        if (await readFile(file, 'utf8').catch(() => null) !== text) {
+          const tmp = `${file}.${process.pid}.tmp`;
+          await writeFile(tmp, encodeText(text));
+          await rename(tmp, file);
+          if (await readFile(file, 'utf8') !== text) throw new Error(`Could not verify the recovery copy of ${path}`);
+        }
+        return entry;
+      });
     },
 
     async close() {

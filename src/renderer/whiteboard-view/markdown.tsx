@@ -110,6 +110,12 @@ function children(nodes: readonly RootContent[] | readonly Nodes[]): ReactNode {
   return nodes.map((node, i) => <Fragment key={i}>{render(node as Nodes)}</Fragment>);
 }
 
+function taskLabel(node: Nodes): string {
+  if ('value' in node) return node.value;
+  if ('children' in node) return node.children.map(taskLabel).join('');
+  return node.type === 'image' ? node.alt ?? '' : '';
+}
+
 function render(node: Nodes): ReactNode {
   switch (node.type) {
     case 'root':
@@ -154,7 +160,17 @@ function render(node: Nodes): ReactNode {
       return (
         node.checked != null ? (
           <li className="rich-task" data-checked={String(node.checked)}>
-            <input type="checkbox" className="rich-task__box" checked={node.checked} readOnly tabIndex={-1} />
+            <input
+              type="checkbox"
+              className="rich-task__box"
+              checked={node.checked}
+              readOnly
+              tabIndex={ctx?.preserveLineBreaks ? 0 : -1}
+              {...(ctx?.preserveLineBreaks ? {
+                'data-task-start': node.position?.start.offset,
+                'aria-label': taskLabel(node.children[0] ?? node).trim() || 'Task',
+              } : {})}
+            />
             <div className="rich-task__body">{children(node.children)}</div>
           </li>
         ) : (

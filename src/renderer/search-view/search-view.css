@@ -68,6 +68,11 @@
   background-color: var(--color-surface-hover);
 }
 
+.search-view__file [aria-current="true"] {
+  color: var(--color-accent);
+  box-shadow: inset var(--size-edge-width) 0 0 var(--color-accent);
+}
+
 .search-view__name {
   font-weight: var(--font-weight-medium);
 }

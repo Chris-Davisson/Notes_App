@@ -20,6 +20,8 @@ workspace-scanner and watcher events, write-path, operation-stack, app state
 
 ## Notes
 
+`run` returns false for a canceled or unchanged rename. Page and Kanban title editing use the outcome to keep a draft with the right file.
+
 - Rename and move execute via `ops:move` so they appear in Recent Operations. `confirmMove` (`app-shell`'s prompt) decides whether references rewrite; `afterMove` refreshes rewritten buffers and retargets open tabs. `refresh()` re-fetches entries after watcher-suppressed operations. `stat()`, `files()`, and `entries()` (all workspace files regardless of expansion) feed boards (`WhiteboardFiles`), the file palette, and `BinderSidebar`. Dragging rows carries `TREE_DRAG_TYPE` and `TREE_MULTI_DRAG_TYPE` for dropping file embeds onto `.canvas` and `.page` views.
 - Keyboard and multi-selection (`selection.ts`, `FileTreeView.tsx`): `Click` focuses/opens, `Shift+Click` and `Shift+ArrowUp/Down/Home/End/PageUp/PageDown` select ranges, `Cmd/Ctrl+Click` toggles items (`Cmd+A` selects all; `Esc` clears selection or cut clipboard). `ArrowRight` expands or steps into the first child (`Alt+ArrowRight` expands subtree); `ArrowLeft` collapses or jumps to parent (`Alt+ArrowLeft` collapses subtree). Shortcuts: `Cmd+Backspace` / `Delete` trash, `Cmd+ArrowDown` / `Mod+O` / `Enter` open (`Mod+Enter` new tab; `Space` preview while keeping tree focus), `Cmd+ArrowUp` parent folder, `F2` / `Shift+Enter` / `Mod+Shift+R` rename, `Mod+D` duplicate, `Mod+C`/`X`/`V` copy/cut/paste, `Mod+N` / `Mod+Shift+N` new file/folder, and type-ahead filename jump (`treeDoubleClickMs`).
 

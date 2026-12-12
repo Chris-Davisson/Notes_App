@@ -11,7 +11,7 @@ export type ReadTextResult =
   | { ok: false; reason: 'notFound' | 'binary' | 'denied' | 'error'; message?: string };
 
 export type MutationResult =
-  | { ok: true; stat: FileStat }
+  | { ok: true; stat: FileStat; contentHash?: string }
   | { ok: false; reason: 'conflict'; disk: FileStat | null }
   | { ok: false; reason: 'exists' | 'notFound' | 'denied' | 'error'; message?: string };
 
@@ -22,6 +22,8 @@ export interface WriteTextRequest {
   bom: boolean;
   /** mtime the buffer last read. Null means the file must not exist yet. */
   expectedMtimeMs: number | null;
+  /** Detect changes made before the write even on a volume with coarse timestamps. */
+  expectedHash?: string;
   /** Who is writing, for history (VISION Clarification 6). Default 'app'. */
   source?: WriteSource;
 }
@@ -123,7 +125,7 @@ export type QuerySqliteResult =
   | { ok: false; reason: 'notFound' | 'denied' | 'error'; message?: string };
 
 export interface WritePathInvoke {
-  'fs:readText': { args: [path: WsPath]; result: ReadTextResult };
+  'fs:readText': { args: [path: WsPath, sessionId?: string]; result: ReadTextResult };
   /** Up to `maxBytes` of a text file, decoded. Unlike `fs:readText` it is not a buffer read, so history is not told. */
   'fs:readPreview': { args: [path: WsPath, maxBytes: number]; result: ReadPreviewResult };
   /** The page sizes of a PDF (`unreadable` when none are found). Not a buffer read. */
@@ -138,7 +140,9 @@ export interface WritePathInvoke {
   'fs:inspectSqlite': { args: [path: WsPath]; result: InspectSqliteResult };
   /** Runs a read-only SQL query against a SQLite database file. */
   'fs:querySqlite': { args: [path: WsPath, sql: string, limit: number]; result: QuerySqliteResult };
-  'fs:writeText': { args: [request: WriteTextRequest]; result: MutationResult };
+  'fs:writeText': { args: [request: WriteTextRequest, sessionId: string]; result: MutationResult };
+  /** Back up the original bytes and authorize this document version for native editing. */
+  'fs:backUpDocument': { args: [path: WsPath, backup: WsPath, expectedMtimeMs: number, sessionId: string]; result: MutationResult };
   'fs:createFile': { args: [path: WsPath, text: string]; result: MutationResult };
   'fs:createFolder': { args: [path: WsPath]; result: MutationResult };
   'fs:copy': { args: [from: WsPath, to: WsPath]; result: MutationResult };

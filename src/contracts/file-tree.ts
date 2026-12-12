@@ -33,7 +33,8 @@ export interface FileTree {
   /** Expands or collapses a folder and every nested subfolder beneath it (`path === ''` targets the whole workspace). */
   expandSubtree?(path: WsPath, open: boolean): void;
   reveal(path: WsPath): void;
-  run(command: TreeCommand): Promise<void>;
+  /** False if the user canceled the operation or the destination was unchanged. */
+  run(command: TreeCommand): Promise<boolean>;
   subscribe(listener: () => void): Unsubscribe;
 }
 

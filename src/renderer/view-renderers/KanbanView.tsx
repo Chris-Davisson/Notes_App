@@ -13,7 +13,6 @@ import {
 import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import {
-  addCard,
   addLane,
   archiveCard,
   archiveLaneCards,
@@ -23,10 +22,13 @@ import {
   dueDateStatus,
   duplicateCard,
   extractCardMeta,
+  extractedNoteLink,
   moveCard,
   moveLane,
   parseKanban,
-  renameLane,
+  prepareKanbanDraft,
+  hasDraftChanges,
+  type KanbanDraft,
   restoreArchivedCard,
   serializeKanban,
   setCardDueDate,
@@ -40,7 +42,7 @@ import {
 } from '../../shared/kanban-format';
 import { resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
-import { takeTitleFocus } from './reveal';
+import { onReveal, takeTitleFocus } from './reveal';
 import { useBufferUndoRedo } from './undo-redo';
 import './kanban-view.css';
 
@@ -88,7 +90,7 @@ function sanitizeNoteStem(raw: string): string {
   const clean = raw
     .replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_, target: string, alias?: string) => alias ?? target)
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[\\/:*?"<>|]+/g, ' ')
+    .replace(/[\\/:*?"<>|[\]]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/\.+$/, '');
@@ -138,16 +140,88 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
   }, [autoFocus]);
 
   const board = useMemo(() => parseKanban(text), [text]);
-  const boardRef = useRef(board);
-  boardRef.current = board;
+
+  // The draft owns its original board. An outside edit must never redirect an
+  // edit, drag, date change or asynchronous extraction to a different card.
+  const [draft, setDraftState] = useState<KanbanDraft | null>(null);
+  const draftRef = useRef<KanbanDraft | null>(null);
+  const setDraft = useCallback((next: KanbanDraft | null) => {
+    draftRef.current = next;
+    setDraftState(next);
+  }, []);
+  const [notice, setNotice] = useState<string | null>(null);
+  const startDraft = useCallback((next: KanbanDraft) => {
+    if (draftRef.current && hasDraftChanges(draftRef.current)) {
+      setNotice('Save or cancel the current edit first.');
+      return;
+    }
+    if (buffers.get(path)?.text !== next.board.source?.text) {
+      setNotice('The board changed. Select the card or list again.');
+      return;
+    }
+    setNotice(null);
+    setDraft(next);
+  }, [buffers, path, setDraft]);
 
   const commitBoard = useCallback(
-    (next: KanbanBoard) => {
-      if (readOnly) return;
-      commitEdit(serializeKanban(next));
+    (next: KanbanBoard): boolean => {
+      const buffer = buffers.get(path);
+      if (readOnly || !buffer || buffer.state === 'readOnly') return false;
+      if (next.source?.text !== buffer.text) {
+        setNotice('The board changed. Select the card or list again.');
+        return false;
+      }
+      if (draftRef.current && hasDraftChanges(draftRef.current)) {
+        setNotice('Save or cancel the current edit first.');
+        return false;
+      }
+      try {
+        const updated = serializeKanban(next);
+        setNotice(null);
+        setDraft(null);
+        commitEdit(updated);
+        return true;
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : 'Use Markdown view to edit this board safely.');
+        return false;
+      }
     },
-    [commitEdit, readOnly],
+    [buffers, path, commitEdit, readOnly, setDraft],
   );
+
+  // Manual Save, tab switches, close and an external write all pass through
+  // this same synchronous snapshot comparison before any buffer mutation.
+  const saveDraft = useCallback((keepOpen = false) => {
+    const edit = draftRef.current;
+    if (!edit) return;
+    const buffer = buffers.get(path);
+    const result = prepareKanbanDraft(edit, buffer?.text);
+    if (result && (result.stale || buffer?.state === 'readOnly')) return result.text;
+    setDraft(null);
+    setNotice(null);
+    if (result) commitEdit(result.text);
+    if (keepOpen && edit.kind === 'addCard') {
+      setDraft({ ...edit, board: result ? parseKanban(result.text) : edit.board, draft: '' });
+      requestAnimationFrame(() => newCardInputRef.current?.focus());
+    }
+  }, [buffers, path, commitEdit, setDraft]);
+
+  const recordUnsaved = services.recordUnsaved;
+  useEffect(() => {
+    const flush = async () => {
+      const stale = saveDraft();
+      if (stale !== undefined) await recordUnsaved(path, stale);
+    };
+    const remove = buffers.addFlusher(path, {
+      pending: () => !!draftRef.current && hasDraftChanges(draftRef.current),
+      hasUnstoredEdits: () => !!draftRef.current && hasDraftChanges(draftRef.current) && draftRef.current.board.source?.text === buffers.get(path)?.text,
+      flush,
+    });
+    return () => {
+      remove();
+      if (draftRef.current) void flush().catch((error: unknown) => console.error('Cannot preserve Kanban draft', error));
+    };
+  }, [buffers, path, recordUnsaved, saveDraft]);
 
   // ---- Inline board title rename (+ auto-focus on New Kanban Board) --------
   const baseName = wsBasename(path);
@@ -191,6 +265,24 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [showArchive, setShowArchive] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [highlight, setHighlight] = useState<string | null>(null);
+  useEffect(() => onReveal(path, (line, snippet) => {
+    const candidates = [...(board.source?.cards ?? [])].filter(([, source]) => source.raw.includes(snippet.text));
+    const match = candidates.find(([, source]) => line >= source.firstLine && line <= source.lastLine)
+      ?? (candidates.length === 1 ? candidates[0] : undefined);
+    if (!match) {
+      setNotice('No matching card here. Open Markdown view to check the source.');
+      return;
+    }
+    setSearch('');
+    setActiveTag(null);
+    setShowArchive(board.archive.some((card) => card.id === match[0]));
+    setHighlight(match[0]);
+  }), [path, board]);
+
+  useEffect(() => {
+    if (highlight) rootRef.current?.querySelector('.is-search-match')?.scrollIntoView({ block: 'center', inline: 'center' });
+  }, [highlight]);
 
   const layoutMode: 'board' | 'list' = board.settings['kanban-plugin'] === 'list' ? 'list' : 'board';
   const showCheckboxes = board.settings['show-checkboxes'] !== false;
@@ -200,10 +292,9 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
 
   const updateSettings = useCallback(
     (patch: Partial<KanbanBoard['settings']>) => {
-      const cur = boardRef.current;
-      commitBoard({ ...cur, settings: { ...cur.settings, ...patch } });
+      commitBoard({ ...board, settings: { ...board.settings, ...patch } });
     },
-    [commitBoard],
+    [board, commitBoard],
   );
 
   // Collect all unique tags across the board for the filter strip.
@@ -243,19 +334,16 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
     [activeTag, query],
   );
 
-  // ---- Inline Editing states (indexed so re-parse never breaks focus) ------
-  const [addingCardLaneIdx, setAddingCardLaneIdx] = useState<number | null>(null);
-  const [newCardDraft, setNewCardDraft] = useState('');
+  const staleDraft = draft && draft.board.source?.text !== text ? draft : null;
+  const activeDraft = staleDraft ? null : draft;
+  const editingCard = activeDraft?.kind === 'editCard' ? activeDraft : null;
+  const editingLane = activeDraft?.kind === 'editLane' ? activeDraft : null;
+  const addingCard = activeDraft?.kind === 'addCard' ? activeDraft : null;
+  const addingCardLaneIdx = addingCard?.laneIdx ?? null;
+  const addingLane = activeDraft?.kind === 'addLane';
   const newCardInputRef = useRef<HTMLTextAreaElement>(null);
-
-  const [editingCard, setEditingCard] = useState<{ laneIdx: number; cardIdx: number; draft: string } | null>(null);
   const editCardInputRef = useRef<HTMLTextAreaElement>(null);
-
-  const [editingLane, setEditingLane] = useState<{ laneIdx: number; draft: string } | null>(null);
   const editLaneInputRef = useRef<HTMLInputElement>(null);
-
-  const [addingLane, setAddingLane] = useState(false);
-  const [newLaneDraft, setNewLaneDraft] = useState('');
   const newLaneInputRef = useRef<HTMLInputElement>(null);
 
   const [wipLane, setWipLane] = useState<{ laneIdx: number; draft: string } | null>(null);
@@ -323,26 +411,27 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
         if (resolved) services.open(resolved);
         return;
       }
-      // Wiki link: match by direct path first, then by Obsidian basename lookup.
-      const files = services.files.files();
-      const lower = target.trim().toLowerCase();
-      const exact = files.find((f) => {
-        const fl = f.toLowerCase();
-        return fl === lower || fl === `${lower}.md`;
+      const raw = target.split('#', 1)[0]!.trim().replace(/^\/+/, '');
+      if (!raw) return;
+      const key = wikiLookupKey(raw);
+      const tail = raw.toLowerCase();
+      const matches = services.files.files().filter((file) => {
+        if (!wikiKeys(file).includes(key)) return false;
+        if (!tail.includes('/')) return true;
+        const candidate = `/${file.toLowerCase()}`;
+        return candidate.endsWith(`/${tail}`) || candidate.endsWith(`/${tail}.md`);
       });
-      if (exact) {
-        services.open(exact);
+      if (matches.length === 1) {
+        services.open(matches[0]!);
         return;
       }
-      const key = wikiLookupKey(target);
-      const match = files.find((f) => wikiKeys(f).includes(key));
-      if (match) {
-        services.open(match);
+      if (matches.length > 1 || raw.includes('/')) {
+        setNotice(matches.length ? 'Several notes match. Include the folder in the link.' : 'The linked note could not be found.');
         return;
       }
       // If target doesn't exist yet, create it beside the board (Obsidian style).
       if (!readOnly) {
-        const stem = sanitizeNoteStem(target);
+        const stem = sanitizeNoteStem(raw);
         const targetPath = wsJoin(wsDirname(path), stem.toLowerCase().endsWith('.md') ? stem : `${stem}.md`);
         void services.createNote(targetPath, `# ${stripBoardExt(stem)}\n`).then((ok) => {
           if (ok) services.open(targetPath);
@@ -353,61 +442,15 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
   );
 
   // ---- Card & Lane actions -------------------------------------------------
-  const submitNewCard = useCallback(
-    (laneIdx: number, keepOpen: boolean) => {
-      const trimmed = newCardDraft.trim();
-      const lane = boardRef.current.lanes[laneIdx];
-      if (!lane) return;
-      if (trimmed) {
-        commitBoard(addCard(boardRef.current, lane.id, trimmed));
-        setNewCardDraft('');
-      }
-      if (!keepOpen) {
-        setAddingCardLaneIdx(null);
-        setNewCardDraft('');
-      } else {
-        requestAnimationFrame(() => newCardInputRef.current?.focus());
-      }
-    },
-    [commitBoard, newCardDraft],
-  );
-
-  const commitCardEdit = useCallback(() => {
-    if (!editingCard) return;
-    const { laneIdx, cardIdx, draft } = editingCard;
-    setEditingCard(null);
-    const lane = boardRef.current.lanes[laneIdx];
-    const card = lane?.cards[cardIdx];
-    if (!lane || !card) return;
-    const trimmed = draft.trim();
-    if (!trimmed || trimmed === card.text) return;
-    commitBoard(updateCard(boardRef.current, lane.id, card.id, { text: trimmed }));
-  }, [commitBoard, editingCard]);
-
-  const commitLaneEdit = useCallback(() => {
-    if (!editingLane) return;
-    const { laneIdx, draft } = editingLane;
-    setEditingLane(null);
-    const lane = boardRef.current.lanes[laneIdx];
-    if (!lane) return;
-    const trimmed = draft.trim();
-    if (!trimmed || trimmed === lane.title) return;
-    commitBoard(renameLane(boardRef.current, lane.id, trimmed));
-  }, [commitBoard, editingLane]);
-
-  const submitNewLane = useCallback(() => {
-    const trimmed = newLaneDraft.trim();
-    setAddingLane(false);
-    setNewLaneDraft('');
-    if (!trimmed) return;
-    commitBoard(addLane(boardRef.current, trimmed));
-  }, [commitBoard, newLaneDraft]);
-
   const createNoteFromCard = useCallback(
     async (laneIdx: number, cardIdx: number) => {
-      const lane = boardRef.current.lanes[laneIdx];
+      const lane = board.lanes[laneIdx];
       const card = lane?.cards[cardIdx];
       if (!lane || !card || readOnly) return;
+      if (board.source?.text !== buffers.get(path)?.text || (draftRef.current && hasDraftChanges(draftRef.current))) {
+        setNotice('Finish editing and select the card again before creating a note.');
+        return;
+      }
       const meta = extractCardMeta(card.text);
       const stem = sanitizeNoteStem(meta.cleanTitle);
       const existing = new Set(services.files.files().map((f) => f.toLowerCase()));
@@ -416,25 +459,27 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
         ? wsDuplicateName(wanted, (c) => existing.has(c.toLowerCase()))
         : wanted;
       const noteName = stripBoardExt(wsBasename(notePath));
-      const noteBody = `# ${noteName}\n\n${meta.body ? `${meta.body}\n` : ''}`;
+      // The filename may be sanitized or deduplicated. Retain the original title,
+      // links and metadata as well as every paragraph in the new note.
+      const detail = noteName === meta.title ? meta.body : card.text;
+      const noteBody = `# ${noteName}\n\n${detail ? `${detail}\n` : ''}`;
       const ok = await services.createNote(notePath, noteBody);
       if (!ok) return;
 
-      // Replace card title with `[[Note Name]]` while preserving due date, time, and tags.
+      // A path beside this board disambiguates duplicate basenames in other folders.
       const suffixTokens = [
         meta.dueDate ? `@{${meta.dueDate}}` : '',
         meta.dueTime ? `@@{${meta.dueTime}}` : '',
         ...meta.tags.map((t) => `#${t}`),
       ].filter(Boolean);
-      const nextText = [`[[${noteName}]]`, ...suffixTokens].join(' ');
-      const curLane = boardRef.current.lanes[laneIdx];
-      const curCard = curLane?.cards[cardIdx];
-      if (curLane && curCard) {
-        commitBoard(updateCard(boardRef.current, curLane.id, curCard.id, { text: nextText }));
+      const nextText = [extractedNoteLink(wsBasename(notePath)), ...suffixTokens].join(' ');
+      if (!commitBoard(updateCard(board, lane.id, card.id, { text: nextText }))) {
+        setNotice(`Created ${notePath}. The board changed, so the original card was left alone.`);
+        return;
       }
       services.open(notePath);
     },
-    [commitBoard, path, readOnly, services],
+    [board, buffers, commitBoard, path, readOnly, services],
   );
 
   // ---- Menus ---------------------------------------------------------------
@@ -442,7 +487,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
     (e: ReactMouseEvent, laneIdx: number) => {
       e.preventDefault();
       e.stopPropagation();
-      const lane = boardRef.current.lanes[laneIdx];
+      const lane = board.lanes[laneIdx];
       if (!lane) return;
       const items: MenuEntry[] = readOnly
         ? []
@@ -450,77 +495,76 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
             {
               label: 'Add a card',
               run: () => {
-                setAddingCardLaneIdx(laneIdx);
-                setNewCardDraft('');
+                startDraft({ kind: 'addCard', board, laneIdx, draft: '' });
               },
             },
-            { label: 'Rename list', run: () => setEditingLane({ laneIdx, draft: lane.title }) },
-            { label: 'Insert list before', run: () => commitBoard(addLane(boardRef.current, 'New List', laneIdx)) },
-            { label: 'Insert list after', run: () => commitBoard(addLane(boardRef.current, 'New List', laneIdx + 1)) },
+            { label: 'Rename list', run: () => startDraft({ kind: 'editLane', board, laneIdx, draft: lane.title }) },
+            { label: 'Insert list before', run: () => commitBoard(addLane(board, 'New List', laneIdx)) },
+            { label: 'Insert list after', run: () => commitBoard(addLane(board, 'New List', laneIdx + 1)) },
             { sep: true, label: 'sep-1' },
             {
               label: 'Mark items in this list as complete',
               checked: lane.complete,
-              run: () => commitBoard(toggleLaneComplete(boardRef.current, lane.id)),
+              run: () => commitBoard(toggleLaneComplete(board, lane.id)),
             },
             {
               label: lane.wipLimit ? `WIP limit (${lane.wipLimit})…` : 'Set WIP limit…',
               run: () => setWipLane({ laneIdx, draft: lane.wipLimit ? String(lane.wipLimit) : '' }),
             },
             { sep: true, label: 'sep-2' },
-            { label: 'Sort by due date', run: () => commitBoard(sortLaneCards(boardRef.current, lane.id, 'dueDate')) },
-            { label: 'Sort A–Z', run: () => commitBoard(sortLaneCards(boardRef.current, lane.id, 'alpha')) },
-            { label: 'Sort incomplete first', run: () => commitBoard(sortLaneCards(boardRef.current, lane.id, 'completedLast')) },
+            { label: 'Sort by due date', run: () => commitBoard(sortLaneCards(board, lane.id, 'dueDate')) },
+            { label: 'Sort A–Z', run: () => commitBoard(sortLaneCards(board, lane.id, 'alpha')) },
+            { label: 'Sort incomplete first', run: () => commitBoard(sortLaneCards(board, lane.id, 'completedLast')) },
             { sep: true, label: 'sep-3' },
-            { label: 'Archive completed cards', run: () => commitBoard(archiveLaneCards(boardRef.current, lane.id, true)) },
-            { label: 'Archive all cards', run: () => commitBoard(archiveLaneCards(boardRef.current, lane.id, false)) },
-            { label: 'Delete list', danger: true, run: () => commitBoard(deleteLane(boardRef.current, lane.id)) },
+            { label: 'Archive completed cards', run: () => commitBoard(archiveLaneCards(board, lane.id, true)) },
+            { label: 'Archive all cards', run: () => commitBoard(archiveLaneCards(board, lane.id, false)) },
+            { label: 'Delete list', danger: true, run: () => commitBoard(deleteLane(board, lane.id)) },
           ];
       if (items.length === 0) return;
       const pos = clampMenu(e.clientX, e.clientY, items.length);
       setShowSettings(false);
       setMenu({ ...pos, items });
     },
-    [commitBoard, readOnly],
+    [board, commitBoard, readOnly, startDraft],
   );
 
   const openCardMenu = useCallback(
     (e: ReactMouseEvent, laneIdx: number, cardIdx: number) => {
       e.preventDefault();
       e.stopPropagation();
-      const lane = boardRef.current.lanes[laneIdx];
+      const lane = board.lanes[laneIdx];
       const card = lane?.cards[cardIdx];
       if (!lane || !card || readOnly) return;
       const meta = extractCardMeta(card.text);
       const items: MenuEntry[] = [
-        { label: 'Edit card', run: () => setEditingCard({ laneIdx, cardIdx, draft: card.text }) },
+        { label: 'Edit card', run: () => startDraft({ kind: 'editCard', board, laneIdx, cardIdx, draft: card.text }) },
         { label: meta.dueDate ? 'Change due date' : 'Set due date', run: () => setDatePicker({ laneIdx, cardIdx }) },
         ...(meta.dueDate
           ? [
               {
                 label: 'Clear due date',
-                run: () => commitBoard(updateCard(boardRef.current, lane.id, card.id, { text: setCardDueDate(card.text, null) })),
+                run: () => commitBoard(updateCard(board, lane.id, card.id, { text: setCardDueDate(card.text, null) })),
               },
             ]
           : []),
         { label: 'New note from card', run: () => void createNoteFromCard(laneIdx, cardIdx) },
         { sep: true, label: 'sep-1' },
-        { label: 'Move to top', run: () => commitBoard(moveCard(boardRef.current, lane.id, card.id, lane.id, 0)) },
-        { label: 'Move to bottom', run: () => commitBoard(moveCard(boardRef.current, lane.id, card.id, lane.id, lane.cards.length)) },
-        { label: 'Duplicate card', run: () => commitBoard(duplicateCard(boardRef.current, lane.id, card.id)) },
+        { label: 'Move to top', run: () => commitBoard(moveCard(board, lane.id, card.id, lane.id, 0)) },
+        { label: 'Move to bottom', run: () => commitBoard(moveCard(board, lane.id, card.id, lane.id, lane.cards.length)) },
+        { label: 'Duplicate card', run: () => commitBoard(duplicateCard(board, lane.id, card.id)) },
         { sep: true, label: 'sep-2' },
-        { label: 'Archive card', run: () => commitBoard(archiveCard(boardRef.current, lane.id, card.id)) },
-        { label: 'Delete card', danger: true, run: () => commitBoard(deleteCard(boardRef.current, lane.id, card.id)) },
+        { label: 'Archive card', run: () => commitBoard(archiveCard(board, lane.id, card.id)) },
+        { label: 'Delete card', danger: true, run: () => commitBoard(deleteCard(board, lane.id, card.id)) },
       ];
       const pos = clampMenu(e.clientX, e.clientY, items.length);
       setShowSettings(false);
       setMenu({ ...pos, items });
     },
-    [commitBoard, createNoteFromCard, readOnly],
+    [board, commitBoard, createNoteFromCard, readOnly, startDraft],
   );
 
   // ---- Drag and Drop (cards + lanes) ---------------------------------------
-  const dragRef = useRef<DragPayload | null>(null);
+  const dragRef = useRef<{ board: KanbanBoard; payload: DragPayload } | null>(null);
   const [draggingCard, setDraggingCard] = useState<{ laneIdx: number; cardIdx: number } | null>(null);
   const [cardDrop, setCardDrop] = useState<{ laneIdx: number; index: number } | null>(null);
   const [laneDropIdx, setLaneDropIdx] = useState<number | null>(null);
@@ -532,6 +576,13 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
     setLaneDropIdx(null);
   }, []);
 
+  useEffect(() => {
+    clearDrag();
+    setMenu(null);
+    setDatePicker(null);
+    setWipLane(null);
+  }, [board, clearDrag]);
+
   const onCardDragStart = useCallback(
     (e: DragEvent, laneIdx: number, cardIdx: number) => {
       if (readOnly) {
@@ -540,13 +591,13 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
       }
       e.stopPropagation();
       const payload: DragPayload = { kind: 'card', laneIdx, cardIdx };
-      dragRef.current = payload;
+      dragRef.current = { board, payload };
       setDraggingCard({ laneIdx, cardIdx });
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData(CARD_DRAG_MIME, JSON.stringify(payload));
-      e.dataTransfer.setData('text/plain', boardRef.current.lanes[laneIdx]?.cards[cardIdx]?.text ?? '');
+      e.dataTransfer.setData('text/plain', board.lanes[laneIdx]?.cards[cardIdx]?.text ?? '');
     },
-    [readOnly],
+    [board, readOnly],
   );
 
   const onLaneDragStart = useCallback(
@@ -556,16 +607,16 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
         return;
       }
       const payload: DragPayload = { kind: 'lane', laneIdx };
-      dragRef.current = payload;
+      dragRef.current = { board, payload };
       e.dataTransfer.effectAllowed = 'move';
       e.dataTransfer.setData(LANE_DRAG_MIME, JSON.stringify(payload));
-      e.dataTransfer.setData('text/plain', boardRef.current.lanes[laneIdx]?.title ?? '');
+      e.dataTransfer.setData('text/plain', board.lanes[laneIdx]?.title ?? '');
     },
-    [readOnly],
+    [board, readOnly],
   );
 
   const onCardDragOver = useCallback((e: DragEvent, laneIdx: number, cardIdx: number) => {
-    const active = dragRef.current;
+    const active = dragRef.current?.payload;
     if (!active || active.kind !== 'card') return;
     e.preventDefault();
     e.stopPropagation();
@@ -577,7 +628,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
   }, []);
 
   const onLaneDragOver = useCallback((e: DragEvent, laneIdx: number) => {
-    const active = dragRef.current;
+    const active = dragRef.current?.payload;
     if (!active) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
@@ -585,30 +636,21 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
       if (active.laneIdx !== laneIdx) setLaneDropIdx(laneIdx);
       return;
     }
-    const targetLane = boardRef.current.lanes[laneIdx];
+    const targetLane = board.lanes[laneIdx];
     const endIndex = targetLane ? targetLane.cards.length : 0;
     setCardDrop((prev) => (prev && prev.laneIdx === laneIdx ? prev : { laneIdx, index: endIndex }));
-  }, []);
+  }, [board]);
 
   const onLaneDrop = useCallback(
     (e: DragEvent, targetLaneIdx: number) => {
       e.preventDefault();
-      let payload = dragRef.current;
-      if (!payload) {
-        const rawCard = e.dataTransfer.getData(CARD_DRAG_MIME);
-        const rawLane = e.dataTransfer.getData(LANE_DRAG_MIME);
-        try {
-          if (rawCard) payload = JSON.parse(rawCard) as DragPayload;
-          else if (rawLane) payload = JSON.parse(rawLane) as DragPayload;
-        } catch {
-          payload = null;
-        }
-      }
+      const drag = dragRef.current;
+      const payload = drag?.board === board ? drag.payload : null;
       const dropHint = cardDrop;
       clearDrag();
       if (!payload || readOnly) return;
 
-      const cur = boardRef.current;
+      const cur = board;
       if (payload.kind === 'lane') {
         if (payload.laneIdx !== targetLaneIdx) {
           commitBoard(moveLane(cur, payload.laneIdx, targetLaneIdx));
@@ -623,7 +665,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
       const toIndex = dropHint && dropHint.laneIdx === targetLaneIdx ? dropHint.index : toLane.cards.length;
       commitBoard(moveCard(cur, fromLane.id, card.id, toLane.id, toIndex));
     },
-    [cardDrop, clearDrag, commitBoard, readOnly],
+    [board, cardDrop, clearDrag, commitBoard, readOnly],
   );
 
   // ---- Inline Markdown / Link Token Renderer -------------------------------
@@ -761,6 +803,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
             type="button"
             className="kb-btn"
             data-testid="kanban-layout-toggle"
+            disabled={readOnly}
             title="Switch between Board and List layout"
             onClick={() => updateSettings({ 'kanban-plugin': layoutMode === 'board' ? 'list' : 'board' })}
           >
@@ -837,8 +880,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
               className="kb-btn kb-btn--primary"
               data-testid="kanban-add-lane"
               onClick={() => {
-                setAddingLane(true);
-                setNewLaneDraft('');
+                startDraft({ kind: 'addLane', board, draft: '' });
               }}
             >
               + Add a list
@@ -848,6 +890,20 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
       </div>
 
       {readOnly && <div className="kb-readonly">This Kanban board is read-only.</div>}
+
+      {notice && (
+        <div className="kb-readonly kb-notice" role="status">
+          <span>{notice}</span>
+          <button type="button" className="kb-btn" onClick={() => setNotice(null)}>Dismiss</button>
+        </div>
+      )}
+      {staleDraft && hasDraftChanges(staleDraft) && (
+        <div className="kb-readonly kb-notice" role="alert" data-testid="kanban-draft-recovery">
+          <span>The board changed. Copy your draft before editing the updated board.</span>
+          <textarea className="kb-textarea" aria-label="Unapplied draft" readOnly value={staleDraft.draft} onFocus={(e) => e.target.select()} />
+          <button type="button" className="kb-btn" onClick={() => setDraft(null)}>Discard draft</button>
+        </div>
+      )}
 
       {/* Optional tag filter strip */}
       {allTags.length > 0 && (
@@ -884,7 +940,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
             const isLaneDrop = laneDropIdx === laneIdx;
             const visibleCards = lane.cards
               .map((card, cardIdx) => ({ card, cardIdx }))
-              .filter(({ card }) => cardMatches(card));
+              .filter(({ card, cardIdx }) => (editingCard?.laneIdx === laneIdx && editingCard.cardIdx === cardIdx) || cardMatches(card));
 
             return (
               <section
@@ -913,15 +969,15 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                       className="kb-lane__title-input"
                       data-testid="kanban-lane-title-input"
                       value={editingLane.draft}
-                      onChange={(e) => setEditingLane({ laneIdx, draft: e.target.value })}
-                      onBlur={commitLaneEdit}
+                      onChange={(e) => setDraft({ ...editingLane, draft: e.target.value })}
+                      onBlur={() => { if (draftRef.current?.kind === 'editLane') saveDraft(); }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();
-                          commitLaneEdit();
+                          saveDraft();
                         } else if (e.key === 'Escape') {
                           e.preventDefault();
-                          setEditingLane(null);
+                          setDraft(null);
                         }
                       }}
                     />
@@ -931,7 +987,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                       className="kb-lane__title"
                       data-testid="kanban-lane-title"
                       title={lane.title}
-                      onClick={() => !readOnly && setEditingLane({ laneIdx, draft: lane.title })}
+                      onClick={() => !readOnly && startDraft({ kind: 'editLane', board, laneIdx, draft: lane.title })}
                     >
                       {lane.title}
                     </button>
@@ -974,7 +1030,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           const n = Number(wipLane.draft);
-                          commitBoard(setLaneWipLimit(boardRef.current, lane.id, n > 0 ? n : undefined));
+                          commitBoard(setLaneWipLimit(board, lane.id, n > 0 ? n : undefined));
                           setWipLane(null);
                         } else if (e.key === 'Escape') {
                           setWipLane(null);
@@ -986,7 +1042,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                       className="kb-btn kb-btn--primary"
                       onClick={() => {
                         const n = Number(wipLane.draft);
-                        commitBoard(setLaneWipLimit(boardRef.current, lane.id, n > 0 ? n : undefined));
+                        commitBoard(setLaneWipLimit(board, lane.id, n > 0 ? n : undefined));
                         setWipLane(null);
                       }}
                     >
@@ -1020,26 +1076,27 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                           <div key={cardIdx} className="kb-card kb-editor" data-testid="kanban-card-editor">
                             <textarea
                               ref={editCardInputRef}
+                              aria-label="Edit card text"
                               className="kb-textarea"
                               spellCheck
                               rows={Math.max(2, editingCard.draft.split('\n').length)}
                               value={editingCard.draft}
-                              onChange={(e) => setEditingCard({ laneIdx, cardIdx, draft: e.target.value })}
+                              onChange={(e) => setDraft({ ...editingCard, draft: e.target.value })}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
+                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                                   e.preventDefault();
-                                  commitCardEdit();
+                                  saveDraft();
                                 } else if (e.key === 'Escape') {
                                   e.preventDefault();
-                                  setEditingCard(null);
+                                  setDraft(null);
                                 }
                               }}
                             />
                             <div className="kb-editor__actions">
-                              <button type="button" className="kb-btn kb-btn--primary" onClick={commitCardEdit}>
+                              <button type="button" className="kb-btn kb-btn--primary" onClick={() => saveDraft()}>
                                 Save
                               </button>
-                              <button type="button" className="kb-btn kb-btn--ghost" onClick={() => setEditingCard(null)}>
+                              <button type="button" className="kb-btn kb-btn--ghost" onClick={() => setDraft(null)}>
                                 Cancel
                               </button>
                               <span className="kb-editor__hint">Shift+Enter newline</span>
@@ -1051,14 +1108,14 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                       return (
                         <article
                           key={cardIdx}
-                          className={`kb-card${card.checked ? ' is-checked' : ''}${isDragging ? ' is-dragging' : ''}${dropBefore ? ' is-drop-before' : ''}${dropAfter ? ' is-drop-after' : ''}`}
+                          className={`kb-card${highlight === card.id ? ' is-search-match' : ''}${card.checked ? ' is-checked' : ''}${isDragging ? ' is-dragging' : ''}${dropBefore ? ' is-drop-before' : ''}${dropAfter ? ' is-drop-after' : ''}`}
                           data-testid="kanban-card"
                           data-checked={String(card.checked)}
                           draggable={!readOnly}
                           onDragStart={(e) => onCardDragStart(e, laneIdx, cardIdx)}
                           onDragOver={(e) => onCardDragOver(e, laneIdx, cardIdx)}
                           onDragEnd={clearDrag}
-                          onDoubleClick={() => !readOnly && setEditingCard({ laneIdx, cardIdx, draft: card.text })}
+                          onDoubleClick={() => !readOnly && startDraft({ kind: 'editCard', board, laneIdx, cardIdx, draft: card.text })}
                           onContextMenu={(e) => openCardMenu(e, laneIdx, cardIdx)}
                         >
                           <div className="kb-card__top">
@@ -1072,7 +1129,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                                 aria-label={`Mark "${meta.cleanTitle}" complete`}
                                 onClick={(e) => e.stopPropagation()}
                                 onChange={(e) =>
-                                  commitBoard(updateCard(boardRef.current, lane.id, card.id, { checked: e.target.checked }))
+                                  commitBoard(updateCard(board, lane.id, card.id, { checked: e.target.checked }))
                                 }
                               />
                             )}
@@ -1086,7 +1143,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                                   aria-label="Edit card"
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setEditingCard({ laneIdx, cardIdx, draft: card.text });
+                                    startDraft({ kind: 'editCard', board, laneIdx, cardIdx, draft: card.text });
                                   }}
                                 >
                                   ✎
@@ -1159,7 +1216,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                                 autoFocus
                                 onChange={(e) => {
                                   const next = setCardDueDate(card.text, e.target.value || null);
-                                  commitBoard(updateCard(boardRef.current, lane.id, card.id, { text: next }));
+                                  commitBoard(updateCard(board, lane.id, card.id, { text: next }));
                                   setDatePicker(null);
                                 }}
                                 onKeyDown={(e) => e.key === 'Escape' && setDatePicker(null)}
@@ -1169,7 +1226,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                                   type="button"
                                   className="kb-btn kb-btn--ghost"
                                   onClick={() => {
-                                    commitBoard(updateCard(boardRef.current, lane.id, card.id, { text: setCardDueDate(card.text, null) }));
+                                    commitBoard(updateCard(board, lane.id, card.id, { text: setCardDueDate(card.text, null) }));
                                     setDatePicker(null);
                                   }}
                                 >
@@ -1190,25 +1247,25 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                 {/* Add a card footer */}
                 {!readOnly && (
                   <div className="kb-lane__footer">
-                    {addingCardLaneIdx === laneIdx ? (
+                    {addingCard?.laneIdx === laneIdx ? (
                       <div className="kb-editor">
                         <textarea
                           ref={newCardInputRef}
                           className="kb-textarea"
                           data-testid="kanban-new-card-input"
+                          aria-label="New card text"
                           placeholder="Card title… (#tag, @{2026-12-31}, [[Note]])"
                           spellCheck
                           rows={2}
-                          value={newCardDraft}
-                          onChange={(e) => setNewCardDraft(e.target.value)}
+                          value={addingCard.draft}
+                          onChange={(e) => setDraft({ ...addingCard, draft: e.target.value })}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
+                            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                               e.preventDefault();
-                              submitNewCard(laneIdx, true);
+                              saveDraft(true);
                             } else if (e.key === 'Escape') {
                               e.preventDefault();
-                              setAddingCardLaneIdx(null);
-                              setNewCardDraft('');
+                              setDraft(null);
                             }
                           }}
                         />
@@ -1217,7 +1274,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                             type="button"
                             className="kb-btn kb-btn--primary"
                             data-testid="kanban-new-card-submit"
-                            onClick={() => submitNewCard(laneIdx, false)}
+                            onClick={() => saveDraft()}
                           >
                             Add card
                           </button>
@@ -1225,8 +1282,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                             type="button"
                             className="kb-btn kb-btn--ghost"
                             onClick={() => {
-                              setAddingCardLaneIdx(null);
-                              setNewCardDraft('');
+                              setDraft(null);
                             }}
                           >
                             Cancel
@@ -1239,8 +1295,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                         className="kb-lane__add-trigger"
                         data-testid="kanban-add-card"
                         onClick={() => {
-                          setAddingCardLaneIdx(laneIdx);
-                          setNewCardDraft('');
+                          startDraft({ kind: 'addCard', board, laneIdx, draft: '' });
                         }}
                       >
                         + Add a card
@@ -1262,16 +1317,15 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                   className="kb-lane__title-input"
                   data-testid="kanban-new-lane-input"
                   placeholder="List title…"
-                  value={newLaneDraft}
-                  onChange={(e) => setNewLaneDraft(e.target.value)}
+                  value={activeDraft.draft}
+                  onChange={(e) => setDraft({ ...activeDraft, draft: e.target.value })}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') {
                       e.preventDefault();
-                      submitNewLane();
+                      saveDraft();
                     } else if (e.key === 'Escape') {
                       e.preventDefault();
-                      setAddingLane(false);
-                      setNewLaneDraft('');
+                      setDraft(null);
                     }
                   }}
                 />
@@ -1280,7 +1334,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                     type="button"
                     className="kb-btn kb-btn--primary"
                     data-testid="kanban-new-lane-submit"
-                    onClick={submitNewLane}
+                    onClick={() => saveDraft()}
                   >
                     Add list
                   </button>
@@ -1288,8 +1342,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                     type="button"
                     className="kb-btn kb-btn--ghost"
                     onClick={() => {
-                      setAddingLane(false);
-                      setNewLaneDraft('');
+                      setDraft(null);
                     }}
                   >
                     Cancel
@@ -1301,8 +1354,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                 type="button"
                 className="kb-add-lane__btn"
                 onClick={() => {
-                  setAddingLane(true);
-                  setNewLaneDraft('');
+                  startDraft({ kind: 'addLane', board, draft: '' });
                 }}
               >
                 + Add a list
@@ -1321,7 +1373,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                     type="button"
                     className="kb-btn kb-btn--danger"
                     data-testid="kanban-archive-clear"
-                    onClick={() => commitBoard(clearArchive(boardRef.current))}
+                    onClick={() => commitBoard(clearArchive(board))}
                   >
                     Clear
                   </button>
@@ -1336,7 +1388,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                 <div className="kb-archive__empty">No archived cards.</div>
               ) : (
                 board.archive.map((card, idx) => (
-                  <div key={idx} className="kb-archive__item" data-testid="kanban-archive-item">
+                  <div key={idx} className={`kb-archive__item${highlight === card.id ? ' is-search-match' : ''}`} data-testid="kanban-archive-item">
                     <div className="kb-archive__text">{renderCardInline(card.text)}</div>
                     {!readOnly && board.lanes.length > 0 && (
                       <div className="kb-editor__actions">
@@ -1344,7 +1396,7 @@ export function KanbanView({ path, services, viewKey, autoFocus, onReady }: Kanb
                           type="button"
                           className="kb-btn"
                           data-testid="kanban-archive-restore"
-                          onClick={() => commitBoard(restoreArchivedCard(boardRef.current, card.id))}
+                          onClick={() => commitBoard(restoreArchivedCard(board, card.id))}
                         >
                           {`Restore to ${board.lanes[0]!.title}`}
                         </button>

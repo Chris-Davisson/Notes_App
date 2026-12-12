@@ -12,6 +12,8 @@ The Rich Note View: a ProseMirror editor for `.docx` and `.rtf` documents (read/
 
 ## How it works
 
+A native original can mount a read-only ProseMirror preview. Formatting and document changes remain disabled until the buffer becomes editable.
+
 - **Schema** (`schema.ts`): `md-bridge`'s `schemaSpec` and `textSchemaSpec` plus `toDOM` and paste rules, key order kept, so names, content and attributes stay identical to `md-bridge`. Links render as spans, never anchors. A test compares the two schemas.
 - **Worker** (`md.worker.ts`, `worker-core.ts`, `worker-client.ts`): one per app, started with the first rich view. One session per view key: `open` (document, frontmatter, definitions), `gate`, `save` of a block splice, `accept` of a held whole-file save, `sync` to new text (with its gate), `parse` for pasted Markdown, `close`. The session's blocks mirror the view's document, so a save carries only the changed top-level blocks as JSON.
 - **Surface** (`surface.ts`): one `EditorView` over one text. Paints from `open`, read-only until `gate` passes, then takes focus if asked. A local transaction schedules a worker save after `richSaveDebounceMs`; `blocks`/`unchanged` results go to `onText`, while a `wholeFile` result is held (`onHeld`) until `acceptHeld` or `dismissHeld`. Blur and `close` flush. `setText` applies new text as one transaction of the changed top-level blocks with `addToHistory: false`; while a save or sync is running, new text waits, and local edits are held off during a sync. An empty document shows one empty paragraph, saved only once typed into.

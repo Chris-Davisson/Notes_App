@@ -143,7 +143,7 @@ export function createOperationStack(options: OperationStackOptions) {
       if (!read.ok || read.content.readOnly) continue;
       const r = prepared.rewrite(read.content.text, src);
       if (r.changed === 0) continue;
-      const written = await options.writePath.writeText({ path: src.newPath, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
+      const written = await options.writePath.writeText({ path: src.newPath, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, ...(read.content.contentHash ? { expectedHash: read.content.contentHash } : {}), source: 'rewrite' });
       if (!written.ok) continue;
       rewrites.push({
         path: src.newPath,
@@ -185,6 +185,7 @@ export function createOperationStack(options: OperationStackOptions) {
         if (text === null) return { ok: false, reason: 'notFound', message: 'That version is no longer in history' };
         const current = await options.writePath.readText(path);
         if (!current.ok && current.reason !== 'notFound') return { ok: false, reason: 'error', message: `Cannot restore over this file (${current.reason})` };
+        if (current.ok && current.content.readOnly === 'original') return { ok: false, reason: 'error', message: 'Back up the original document in Rich view before restoring a version.' };
         if (current.ok && current.content.readOnly) return { ok: false, reason: 'error', message: 'The file is too large to restore over' };
         const bom = current.ok ? current.content.bom : false;
         const result = await options.writePath.writeText({
@@ -192,6 +193,7 @@ export function createOperationStack(options: OperationStackOptions) {
           text,
           bom,
           expectedMtimeMs: current.ok ? current.content.mtimeMs : null,
+          ...(current.ok && current.content.contentHash ? { expectedHash: current.content.contentHash } : {}),
           source: 'restore',
         });
         if (!result.ok) return failed(result);
@@ -210,7 +212,7 @@ export function createOperationStack(options: OperationStackOptions) {
         const r =
           type === 'markdown' ? retargetMarkdown(read.content.text, source, raw, target) : type === 'canvas' ? retargetCanvas(read.content.text, raw, target) : null;
         if (!r || r.changed === 0) return { ok: false, reason: 'notFound', message: `No link to ${raw} in ${source}` };
-        const written = await options.writePath.writeText({ path: source, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, source: 'rewrite' });
+        const written = await options.writePath.writeText({ path: source, text: r.text, bom: read.content.bom, expectedMtimeMs: read.content.mtimeMs, ...(read.content.contentHash ? { expectedHash: read.content.contentHash } : {}), source: 'rewrite' });
         if (!written.ok) return failed(written);
         const rewrites: Rewritten[] = [
           {

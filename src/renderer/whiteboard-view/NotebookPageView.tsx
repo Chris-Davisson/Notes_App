@@ -24,12 +24,12 @@ import { snapRect, type SnapGuide } from '../../shared/canvas-layout';
 import { behavior } from '../../shared/config';
 import { fileKindOf } from '../../shared/file-kind';
 import { resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
-import { toWsPath, wsBasename, wsDirname } from '../../shared/workspace-path';
+import { isSafeFileName, toWsPath, wsBasename, wsDirname, wsJoin } from '../../shared/workspace-path';
 import { youtubeEmbedUrl } from '../../shared/youtube';
 import { createCanvasDocument } from '../canvas-document';
 import { api } from '../ipc';
 import { setActiveFormatHandler } from '../view-renderers/active-format';
-import { takeTitleFocus } from '../view-renderers/reveal';
+import { onReveal, takeTitleFocus } from '../view-renderers/reveal';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { colorOf } from './CanvasNode';
 import { FileCard } from './cards/FileCard';
@@ -54,6 +54,7 @@ import {
   toggleMarkdownTask,
   type TextEditState,
 } from './page-editing';
+import { beginColumnMove, cancelColumnMove, finishPageEdit, insertPageColumn, movingColumnFor, takeMovedColumn, type MovingColumn } from './page-draft';
 import { pdfCardFit } from './pdf-fit';
 import '../rich-editor/rich-doc.css';
 import './whiteboard-view.css';
@@ -224,7 +225,59 @@ export const NotebookPageView = memo(function NotebookPageView({
     if (snap.status !== 'loading') onReady();
   }, [snap.status, onReady]);
 
-  if (!doc || snap.status === 'loading') return <div className="nb-page nb-page--message" data-testid="notebook-page-loading" />;
+  const tabKey = JSON.stringify([workspaceId, viewKey]);
+  const [copyError, setCopyError] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const move = movingColumnFor(tabKey, path);
+  const unavailable = snap.status !== 'loading' && (snap.status !== 'ready' || snap.readOnly);
+  useLayoutEffect(() => {
+    if (move && unavailable) move.finish(false);
+  }, [move, unavailable]);
+  if (!doc || snap.status === 'loading') {
+    // A title rename remounts the page before its file read completes. Keep a
+    // real text target for typing, paste and composition during that interval.
+    return (
+      <div className="nb-page nb-page--message" data-testid="notebook-page-loading">
+        {move?.focus && (
+          <textarea
+            className="nb-text-editor"
+            aria-label="Page text"
+            autoFocus
+            defaultValue={move.node.text}
+            onFocus={(e) => e.currentTarget.setSelectionRange(move.node.text.length, move.node.text.length)}
+            onChange={(e) => { move.node = { ...move.node, text: e.currentTarget.value }; }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                move.focus = false;
+                e.currentTarget.blur();
+              }
+            }}
+          />
+        )}
+      </div>
+    );
+  }
+  if (unavailable && move?.node.text.trim() && !copied) {
+    return (
+      <div className="nb-page nb-page--message" role="alert">
+        <p>The renamed page could not be edited. Copy your first line before leaving.</p>
+        <textarea aria-label="Unsent page text" readOnly value={move.node.text} onFocus={(e) => e.currentTarget.select()} />
+        <button className="app-shell__button" onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(move.node.text);
+            cancelColumnMove(tabKey, move);
+            setCopied(true);
+          } catch {
+            setCopyError(true);
+          }
+        }}>Copy draft</button>
+        {copyError && <>
+          <p>Could not access the clipboard. Select the text and copy it manually.</p>
+          <button className="app-shell__link" onClick={() => { cancelColumnMove(tabKey, move); setCopied(true); }}>I saved the text elsewhere</button>
+        </>}
+      </div>
+    );
+  }
   if (snap.status !== 'ready') {
     return (
       <div className="nb-page nb-page--message" data-testid="notebook-page-invalid">
@@ -238,6 +291,7 @@ export const NotebookPageView = memo(function NotebookPageView({
   return (
     <NotebookPaper
       key={path}
+      tabKey={tabKey}
       doc={doc}
       nodes={snap.data.nodes}
       readOnly={snap.readOnly}
@@ -260,6 +314,7 @@ export const NotebookPageView = memo(function NotebookPageView({
 });
 
 interface NotebookPaperProps {
+  tabKey: string;
   doc: CanvasDocument;
   nodes: readonly CanvasNode[];
   readOnly: boolean;
@@ -282,7 +337,8 @@ interface NotebookPaperProps {
 function NotebookPaper(props: NotebookPaperProps) {
   const {
     doc,
-    nodes,
+    tabKey,
+    nodes: savedNodes,
     readOnly,
     path,
     workspaceId,
@@ -303,9 +359,22 @@ function NotebookPaper(props: NotebookPaperProps) {
   const sheetRef = useRef<HTMLDivElement>(null);
   const itemEls = useRef(new Map<string, HTMLDivElement>());
 
+  const [draft, setDraft] = useState<CanvasTextNode | null>(null);
+  const nodes = useMemo(() => draft ? [...savedNodes, draft] : savedNodes, [savedNodes, draft]);
+  const movingRef = useRef<MovingColumn | null>(null);
+  const editedRef = useRef<CanvasTextNode | null>(null);
   const [activeTextId, setActiveTextId] = useState<string | null>(null);
   const [activeFloorHeight, setActiveFloorHeight] = useState<number>(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [missingResult, setMissingResult] = useState(false);
+  useEffect(() => onReveal(path, (_, { target }) => {
+    if (!target) return;
+    const column = target.kind === 'node' && itemEls.current.get(target.id);
+    setMissingResult(!column);
+    if (!column) return;
+    setSelectedId(target.id);
+    column.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }), [path]);
   const [locateId, setLocateId] = useState<string | null>(null);
   const [prompt, setPrompt] = useState<EmbedPrompt>(null);
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
@@ -321,19 +390,11 @@ function NotebookPaper(props: NotebookPaperProps) {
   const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [interacting, setInteracting] = useState(false);
 
-  /** Tracks a freshly clicked blank-paper column so it self-cleans if left empty on blur. */
-  const ephemeralIdRef = useRef<string | null>(null);
-  /** Suppresses empty cleanup only for the specific column whose drag bar or resize handle is actively held. */
+  /** Keep editing while the column's own drag bar or resize handle is held. */
   const draggingIdRef = useRef<string | null>(null);
   /** Latest node list ref for callbacks (blur, pointerup, fit). */
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
-  /** Latest text per node so blur cleanup sees edits that landed in the same tick. */
-  const textCacheRef = useRef(new Map<string, string>());
-  for (const n of nodes) {
-    if (n.type === 'text') textCacheRef.current.set(n.id, n.text);
-  }
-
   const pageStat = useSyncExternalStore(files.subscribe, () => files.stat(path));
   const sectionLabel = wsDirname(path);
   const dateLabel = formatPageDate(pageStat?.mtimeMs);
@@ -356,7 +417,7 @@ function NotebookPaper(props: NotebookPaperProps) {
 
   // Focus scroll container when opened with autoFocus (unless title renaming takes initial focus).
   useEffect(() => {
-    if (props.autoFocus && !editingTitleRef.current) scrollerRef.current?.focus({ preventScroll: true });
+    if (props.autoFocus && !editingTitleRef.current && !activeTextIdRef.current) scrollerRef.current?.focus({ preventScroll: true });
   }, [props.autoFocus]);
 
   // When a page was just created, open with the cursor straight on the inline Page Title (placeholder selected).
@@ -367,18 +428,6 @@ function NotebookPaper(props: NotebookPaperProps) {
     }
   }, [path, readOnly, onRename]);
 
-  // If the user switches pages/tabs while an untouched empty column is open, remove it cleanly on unmount.
-  useEffect(() => {
-    return () => {
-      const id = activeTextIdRef.current ?? ephemeralIdRef.current;
-      if (!id || readOnly) return;
-      const node = nodesRef.current.find((n): n is CanvasTextNode => n.id === id && n.type === 'text');
-      if (!node) return;
-      const latest = textCacheRef.current.get(id) ?? node.text;
-      if (latest.trim() === '') doc.apply({ type: 'delete', nodeIds: [id], edgeIds: [] });
-    };
-  }, [doc, readOnly]);
-
   useEffect(() => {
     if (!editingTitle) return;
     titleInputRef.current?.focus();
@@ -386,27 +435,10 @@ function NotebookPaper(props: NotebookPaperProps) {
   }, [editingTitle]);
 
   const startTitleEdit = useCallback(() => {
-    if (readOnly || !onRename) return;
+    if (readOnly || !onRename || titleCommitInFlightRef.current) return;
     setTitleDraft(pageTitleFromPath(path));
     setEditingTitle(true);
   }, [readOnly, onRename, path]);
-
-  const commitTitleEdit = useCallback(async () => {
-    if (titleCommitInFlightRef.current) return;
-    titleCommitInFlightRef.current = true;
-    const raw = titleDraft.trim();
-    const stem = raw.replace(/\.+$/, '');
-    const currentStem = pageTitleFromPath(path);
-    setEditingTitle(false);
-    try {
-      if (!raw || stem === currentStem || !onRename) return;
-      const ext = pageExtFromPath(path);
-      const nextName = stem && stem.toLowerCase().endsWith(ext.toLowerCase()) ? stem : stem ? `${stem}${ext}` : raw;
-      await onRename(nextName);
-    } finally {
-      titleCommitInFlightRef.current = false;
-    }
-  }, [titleDraft, path, onRename]);
 
   // Dismiss the custom page right-click menu when clicking outside the page, switching windows, or pressing Escape.
   useEffect(() => {
@@ -483,8 +515,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       const node = nodesRef.current.find((n): n is CanvasTextNode => n.id === id && n.type === 'text');
       const el = itemEls.current.get(id);
       if (!node || !el) return;
-      const latest = textCacheRef.current.get(id) ?? node.text;
-      if (extractInlineWebPage(latest)) {
+      if (extractInlineWebPage(node.text)) {
         const nextW = Math.max(node.width, INLINE_WEB_WIDTH);
         const nextH = node.height <= cfg.minCard.height + HEIGHT_SYNC_DELTA ? INLINE_WEB_HEIGHT : Math.max(cfg.minCard.height, node.height);
         if (nextW !== node.width || nextH !== node.height) {
@@ -500,67 +531,130 @@ function NotebookPaper(props: NotebookPaperProps) {
     [doc, readOnly, cfg.minCard.height],
   );
 
-  /** Removes a text column if it is completely empty (prevents invisible borderless ghost boxes). */
-  const cleanupIfEmpty = useCallback(
+  const finishColumn = useCallback(
     (id: string) => {
-      if (readOnly || draggingIdRef.current === id) return;
-      const node = nodesRef.current.find((n): n is CanvasTextNode => n.id === id && n.type === 'text');
-      if (!node) return;
-      const latest = textCacheRef.current.get(id) ?? node.text;
-      if (latest.trim() === '') {
-        if (ephemeralIdRef.current === id) ephemeralIdRef.current = null;
-        doc.apply({ type: 'delete', nodeIds: [id], edgeIds: [] });
-      } else {
-        if (ephemeralIdRef.current === id) ephemeralIdRef.current = null;
-        syncTextHeight(id);
+      if (draggingIdRef.current === id) return;
+      const move = movingRef.current;
+      if (move?.node.id === id) move.focus = false;
+      if (draft?.id === id && !draft.text.trim()) {
+        setDraft(null);
+        setSelectedId((cur) => (cur === id ? null : cur));
+      }
+      if (editedRef.current?.id === id) {
+        finishPageEdit(doc, editedRef.current, syncTextHeight);
+        editedRef.current = null;
       }
     },
-    [doc, readOnly, syncTextHeight],
+    [draft, doc, syncTextHeight],
+  );
+
+  const commitDraft = useCallback(
+    (node: CanvasTextNode) => {
+      if (insertPageColumn(doc, node)) {
+        editedRef.current = node;
+        setDraft(null);
+      } else {
+        setDraft(node);
+      }
+    },
+    [doc],
   );
 
   const editText = useCallback(
     (id: string, text: string) => {
-      textCacheRef.current.set(id, text);
-      if (text.trim() !== '' && ephemeralIdRef.current === id) ephemeralIdRef.current = null;
-      doc.apply({ type: 'editText', id, text }, { merge: `text:${id}` });
+      if (draft?.id === id) {
+        const next = { ...draft, text };
+        const move = movingRef.current;
+        if (move?.node.id === id) {
+          move.node = next;
+          setDraft(next);
+        } else {
+          commitDraft(next);
+        }
+        return;
+      }
+      if (doc.apply({ type: 'editText', id, text }, { merge: `text:${id}` })) {
+        editedRef.current = doc.snapshot().data.nodes.find((n): n is CanvasTextNode => n.type === 'text' && n.id === id) ?? null;
+      }
     },
-    [doc],
+    [doc, draft, commitDraft],
   );
 
   const blurText = useCallback(
     (id: string) => {
       if (draggingIdRef.current === id) return;
       setActiveTextId((cur) => (cur === id ? null : cur));
-      cleanupIfEmpty(id);
+      finishColumn(id);
     },
-    [cleanupIfEmpty],
+    [finishColumn],
   );
+
+  const focusColumn = useCallback((node: CanvasTextNode) => {
+    activeTextIdRef.current = node.id;
+    setSelectedId(node.id);
+    setActiveFloorHeight(node.height);
+    setActiveTextId(node.id);
+  }, []);
+
+  const newColumn = useCallback((x: number, y: number, text = ''): CanvasTextNode => ({
+    id: newId(), type: 'text', x, y, text, width: cfg.columnWidth, height: cfg.minCard.height,
+  }), [cfg.columnWidth, cfg.minCard.height]);
 
   const spawnTextColumn = useCallback(
     (paperX: number, paperY: number) => {
       if (readOnly) return;
-      const id = newId();
-      const x = Math.max(0, Math.round(paperX - CLICK_OFFSET_X));
-      const y = Math.max(0, Math.round(paperY - CLICK_OFFSET_Y));
-      const node: CanvasTextNode = {
-        id,
-        type: 'text',
-        x,
-        y,
-        width: cfg.columnWidth,
-        height: cfg.minCard.height,
-        text: '',
-      };
-      textCacheRef.current.set(id, '');
-      ephemeralIdRef.current = id;
-      if (doc.apply({ type: 'add', nodes: [node] })) {
-        setSelectedId(id);
-        setActiveFloorHeight(cfg.minCard.height);
-        setActiveTextId(id);
-      }
+      const node = newColumn(Math.max(0, Math.round(paperX - CLICK_OFFSET_X)), Math.max(0, Math.round(paperY - CLICK_OFFSET_Y)));
+      setDraft(node);
+      focusColumn(node);
     },
-    [doc, readOnly, cfg.columnWidth, cfg.minCard.height],
+    [readOnly, newColumn, focusColumn],
   );
+
+  const receiveColumn = useCallback((move: MovingColumn) => {
+    if (move.focus || move.node.text.trim()) commitDraft(move.node);
+    if (move.focus) {
+      focusColumn(move.node);
+      itemEls.current.get(move.node.id)?.querySelector('textarea')?.focus({ preventScroll: true });
+    }
+  }, [commitDraft, focusColumn]);
+
+  useLayoutEffect(() => {
+    if (readOnly) return;
+    const move = takeMovedColumn(tabKey, path);
+    if (move) receiveColumn(move);
+  }, [path, tabKey, readOnly, receiveColumn]);
+
+  const commitTitleEdit = async (enter = false) => {
+    if (titleCommitInFlightRef.current) return;
+    titleCommitInFlightRef.current = true;
+    setEditingTitle(false);
+    const raw = titleDraft.trim();
+    const stem = raw.replace(/\.+$/, '');
+    const ext = pageExtFromPath(path);
+    const nextName = stem && !stem.toLowerCase().endsWith(ext.toLowerCase()) ? `${stem}${ext}` : stem || raw;
+    const rename = raw && stem !== pageTitleFromPath(path) && nextName.normalize('NFC') !== wsBasename(path) ? onRename : undefined;
+    const destination = rename && isSafeFileName(nextName) ? wsJoin(wsDirname(path), nextName) : path;
+    if (enter && !readOnly && savedNodes.length === 0) {
+      const at = visibleInsertPoint();
+      const node = newColumn(at.x, at.y);
+      if (destination !== path) movingRef.current = beginColumnMove(workspaceId, tabKey, destination, node);
+      setDraft(node);
+      focusColumn(node);
+    } else if (enter) {
+      scrollerRef.current?.focus({ preventScroll: true });
+    }
+    let moved = false;
+    try {
+      if (rename) moved = await rename(nextName);
+    } finally {
+      titleCommitInFlightRef.current = false;
+      const move = movingRef.current;
+      if (!moved && move && cancelColumnMove(tabKey, move)) {
+        movingRef.current = null;
+        receiveColumn(move);
+      }
+    }
+  };
 
   const enterTextColumn = useCallback(
     (id: string, e: ReactMouseEvent) => {
@@ -575,12 +669,11 @@ function NotebookPaper(props: NotebookPaperProps) {
           e.preventDefault();
           return;
         }
-        const boxes = Array.from(e.currentTarget.querySelectorAll('input.rich-task__box'));
-        const idx = boxes.indexOf(checkbox);
+        const itemStart = Number(checkbox.dataset.taskStart);
         const node = nodesRef.current.find((n): n is CanvasTextNode => n.id === id && n.type === 'text');
-        if (idx >= 0 && node) {
-          const next = toggleMarkdownTask(node.text, idx);
-          if (next !== node.text) editText(id, next);
+        if (node) {
+          const next = toggleMarkdownTask(node.text, itemStart);
+          if (next !== node.text) doc.apply({ type: 'editText', id, text: next });
         }
         return;
       }
@@ -629,7 +722,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       setActiveFloorHeight(Math.max(cfg.minCard.height, measured));
       setActiveTextId(id);
     },
-    [readOnly, cfg.minCard.height, editText, files, path, onOpen],
+    [readOnly, cfg.minCard.height, doc, files, path, onOpen],
   );
 
   const deleteNode = useCallback(
@@ -637,11 +730,18 @@ function NotebookPaper(props: NotebookPaperProps) {
       if (readOnly) return;
       if (activeTextId === id) setActiveTextId(null);
       if (selectedId === id) setSelectedId(null);
-      if (ephemeralIdRef.current === id) ephemeralIdRef.current = null;
-      doc.apply({ type: 'delete', nodeIds: [id], edgeIds: [] });
+      if (draft?.id === id) {
+        setDraft(null);
+        if (movingRef.current?.node.id === id) {
+          movingRef.current.node = { ...draft, text: '' };
+          movingRef.current.focus = false;
+        }
+      } else {
+        doc.apply({ type: 'delete', nodeIds: [id], edgeIds: [] });
+      }
       scrollerRef.current?.focus({ preventScroll: true });
     },
-    [doc, readOnly, activeTextId, selectedId],
+    [doc, readOnly, activeTextId, selectedId, draft],
   );
 
   /** Measured rendered heights of all visible items (used by auto-arrange and vertical section swaps). */
@@ -736,7 +836,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       if (activeTextIdRef.current && activeTextIdRef.current !== node.id) {
         const prev = activeTextIdRef.current;
         setActiveTextId(null);
-        cleanupIfEmpty(prev);
+        finishColumn(prev);
       }
       setSelectedId(node.id);
       draggingIdRef.current = node.id;
@@ -783,7 +883,7 @@ function NotebookPaper(props: NotebookPaperProps) {
           if (activeTextIdRef.current) {
             const prev = activeTextIdRef.current;
             setActiveTextId(null);
-            cleanupIfEmpty(prev);
+            finishColumn(prev);
           }
           setSelectedId(node.id);
           scrollerRef.current?.focus({ preventScroll: true });
@@ -793,7 +893,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [doc, readOnly, cfg.dragThreshold, cfg.snapPx, origin.x, origin.y, cleanupIfEmpty],
+    [doc, readOnly, cfg.dragThreshold, cfg.snapPx, origin.x, origin.y, finishColumn],
   );
 
   const startResize = useCallback(
@@ -805,7 +905,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       if (activeTextIdRef.current && activeTextIdRef.current !== node.id) {
         const prev = activeTextIdRef.current;
         setActiveTextId(null);
-        cleanupIfEmpty(prev);
+        finishColumn(prev);
       }
       setSelectedId(node.id);
       draggingIdRef.current = node.id;
@@ -848,7 +948,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [doc, readOnly, cfg.minCard.width, cfg.minCard.height, cleanupIfEmpty],
+    [doc, readOnly, cfg.minCard.width, cfg.minCard.height, finishColumn],
   );
 
   /* --------------------------------------------------- paper surface events */
@@ -916,7 +1016,8 @@ function NotebookPaper(props: NotebookPaperProps) {
     if (readOnly) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest('input, textarea, [contenteditable="true"]')) return;
-    const text = e.clipboardData.getData('text/plain').trim();
+    const plain = e.clipboardData.getData('text/plain');
+    const text = plain.trim();
     if (!text) return;
     if (/^https?:\/\/\S+$/i.test(text)) {
       e.preventDefault();
@@ -937,9 +1038,14 @@ function NotebookPaper(props: NotebookPaperProps) {
         height: INLINE_WEB_HEIGHT,
         text,
       };
-      textCacheRef.current.set(id, text);
       if (doc.apply({ type: 'add', nodes: [node] })) setSelectedId(id);
+      return;
     }
+    e.preventDefault();
+    const at = visibleInsertPoint();
+    const node = newColumn(at.x, at.y, plain);
+    commitDraft(node);
+    focusColumn(node);
   };
 
   const onKeyDown = (e: ReactKeyboardEvent) => {
@@ -955,7 +1061,7 @@ function NotebookPaper(props: NotebookPaperProps) {
       if (activeTextId) {
         const id = activeTextId;
         setActiveTextId(null);
-        cleanupIfEmpty(id);
+        finishColumn(id);
         scrollerRef.current?.focus({ preventScroll: true });
         return;
       }
@@ -1014,7 +1120,15 @@ function NotebookPaper(props: NotebookPaperProps) {
       deleteNode(selectedId);
       return;
     }
-    if (e.key === 'Enter' && selectedId && !activeTextId) {
+    if (!readOnly && !activeTextId && e.target === scrollerRef.current && !selectedId && nodes.length === 0 && e.key === 'Enter') {
+      e.preventDefault();
+      const at = visibleInsertPoint();
+      const node = newColumn(at.x, at.y);
+      setDraft(node);
+      focusColumn(node);
+      return;
+    }
+    if (!readOnly && e.key === 'Enter' && selectedId && !activeTextId) {
       const node = nodesRef.current.find((n) => n.id === selectedId);
       if (node?.type === 'text') {
         e.preventDefault();
@@ -1080,11 +1194,11 @@ function NotebookPaper(props: NotebookPaperProps) {
                   void commitTitleEdit();
                 }}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     e.stopPropagation();
-                    void commitTitleEdit();
-                    scrollerRef.current?.focus({ preventScroll: true });
+                    void commitTitleEdit(true);
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1112,6 +1226,7 @@ function NotebookPaper(props: NotebookPaperProps) {
           </div>
           {!readOnly && (
             <div className="nb-page__quick" data-testid="notebook-page-quick">
+              {missingResult && <span role="status">Match unavailable on this page. Try Board view.</span>}
               {items.length > 1 && (
                 <button
                   type="button"
@@ -1157,7 +1272,7 @@ function NotebookPaper(props: NotebookPaperProps) {
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             if ((e.target as Element).closest('.nb-item, .nb-group, .nb-menu, .wb-dialog')) return;
-            // Clicking blank paper while editing dismisses/renders the current cell (and deletes it if empty) instead of spawning a new empty box.
+            // Clicking blank paper while editing dismisses the current cell without spawning another.
             if (editingTitle || activeTextId !== null) suppressSheetClickRef.current = true;
           }}
           onClick={onSheetClick}
@@ -1165,7 +1280,7 @@ function NotebookPaper(props: NotebookPaperProps) {
         >
           {items.length === 0 && !readOnly && (
             <div className="nb-page__hint" aria-hidden>
-              Click anywhere on the page to start typing — drag a column by its top handle to arrange notes side by side, or drop videos, images, and PDFs anywhere.
+              Press Enter or click anywhere to start typing — drag a column by its top handle to arrange notes side by side, or drop videos, images, and PDFs anywhere.
             </div>
           )}
 
@@ -1223,7 +1338,7 @@ function NotebookPaper(props: NotebookPaperProps) {
                       if (activeTextId && activeTextId !== node.id) {
                         const prev = activeTextId;
                         setActiveTextId(null);
-                        cleanupIfEmpty(prev);
+                        finishColumn(prev);
                       }
                       if ((e.target as Element).closest('.wb-file__header')) startDrag(e, node);
                     }}
@@ -1300,7 +1415,7 @@ function NotebookPaper(props: NotebookPaperProps) {
                   }}
                   onPointerDown={() => setSelectedId(node.id)}
                 >
-                  {!readOnly && (
+                  {!readOnly && draft?.id !== node.id && (
                     <div
                       className="nb-item__bar"
                       data-testid="page-column-handle"
@@ -1343,11 +1458,15 @@ function NotebookPaper(props: NotebookPaperProps) {
                           if (activeFloorHeight > cfg.minCard.height) setActiveFloorHeight(cfg.minCard.height);
                           editText(node.id, t);
                         }}
-                        onBlur={() => blurText(node.id)}
+                        onBlur={(target) => {
+                          // A move confirmation temporarily owns focus. Resume the same column after the answer.
+                          if (movingRef.current?.node.id === node.id && target?.closest('[aria-modal="true"]')) return;
+                          blurText(node.id);
+                        }}
                         onDeleteSection={() => deleteNode(node.id)}
                         onEscape={() => {
                           setActiveTextId(null);
-                          cleanupIfEmpty(node.id);
+                          finishColumn(node.id);
                           scrollerRef.current?.focus({ preventScroll: true });
                         }}
                       />
@@ -1361,7 +1480,7 @@ function NotebookPaper(props: NotebookPaperProps) {
                       </div>
                     )}
                   </div>
-                  {!readOnly && (
+                  {!readOnly && draft?.id !== node.id && (
                     <div
                       className="nb-item__resize-e"
                       data-testid="page-column-resize"
@@ -1397,7 +1516,7 @@ function NotebookPaper(props: NotebookPaperProps) {
                   if (activeTextId) {
                     const prev = activeTextId;
                     setActiveTextId(null);
-                    cleanupIfEmpty(prev);
+                    finishColumn(prev);
                   }
                   if ((e.target as Element).closest('.wb-file__header')) startDrag(e, node);
                 }}
@@ -1628,7 +1747,7 @@ function PageColumnEditor({
   minHeight: number;
   baseMinHeight: number;
   onChange(text: string): void;
-  onBlur(): void;
+  onBlur(target: Element | null): void;
   onDeleteSection(): void;
   onEscape(): void;
 }) {
@@ -1678,8 +1797,8 @@ function PageColumnEditor({
     return setActiveFormatHandler((action) => applyEdit((s) => applyTextareaFormat(s, action)), ref.current);
   }, [applyEdit]);
 
-  // Focus immediately on mount and place the caret at the end of existing text.
-  useEffect(() => {
+  // Focus before paint so typing or pasting immediately after title Enter goes to the editor.
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.focus({ preventScroll: true });
@@ -1709,6 +1828,7 @@ function PageColumnEditor({
       ref={ref}
       className="nb-text-editor"
       data-testid="page-column-editor"
+      aria-label="Page text"
       spellCheck
       placeholder="Type here…"
       value={value}
@@ -1734,7 +1854,7 @@ function PageColumnEditor({
         prevSelectionRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
         onChange(nextText);
       }}
-      onBlur={onBlur}
+      onBlur={(e) => onBlur(e.relatedTarget instanceof Element ? e.relatedTarget : null)}
       onKeyDown={(e) => {
         const mod = e.metaKey || e.ctrlKey;
         const key = e.key.toLowerCase();

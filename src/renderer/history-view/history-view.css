@@ -19,6 +19,11 @@
 
 .history-view__entry {
   display: grid;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  background: none;
+  border: none;
   grid-template-columns: 1fr auto;
   gap: 0 var(--space-2);
   padding: var(--space-2) var(--space-3);

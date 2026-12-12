@@ -61,7 +61,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 - **[Zim Wiki](https://zim-wiki.org/):** Plain files on disk rendered and edited directly as clean, formatted documents with effortless wiki linking—no raw markup clutter.
 - **[Doom Emacs](https://github.com/doomemacs/core):** Buffers vs. windows/panes model, keyboard-first speed, zero bloat, and deep theme/UI customizability.
 
-**Performance Budget:** Measured by `npm run bench` on the reference machine (`bench/README.md`) against `bench/workspace/`. Budgets are local gates, not CI gates; CI runs correctness tests only. Each `BLOCK.md` lists the rows it owns. The targets below are the optimization targets; `config/budgets.json` holds the active gates currently enforced by the bench runner.
+**Performance Budget:** Measured by `npm run bench` on the reference machine (`bench/README.md`) against a freshly generated temporary workspace. Timing gates run locally. CI runs correctness tests only. Each `BLOCK.md` lists the rows it owns. The targets below are the optimization targets. `config/budgets.json` holds the active gates currently enforced by the bench runner.
 
 | Row | Interaction | Target |
 | :--- | :--- | :--- |
@@ -91,7 +91,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | :--- | :--- | :--- |
 | `autosaveDebounceMs` | 500 ms | Quiet time after the last edit before autosave |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
-| `closeFlushTimeoutMs` | 2 s | Longest the window waits for pending autosaves when it closes |
+| `closeFlushTimeoutMs` | 2 s | Time before a pending save offers Keep waiting or Cancel |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
 | `watcherIgnoreGlobs` | `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
 | `renameRetryCount` / `renameRetryBackoffMs` | 5 / 50 ms, doubling | Windows atomic-rename retry |
@@ -104,7 +104,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `tombstoneWindowMs` | 3 s | Delete-then-create window for external move detection |
 | `tombstoneMinBytes` | 64 bytes | Files at or below this size never match as moves |
 | `largeFileHashEdgeBytes` | 64 KB | Head and tail size hashed for large binaries |
-| `cullingMarginPx` | 400 px | Canvas mount margin around the viewport |
+| `cullingMarginPx` | 48 px | Canvas preload margin around the viewport, enlarged for sparse boards |
 | `lowDetailZoom` | 0.35 | Below this zoom, cards render placeholders |
 | `liveCardZoom` | 0.175 | Below this zoom, live cards (pages, PDFs, video, YouTube) render placeholders too; half of `lowDetailZoom` |
 | `canvasMinZoom` / `canvasMaxZoom` | 0.15 / 2.5 | Board zoom range |
@@ -120,7 +120,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Shift+E focus tree | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Shift+E focus tree | Default hotkey per command id |
 | `terminalShell` | empty | The terminal's shell; empty: PowerShell on Windows, the login shell elsewhere |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |
@@ -195,6 +195,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 - **Keep Electron Desktop:** Electron's main process provides a local Node runtime, native OS Trash, zero-copy custom protocols (`canvas-file://`, `workspace-web://`), and native spellcheck/context menus without port conflicts or browser tab clutter.
 - **Trusted Single Source of Truth (No CRDTs, No External Read-Only Lock):**
   - Supports **Auto-Save** (debounced by `autosaveDebounceMs`) and **Manual Save** (`AppSettings.autoSave`).
+  - Buffer saves compare a content hash as well as the timestamp. Before switching folders or closing, save the latest revision or verify its recovery copy in the original workspace. Existing nonempty Word and RTF files require an explicit choice to edit a copy or verify a native backup before editing in place.
   - **Check `mtime` before every write.** If the file changed on disk since the buffer last read it, the write is held, unsaved text is snapshotted to History as `local-unsaved`, and `ConflictBar` offers *Accept Disk / Keep Mine*. Autosave never resolves a conflict on its own.
   - **Conflict-bar fatigue collapse:** Repeated conflicts on one file within `conflictFatigueWindowMs` collapse the bar to a header indicator until `conflictQuietMs` passes without conflict. Every conflict still snapshots `local-unsaved` first so typing is never lost.
   - **One recursive watcher (`@parcel/watcher`):** Uses `watcherIgnoreGlobs` and self-write suppression (armed before the atomic rename).

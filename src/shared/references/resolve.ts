@@ -55,7 +55,7 @@ export function relativePath(fromDir: WsPath, to: WsPath): string {
 }
 
 /** Characters a bare Markdown destination cannot hold as is. */
-const UNSAFE_BARE = /[ ()<>\t]/g;
+const UNSAFE_BARE = /[ ()<>\t%#?]/g;
 
 /**
  * The text to write for a link from `source` to `target`, in the style of the
@@ -73,8 +73,11 @@ export function linkText(source: WsPath, target: WsPath, original: string, angle
     if (head.startsWith('./') && !path.startsWith('../')) path = `./${path}`;
   }
   const encoded = /%[0-9a-f]{2}/i.test(head);
-  if (encoded) path = path.split('/').map((s) => (s === '..' || s === '.' ? s : encodeURIComponent(s))).join('/');
-  else if (!angle) path = path.replace(UNSAFE_BARE, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+  const escape = (c: string) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`;
+  if (encoded) {
+    path = path.split('/').map(encodeURIComponent).join('/');
+    if (!angle) path = path.replace(/[()]/g, escape);
+  } else path = path.replace(angle ? /[<>%#?]/g : UNSAFE_BARE, escape);
   return path + suffix;
 }
 

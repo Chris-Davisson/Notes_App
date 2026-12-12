@@ -31,13 +31,16 @@ import { requestTitleFocus } from '../view-renderers/reveal';
 import { allowedViewsFor, needsBuffer, viewRuleFor } from '../view-renderers/rules';
 import { getUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
+import { pendingPageEdits } from '../whiteboard-view/page-draft';
 import { CardEditor, TextCardEditor } from './CardEditor';
 import { BinderSidebar } from './BinderSidebar';
 import { BundlePrompt } from './BundlePrompt';
 import { MovePrompt } from './MovePrompt';
+import { StartPane, Welcome, WorkspaceActions } from './WorkspaceActions';
 import { PaneView, titleOf } from './PaneView';
 import { ReattachPrompt, RecentOperations } from './Sidebar';
 import { clampSidebarWidth } from './sidebar-width';
+import { RecoveryNotices, useWorkspaceExit } from './recovery';
 import { useTabHolds } from './tab-holds';
 import './app-shell.css';
 
@@ -60,11 +63,6 @@ interface MovePromptState {
   resolve(choice: MoveOptions | null): void;
 }
 
-/** The unsaved text goes to History before a conflict shows or Accept Disk discards it (VISION Clarification 4). */
-const recordUnsaved = async (buffer: Readonly<FileBuffer>) => {
-  await api.invoke('history:recordLocalUnsaved', buffer.path, buffer.text);
-};
-
 /**
  * Block: app-shell (renderer). Composition root: the file tree plus
  * pane-layout, with view-renderers in every pane.
@@ -80,7 +78,7 @@ export function AppShell() {
     // The chosen theme is on the root before the app first paints.
     void Promise.all([api.invoke('app:getInfo'), theme.start()]).then(([i]) => setInfo(i));
     const off = api.on('access:workspaceChanged', setWorkspace);
-    void api.invoke('access:openLastWorkspace').then((w) => w && setWorkspace(w));
+    void api.invoke('access:openLastWorkspace').then((w) => w && setWorkspace((prev) => prev ?? w)).catch((e: unknown) => console.error('Could not restore workspace', e));
     return off;
   }, [theme]);
 
@@ -88,7 +86,7 @@ export function AppShell() {
   useEffect(() => {
     if (!registry) return;
     const onKey = (e: KeyboardEvent) => {
-      if (registry.dispatch(e)) {
+      if (document.body.inert || registry.dispatch(e)) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -104,71 +102,59 @@ export function AppShell() {
     };
   }, [registry]);
 
-  const buffers = useMemo(
-    () =>
-      info
-        ? createBufferStore({
-            api,
-            autosaveDebounceMs: behavior('autosaveDebounceMs'),
-            caseInsensitive: info.caseInsensitivePaths,
-            beforeConflict: recordUnsaved,
-            beforeDiscard: recordUnsaved,
-          })
-        : null,
-    [info],
-  );
-
-  useEffect(() => {
-    if (!buffers) return;
-    const stop = buffers.connect();
-    const off = api.on('app:flushBeforeClose', () => {
-      const done = buffers.isAutoSave() ? buffers.flushAll() : buffers.stashUnsaved();
-      void done.finally(() => api.send('app:flushComplete'));
-    });
-    return () => {
-      off();
-      stop();
+  const sessionId = workspace?.sessionId;
+  const buffers = useMemo(() => {
+    if (!info || !sessionId) return null;
+    const snapshot = async (buffer: Readonly<FileBuffer>) => {
+      await api.invoke('history:recordLocalUnsaved', buffer.path, buffer.text, sessionId);
     };
-  }, [buffers]);
+    return createBufferStore({
+      api,
+      sessionId,
+      autosaveDebounceMs: behavior('autosaveDebounceMs'),
+      caseInsensitive: info.caseInsensitivePaths,
+      beforeConflict: snapshot,
+      beforeDiscard: snapshot,
+    });
+  }, [info, sessionId]);
 
-  if (!info || !buffers || !registry) return <div className="app-shell" />;
-  return workspace ? (
+  useEffect(() => buffers?.connect(), [buffers]);
+  const exit = useWorkspaceExit(workspace, buffers);
+
+  if (!info || !registry) return <div className="app-shell" />;
+  return workspace && buffers ? (
     <ThemeContext.Provider value={theme}>
-      <Workspace key={workspace.id} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} />
+      <Workspace key={workspace.sessionId} exit={exit} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} />
     </ThemeContext.Provider>
   ) : (
-    <div className="app-shell">
-      <aside className="app-shell__sidebar">
-        <div className="app-shell__header">Workspace</div>
-        <div className="app-shell__empty">No folder open</div>
-      </aside>
-      <main className="app-shell__main">
-        <div className="app-shell__header">{`${info.name} ${info.version}`}</div>
-        <div className="app-shell__empty">
-          <button type="button" className="app-shell__button" onClick={() => void api.invoke('access:openWorkspaceDialog')}>
-            Open Folder…
-          </button>
-          {info.selfSourceAvailable && (
-            <button type="button" className="app-shell__button" onClick={() => void api.invoke('access:openSelfSource')}>
-              Self-Edit Notes App Source
-            </button>
-          )}
-        </div>
-      </main>
-    </div>
+    <Welcome
+      open={() => void api.invoke('access:openWorkspaceDialog')}
+      {...(info.selfSourceAvailable ? { selfEdit: () => void api.invoke('access:openSelfSource') } : {})}
+    />
   );
 }
 
-function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
+function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { exit: ReturnType<typeof useWorkspaceExit>; workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
   const [unsavedPrompt, setUnsavedPrompt] = useState<{ path: WsPath; command: LayoutCommand } | null>(null);
   const [bundlePrompt, setBundlePrompt] = useState<{ label: string; bundle: Bundle | null; error: string | null } | null>(null);
-  const [layout, setLayout] = useState<Layout | null>(null);
+  const [layout, commitLayout] = useState<Layout | null>(null);
+  // The rename itself must always be able to retarget its tab. User opens,
+  // replacements and closes can wait for the first edit in the new buffer.
+  const setLayout = useCallback<typeof commitLayout>((update) => {
+    const moving = pendingPageEdits(workspace.id);
+    if (moving) void moving.then((safe) => { if (safe) commitLayout(update); });
+    else commitLayout(update);
+  }, [workspace.id]);
   const latest = useRef(layout);
   latest.current = layout;
-  const applyNow = useCallback((command: LayoutCommand) => setLayout((l) => (l ? applyLayout(l, command, newId) : l)), []);
+  const applyNow = useCallback((command: LayoutCommand) => setLayout((l) => (l ? applyLayout(l, command, newId) : l)), [setLayout]);
   const dispatch = useCallback(
-    (command: LayoutCommand) => {
+    async (command: LayoutCommand) => {
+      if (command.type === 'close') {
+        const moving = pendingPageEdits(workspace.id);
+        if (moving && !(await moving)) return;
+      }
       if (command.type === 'close' && !buffers.isAutoSave() && latest.current) {
         const closingPane = findPane(latest.current, command.pane);
         const closingTab = closingPane?.tabs.find((t) => t.id === command.tab);
@@ -182,7 +168,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
               }
             }
           }
-          if (tabHolds <= 1 && buffers.get(closingTab.content.path)?.state === 'dirty') {
+          if (tabHolds <= 1 && buffers.get(closingTab.content.path)?.state !== 'conflict' && buffers.unsavedPaths().includes(closingTab.content.path)) {
             setUnsavedPrompt({ path: closingTab.content.path, command });
             return;
           }
@@ -190,11 +176,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       }
       applyNow(command);
     },
-    [buffers, info.caseInsensitivePaths, applyNow],
+    [buffers, info.caseInsensitivePaths, applyNow, workspace.id],
   );
   /** Only a tab the user opens takes focus; tabs restored at startup do not. */
   const [focusTab, setFocusTab] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
   const [outsideMove, setOutsideMove] = useState<MovedOutside | null>(null);
   const [treeReady, setTreeReady] = useState(false);
   const engine = useContext(ThemeContext)!;
@@ -261,7 +248,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         },
         // Tabs follow the moved file; rewritten files the watcher never reports are refreshed (the moved file comes first).
         afterMove: (operation, from) => {
-          if (from) setLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to: operation.touched[0]! }, newId) : l));
+          if (from) commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to: operation.touched[0]! }, newId) : l));
           operation.touched.slice(1).forEach((path) => void buffers.refresh(path));
         },
       }),
@@ -319,7 +306,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       for (const t of active) if (t.content.type === 'file') void preloadView(t.content.view).then(() => t.content.type === 'file' && t.content.view !== 'board' && performance.mark(t.content.view === 'rich' ? 'rich:loaded' : t.content.view === 'markdown' ? 'markdown:loaded' : 'monaco:loaded'));
       // A restored terminal tab waits for Start: no shell runs until asked for (Phase 7 decision 5).
       terminals.markRestored(panesOf(l.root).flatMap((p) => p.tabs.flatMap((t) => (t.content.type === 'terminal' ? [t.content.id] : []))));
-      setLayout(l);
+      commitLayout(l);
       if (firstPaint.pending.size === 0) firstPaint.resolve();
       performance.mark('restore:read');
       return l;
@@ -384,8 +371,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
 
   /* ------------------------------------------------------------- opening */
   const [renameRequest, setRenameRequest] = useState<{ path: WsPath; token: number } | null>(null);
+  const [draftReview, setDraftReview] = useState<WsPath | null>(null);
   const openContent = useCallback(
     (content: TabContent, pane?: string, focus = true) => {
+      setDraftReview(null);
       setLayout((l) => {
         if (!l) return l;
         const next = applyLayout(l, { type: 'open', content, ...(pane ? { pane } : {}) }, newId);
@@ -393,7 +382,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         return next;
       });
     },
-    [],
+    [setLayout],
   );
   const openFile = useCallback((path: WsPath, view?: ViewMode) => openContent(fileTab(path, view)), [openContent]);
 
@@ -410,7 +399,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       const tab = activeTab(pane);
       if (tab && sameContent(tab.content, content)) return;
       // A terminal is never replaced (its shell would die), a dirty file in Manual Save stays open, and a file already open in the pane is focused.
-      const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.get(tab.content.path)?.state === 'dirty';
+      const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.unsavedPaths().includes(tab.content.path);
       if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual || pane.tabs.some((t) => sameContent(t.content, content))) {
         lastReplace.current = null;
         openContent(content);
@@ -421,7 +410,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       setLayout((cur) => (cur ? applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId) : cur));
       setFocusTab(fresh.id);
     },
-    [openContent, buffers],
+    [openContent, buffers, setLayout],
   );
   const openInNewTab = useCallback(
     (path: WsPath) => {
@@ -434,7 +423,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       }
       openContent(fileTab(path), last?.path === path ? last.pane : undefined);
     },
-    [openContent],
+    [openContent, setLayout],
   );
 
   const onDropPath = useCallback(
@@ -448,7 +437,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         return next;
       });
     },
-    [tree, openContent],
+    [tree, openContent, setLayout],
   );
 
   /** What a board knows about files comes from the tree, which the watcher keeps live. */
@@ -474,9 +463,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       }
       if (trimmed === wsBasename(path)) return true;
       try {
-        if (buffers.get(path)?.state === 'dirty') await buffers.save(path);
-        await tree.run({ type: 'rename', path, newName: trimmed });
-        return true;
+        await buffers.save(path);
+        if (buffers.unsavedPaths().includes(path)) {
+          setNotice('Resolve unsaved changes before renaming this file.');
+          return false;
+        }
+        return await tree.run({ type: 'rename', path, newName: trimmed });
       } catch (err) {
         setNotice(err instanceof Error ? err.message : String(err));
         return false;
@@ -484,6 +476,35 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
     },
     [buffers, tree],
   );
+
+  const editDocument = useCallback(async (path: WsPath, choice: 'copy' | 'backup') => {
+    const buffer = buffers.get(path);
+    if (buffer?.readOnlyReason !== 'original') return;
+    const taken = (candidate: WsPath) => tree.has(candidate);
+    const original = wsJoin(wsDirname(path), wsBasename(path).replace(/\.(docx|rtf)$/i, ' original.$1'));
+    const target = choice === 'copy' ? wsDuplicateName(path, taken) : taken(original) ? wsDuplicateName(original, taken) : original;
+    try {
+      const result = choice === 'copy'
+        ? await api.invoke('fs:createFile', target, buffer.text)
+        : await api.invoke('fs:backUpDocument', path, target, buffer.diskMtimeMs, workspace.sessionId);
+      await tree.refresh();
+      if (!buffers.get(path)) return;
+      if (!result.ok) {
+        if (result.reason === 'conflict') await buffers.refresh(path);
+        setNotice(result.reason === 'conflict' ? 'The original changed. Review it before editing.' : result.message ?? `Could not create ${target}.`);
+        return;
+      }
+      if (choice === 'copy') {
+        tree.reveal(target);
+        openFile(target);
+      } else {
+        await buffers.refresh(path);
+        setConfirmation(`Original backed up as ${target}.`);
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }, [buffers, tree, openFile, workspace.sessionId]);
 
   /** Copy Context Bundle (Phase 6 decisions 8–11): unsaved buffer text goes in, marked, so the bundle matches the screen. */
   const bundle = useCallback(
@@ -516,62 +537,45 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       registerCommands: (commands) => registry.register(commands),
       bundle,
       recordUnsaved: async (path, text) => {
-        await api.invoke('history:recordLocalUnsaved', path, text);
+        await api.invoke('history:recordLocalUnsaved', path, text, workspace.sessionId);
       },
     };
     return s;
-  }, [buffers, workspace.id, boardFiles, openFile, createNote, renameFile, registry, bundle]);
+  }, [buffers, workspace.id, workspace.sessionId, boardFiles, openFile, createNote, renameFile, registry, bundle]);
 
-  const newBoard = useCallback(
-    async (parent: WsPath) => {
-      const wanted = wsJoin(parent, 'Untitled.canvas');
-      const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
-      const result = await api.invoke('fs:createFile', path, EMPTY_BOARD);
+  const activePaneNode = layout ? findPane(layout, layout.activePane) : undefined;
+  const current = activePaneNode ? activeTab(activePaneNode) : undefined;
+  const activePath = current && (current.content.type === 'file' || current.content.type === 'history') ? current.content.path : null;
+  const [section, setSection] = useState('' as WsPath);
+  const parentDir = notebookMode ? section : activePath ? wsDirname(activePath) : ('' as WsPath);
+  const destination = parentDir || workspace.label;
+
+  const createDocument = useCallback(async (parent: WsPath, kind: 'md' | 'page' | 'canvas' | 'kanban') => {
+    const wanted = wsJoin(parent, 'Untitled.' + kind);
+    const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
+    const initial = kind === 'kanban' ? EMPTY_KANBAN : kind === 'md' ? '' : EMPTY_BOARD;
+    try {
+      const result = await api.invoke('fs:createFile', path, initial);
       if (!result.ok) {
-        setNotice(`Could not create ${path}: ${result.reason}`);
+        setNotice('Could not create ' + path + '. ' + (result.reason === 'conflict' ? 'File changed.' : result.message ?? result.reason));
         return;
       }
       await tree.refresh();
       tree.reveal(path);
-      openContent(fileTab(path), undefined, false);
-      setRenameRequest((cur) => ({ path, token: (cur?.token ?? 0) + 1 }));
-    },
-    [tree, openContent],
-  );
-
-  const newPage = useCallback(
-    async (parent: WsPath) => {
-      const wanted = wsJoin(parent, 'Untitled.page');
-      const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
-      const result = await api.invoke('fs:createFile', path, EMPTY_BOARD);
-      if (!result.ok) {
-        setNotice(`Could not create ${path}: ${result.reason}`);
-        return;
+      if (kind === 'canvas') {
+        openContent(fileTab(path), undefined, false);
+        setRenameRequest((cur) => ({ path, token: (cur?.token ?? 0) + 1 }));
+      } else {
+        if (kind !== 'md') requestTitleFocus(path);
+        openInPlace(path);
       }
-      await tree.refresh();
-      tree.reveal(path);
-      requestTitleFocus(path);
-      openInPlace(path);
-    },
-    [tree, openInPlace],
-  );
-
-  const newKanban = useCallback(
-    async (parent: WsPath) => {
-      const wanted = wsJoin(parent, 'Untitled.kanban');
-      const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
-      const result = await api.invoke('fs:createFile', path, EMPTY_KANBAN);
-      if (!result.ok) {
-        setNotice(`Could not create ${path}: ${result.reason}`);
-        return;
-      }
-      await tree.refresh();
-      tree.reveal(path);
-      requestTitleFocus(path);
-      openInPlace(path);
-    },
-    [tree, openInPlace],
-  );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : String(error));
+    }
+  }, [tree, openContent, openInPlace]);
+  const newBoard = useCallback((dir: WsPath) => createDocument(dir, 'canvas'), [createDocument]);
+  const newPage = useCallback((dir: WsPath) => createDocument(dir, 'page'), [createDocument]);
+  const newKanban = useCallback((dir: WsPath) => createDocument(dir, 'kanban'), [createDocument]);
 
   /** Restore is an operation: Recent Operations can undo it. The watcher never reports it, so refresh by hand. */
   const restore = useCallback(
@@ -594,7 +598,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
   const undone = useCallback(
     async (op: OperationSummary) => {
       if (op.kind === 'move' && op.from && op.touched[0]) {
-        setLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.touched[0]!, to: op.from! }, newId) : l));
+        commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.touched[0]!, to: op.from! }, newId) : l));
       }
       await tree.refresh();
       const moved = op.kind === 'move' ? op.touched[0] : undefined;
@@ -608,7 +612,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
   const redone = useCallback(
     async (op: OperationSummary) => {
       if (op.kind === 'move' && op.from && op.touched[0]) {
-        setLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.from!, to: op.touched[0]! }, newId) : l));
+        commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from: op.from!, to: op.touched[0]! }, newId) : l));
       }
       await tree.refresh();
       for (const path of op.touched) await buffers.refresh(path);
@@ -819,35 +823,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
           if (c?.type === 'file') openContent({ type: 'history', path: c.path });
         },
       },
-      {
-        id: 'newPage',
-        title: 'New Notebook Page',
-        run: () => {
-          const c = active().tab?.content;
-          void newPage(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
-        },
-      },
-      {
-        id: 'toggleNotebookMode',
-        title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode',
-        run: () => toggleShellMode(),
-      },
-      {
-        id: 'newBoard',
-        title: 'New Canvas Board',
-        run: () => {
-          const c = active().tab?.content;
-          void newBoard(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
-        },
-      },
-      {
-        id: 'newKanban',
-        title: 'New Kanban Board',
-        run: () => {
-          const c = active().tab?.content;
-          void newKanban(c?.type === 'file' ? wsDirname(c.path) : ('' as WsPath));
-        },
-      },
+      { id: 'capture', title: notebookMode ? 'Quick Capture Page' : 'Quick Capture Note', run: () => void createDocument(parentDir, notebookMode ? 'page' : 'md') },
+      { id: 'newNote', title: 'New Markdown Note', run: () => void createDocument(parentDir, 'md') },
+      { id: 'newPage', title: 'New Notebook Page', run: () => void newPage(parentDir) },
+      { id: 'newBoard', title: 'New Canvas Board', run: () => void newBoard(parentDir) },
+      { id: 'newKanban', title: 'New Kanban Board', run: () => void newKanban(parentDir) },
+      { id: 'toggleNotebookMode', title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode', run: toggleShellMode },
       {
         id: 'generateArchitectureCanvas',
         title: 'Self-Edit: Generate Architecture .canvas Board',
@@ -884,7 +865,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -913,6 +894,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         onPainted={painted}
         onRestore={(path, hash) => void restore(path, hash)}
         onRepair={(source, raw, target) => void repair(source, raw, target)}
+        onEditDocument={editDocument}
+        empty={<StartPane registry={registry} notebook={notebookMode} tree={tree} destination={destination} onOpen={openFile} />}
+        draftReview={draftReview}
         workspaceId={workspace.id}
         terminals={terminals}
         registry={registry}
@@ -922,12 +906,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         notebookMode={notebookMode}
       />
     ),
-    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
+    [services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
-  const activePaneNode = layout ? findPane(layout, layout.activePane) : undefined;
-  const current = activePaneNode ? activeTab(activePaneNode) : undefined;
-  const activePath = current && (current.content.type === 'file' || current.content.type === 'history') ? current.content.path : null;
   return (
     <div
       className={`app-shell${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
@@ -945,28 +926,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             onDoubleClick={() => void engine.set({ sidebarWidth: null })}
           />
           <div className="app-shell__header">
-            {!notebookMode && (
-              <button
-                type="button"
-                className="app-shell__icon"
-                data-testid="new-terminal"
-                title="New terminal"
-                aria-label="New terminal"
-                onClick={() => openContent({ type: 'terminal', id: newId() })}
-              >
-                &gt;_
-              </button>
-            )}
-            <span className="app-shell__title">{workspace.label}</span>
-            <button
-              type="button"
-              className={`app-shell__mode-btn${notebookMode ? ' is-active' : ''}`}
-              data-testid="shell-mode-toggle"
-              title={notebookMode ? 'Switch to Workspace mode (tree, tabs, splits, terminal)' : 'Switch to Notebook mode (OneNote-style Binder)'}
-              onClick={toggleShellMode}
-            >
-              {notebookMode ? 'Workspace' : 'Notebook'}
-            </button>
+            <span className="app-shell__title" title={workspace.label}>{workspace.label}</span>
             <button
               type="button"
               className="app-shell__icon"
@@ -981,6 +941,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
               Open…
             </button>
           </div>
+          <WorkspaceActions registry={registry} notebook={notebookMode} destination={destination} />
           <ReattachPrompt workspaceId={workspace.id} />
           <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
             {notebookMode ? (
@@ -989,6 +950,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
                 activePath={activePath}
                 renameRequest={renameRequest}
                 onOpen={openInPlace}
+                onSection={setSection}
                 onNewPage={newPage}
                 onNewKanban={newKanban}
                 onOpenSettings={() => openContent({ type: 'settings' })}
@@ -1044,6 +1006,32 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
         </aside>
       )}
       <main className="app-shell__main">
+        {exit.error && (
+          <div className="recovery-notice is-error" role="alert">
+            <span>{exit.error}</span>
+            <button type="button" className="app-shell__link" onClick={exit.dismiss}>Dismiss</button>
+          </div>
+        )}
+        <RecoveryNotices
+          workspaceId={workspace.id}
+          buffers={buffers}
+          onReview={(path) => { openContent({ type: 'history', path }); setDraftReview(path); }}
+          onOpen={openFile}
+          onCopy={async (path) => {
+            const buffer = buffers.get(path);
+            if (!buffer) return;
+            const copy = wsDuplicateName(path, (candidate) => tree.has(candidate));
+            try {
+              const result = await api.invoke('fs:createFile', copy, buffer.text);
+              if (!result.ok) return setNotice(`Could not create ${copy}. ${result.reason}`);
+              await tree.refresh();
+              tree.reveal(copy);
+              setConfirmation(`Saved a copy as ${copy}.`);
+            } catch (error) {
+              setNotice(error instanceof Error ? error.message : String(error));
+            }
+          }}
+        />
         {outsideMove && (
           <div className="app-shell__toast" role="status" data-testid="moved-outside">
             <span>{outsideMove.operation.label}</span>
@@ -1053,6 +1041,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
             <button type="button" aria-label="Dismiss" onClick={() => setOutsideMove(null)}>
               ×
             </button>
+          </div>
+        )}
+        {confirmation && (
+          <div className="app-shell__toast" role="status">
+            <span>{confirmation}</span>
+            <button type="button" aria-label="Dismiss confirmation" onClick={() => setConfirmation(null)}>×</button>
           </div>
         )}
         {notice && (
@@ -1106,7 +1100,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
                 onClick={() => {
                   const { path, command } = unsavedPrompt;
                   setUnsavedPrompt(null);
-                  void buffers.revert(path).then(() => applyNow(command));
+                  void buffers.revert(path).then(() => {
+                    if (buffers.get(path)?.state === 'clean' && !buffers.unsavedPaths().includes(path)) applyNow(command);
+                  });
                 }}
               >
                 {"Don't Save"}
@@ -1118,7 +1114,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme }: { workspa
                   const { path, command } = unsavedPrompt;
                   setUnsavedPrompt(null);
                   void buffers.save(path).then(() => {
-                    if (buffers.get(path)?.state === 'clean') applyNow(command);
+                    if (buffers.get(path)?.state === 'clean' && !buffers.unsavedPaths().includes(path)) applyNow(command);
                   });
                 }}
               >

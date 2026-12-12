@@ -30,6 +30,12 @@ const edit = (rel: string, change: (text: string) => string) => {
 const messages = () => checkDocs(repo).map((f) => `${f.file}: ${f.message}`);
 
 describe('docs:check', () => {
+  it('allows the generated benchmark directory to be absent on a clean checkout, without hiding other missing paths', () => {
+    expect(messages()).toEqual([]);
+    edit('README.md', (t) => t + '\nSee `bench/missing/` here.\n');
+    expect(messages()).toEqual(['README.md: `bench/missing/` does not exist']);
+  });
+
   it('finds nothing in the repo as it is', () => {
     expect(checkDocs(ROOT)).toEqual([]);
   });

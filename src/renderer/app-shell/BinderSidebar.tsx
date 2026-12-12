@@ -12,6 +12,7 @@ export interface BinderSidebarProps {
   /** Optional one-shot request to start inline renaming a newly created item (e.g. New Board). */
   renameRequest?: { path: WsPath; token: number } | null;
   onOpen(path: WsPath): void;
+  onSection(section: WsPath): void;
   onNewPage(section: WsPath): Promise<void>;
   onNewKanban(section: WsPath): Promise<void>;
   onOpenSettings(): void;
@@ -31,7 +32,7 @@ interface MenuState {
  * Block: app-shell (renderer). OneNote-style 2-column Binder sidebar
  * (Sections -> Pages) backed directly by plain folders and files on disk.
  */
-export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onNewPage, onNewKanban, onOpenSettings }: BinderSidebarProps) {
+export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSection, onNewPage, onNewKanban, onOpenSettings }: BinderSidebarProps) {
   const [rev, setRev] = useState(0);
   useEffect(() => tree.subscribe(() => setRev((n) => n + 1)), [tree]);
 
@@ -61,6 +62,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onNewPa
     if (sections.some((s) => s.id === selectedSection)) return selectedSection;
     return '' as WsPath;
   }, [sections, selectedSection]);
+  useEffect(() => onSection(activeSection), [activeSection, onSection]);
 
   const sectionObj = sections.find((s) => s.id === activeSection) ?? sections[0]!;
   const contents = useMemo(() => buildSectionContents(entries, activeSection, showAssets), [entries, activeSection, showAssets]);
@@ -122,7 +124,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onNewPa
         const nextName = cur.keepExt && !name.toLowerCase().endsWith(cur.keepExt.toLowerCase()) ? `${name}${cur.keepExt}` : name;
         if (nextName === cur.initial) return;
         const wasSelectedSection = cur.path === activeSection && cur.keepExt === '';
-        await tree.run({ type: 'rename', path: cur.path, newName: nextName });
+        if (!(await tree.run({ type: 'rename', path: cur.path, newName: nextName }))) return;
         if (wasSelectedSection) setSelectedSection(nextName as WsPath);
       }
     } catch (err) {

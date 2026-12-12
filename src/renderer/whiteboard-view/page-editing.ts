@@ -368,42 +368,11 @@ export function applyTextareaFormat(state: TextEditState, action: FormatAction):
   }
 }
 
-/**
- * Toggles the Nth GFM task-list checkbox (`- [ ]` <-> `- [x]`) in Markdown text
- * while skipping fenced code blocks and preserving original line endings.
- */
-export function toggleMarkdownTask(text: string, taskIndex: number): string {
-  if (taskIndex < 0) return text;
-  let seen = 0;
-  let fenceChar: string | null = null;
-  let fenceLen = 0;
-  let offset = 0;
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = lines[i]!;
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
-    const fence = /^[ \t]*(?:>[ \t]*)*(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const marker = fence[1]!;
-      if (!fenceChar) {
-        fenceChar = marker[0]!;
-        fenceLen = marker.length;
-      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^[ \t]*$/.test(line.slice(fence[0].length))) {
-        fenceChar = null;
-        fenceLen = 0;
-      }
-    } else if (!fenceChar) {
-      const m = /^([ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[)([ xX])(\](?:[ \t]|$))/.exec(line);
-      if (m) {
-        if (seen === taskIndex) {
-          const checkPos = offset + m[1]!.length;
-          const nextChar = m[2] === ' ' ? 'x' : ' ';
-          return text.slice(0, checkPos) + nextChar + text.slice(checkPos + 1);
-        }
-        seen++;
-      }
-    }
-    offset += rawLine.length + 1;
-  }
-  return text;
+/** The rendered list item's mdast offset points at its own list marker, even in quotes and nested lists. */
+export function toggleMarkdownTask(text: string, itemStart: number): string {
+  if (!Number.isSafeInteger(itemStart) || itemStart < 0) return text;
+  const marker = /^(?:[-*+]|\d+[.)])[ \t]+\[([ xX])\]/.exec(text.slice(itemStart));
+  if (!marker) return text;
+  const offset = itemStart + marker[0].length - 2;
+  return text.slice(0, offset) + (marker[1] === ' ' ? 'x' : ' ') + text.slice(offset + 1);
 }

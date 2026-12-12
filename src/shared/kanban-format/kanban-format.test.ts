@@ -1,10 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import type { WsPath } from '../../contracts/paths';
+import { resolveLinkTarget } from '../references/resolve';
 import {
   addCard,
   addLane,
   archiveCard,
   archiveLaneCards,
   dueDateStatus,
+  deleteLane,
+  extractedNoteLink,
+  prepareKanbanDraft,
+  renameLane,
+  updateCard,
   EMPTY_KANBAN,
   extractCardMeta,
   isObsidianKanbanMarkdown,
@@ -124,5 +131,91 @@ kanban-plugin: board
     expect(b.lanes[1]!.complete).toBe(true);
     b = archiveCard(b, todoId, b.lanes[0]!.cards[0]!.id);
     expect(b.archive).toHaveLength(1);
+  });
+});
+
+describe('Kanban source preservation', () => {
+  it.each([
+    ['## Todo\n\n*  [X]\tDo it  \n', '[X]', '[ ]'],
+    ['\uFEFF---\r\nkanban-plugin: board\r\nextra: true\r\n---\r\n\r\n## Backlog (02)  \n+\t[ ]   Write\r\n  Body\n\r\n  Second\r\n\r\nProse.  ', '[ ]', '[x]'],
+    ['## Todo\nA note\n\n- [ ] One\n\n<!-- keep -->\n## Done\n**COMPLETE**\n\n%% kanban:settings\n```json\n{ "lane-width": 320, "other": true }\n```\n%%', '[ ]', '[x]'],
+    ['## Todo\n- [ ] One\n\n%% kanban:settings\n```\ninvalid JSON\n```\n%%\n', '[ ]', '[x]'],
+    ['## List\n- [ ] One\n\n***\n\n## Archive\n* [X] Earlier\n  Body\n\n  End', '[ ]', '[x]'],
+  ])('changes only the checkbox marker in %j', (text, before, after) => {
+    const board = parseKanban(text);
+    expect(serializeKanban(board)).toBe(text);
+    const lane = board.lanes[0]!;
+    const card = lane.cards[0]!;
+    const changed = updateCard(board, lane.id, card.id, { checked: !card.checked });
+    expect(serializeKanban(changed)).toBe(text.replace(before, after));
+  });
+
+  it('does not inject YAML or settings for a plain board or rewrite neighbouring bullets', () => {
+    const board = parseKanban('## List\n+ plain\n* adjacent');
+    const lane = board.lanes[0]!;
+    expect(serializeKanban(updateCard(board, lane.id, lane.cards[0]!.id, { checked: true }))).toBe('## List\n+ [x] plain\n* adjacent');
+  });
+
+  it('preserves multiple paragraphs, blank lines and nested indentation through edit, archive and restore', () => {
+    let board = parseKanban('## A\r\n- [ ] Title\r\n  Detail\r\n\r\n  More\r\n    Nested\r\n');
+    expect(board.lanes[0]!.cards[0]!.text).toBe('Title\nDetail\n\nMore\n  Nested');
+    const updated = 'Title\nFirst\n\nSecond\n\n\n  Indented';
+    const lane = board.lanes[0]!;
+    board = parseKanban(serializeKanban(updateCard(board, lane.id, lane.cards[0]!.id, { text: updated })));
+    expect(board.lanes[0]!.cards[0]!.text).toBe(updated);
+    board = parseKanban(serializeKanban(archiveCard(board, board.lanes[0]!.id, board.lanes[0]!.cards[0]!.id)));
+    expect(board.archive[0]!.text).toBe(updated);
+    board = parseKanban(serializeKanban(restoreArchivedCard(board, board.archive[0]!.id)));
+    expect(board.lanes[0]!.cards[0]!.text).toBe(updated);
+  });
+
+  it('retains unmodeled Markdown through moves and blocks list deletion or settings replacement that would lose it', () => {
+    const extra = 'Prose\n\n```md\n## Example\n- [ ] Code sample\n```\n';
+    const invalid = '%% kanban:settings\n```\nnot json\n```\n%%\n';
+    const board = parseKanban(`## Todo\n${extra}- [ ] Real card\n## Done\n**Complete**\n${invalid}`);
+    const [first, done] = board.lanes;
+    expect(board.lanes).toHaveLength(2);
+    expect(first!.cards).toHaveLength(1);
+    const moved = moveCard(board, first!.id, first!.cards[0]!.id, done!.id, 0);
+    const text = serializeKanban(moved);
+    expect(text).toContain(extra);
+    expect(text).toContain('- [x] Real card');
+    expect(text.endsWith(invalid)).toBe(true);
+    expect(() => serializeKanban(deleteLane(board, first!.id))).toThrow(/Markdown/);
+    expect(() => serializeKanban({ ...board, settings: { 'lane-width': 300 } })).toThrow(/Markdown/);
+  });
+
+  it('keeps empty lanes, settings and raw whitespace during a list rename', () => {
+    const original = '##   First  \r\n\r\n## Second\r\n\r\n%% kanban:settings\r\n```json\r\n{ "lane-width": 300 }\r\n```\r\n%%';
+    const board = parseKanban(original);
+    expect(board.settings['lane-width']).toBe(300);
+    expect(serializeKanban(renameLane(board, board.lanes[0]!.id, 'Last'))).toBe(original.replace('First', 'Last'));
+    const changed = serializeKanban({ ...board, settings: { ...board.settings, 'lane-width': 400 } });
+    expect(parseKanban(changed).settings['lane-width']).toBe(400);
+    expect(changed.match(/kanban:settings/g)).toHaveLength(1);
+  });
+
+  it('holds stale edits on the original snapshot even when another pane inserted an identical card', () => {
+    const original = '## Todo\n- [ ] Task\n- [ ] Task\n';
+    const board = parseKanban(original);
+    const edit = { kind: 'editCard' as const, laneIdx: 0, cardIdx: 1, board, draft: 'Edited\n\nDetail' };
+    const expected = '## Todo\n- [ ] Task\n- [ ] Edited\n\t\n\tDetail\n';
+    expect(prepareKanbanDraft(edit, original)).toEqual({ stale: false, text: expected });
+    expect(prepareKanbanDraft(edit, original + '- [ ] Task\n')).toEqual({ stale: true, text: expected });
+    expect(prepareKanbanDraft(edit, undefined)).toEqual({ stale: true, text: expected });
+    expect(prepareKanbanDraft({ ...edit, draft: 'Task' }, original)).toBeNull();
+    expect(prepareKanbanDraft({ kind: 'editLane', laneIdx: 0, draft: 'Current', board }, '## Other')).toEqual({
+      stale: true, text: original.replace('Todo', 'Current'),
+    });
+    expect(prepareKanbanDraft({ kind: 'addCard', laneIdx: 0, draft: 'New', board }, '## Other')).toEqual({
+      stale: true, text: original + '- [ ] New\n',
+    });
+  });
+
+  it('links to the exact extracted sibling even when other folders contain a note with that name', () => {
+    const name = 'Q#2 Review (50% complete).md';
+    const link = extractCardMeta(extractedNoteLink(name)).links[0]!;
+    expect(link.kind).toBe('md');
+    expect(resolveLinkTarget('work/tasks.kanban' as WsPath, link.target)).toBe(`work/${name}`);
   });
 });

@@ -5,6 +5,8 @@
  * (VISION Clarification 6, "Workspace identity").
  */
 export interface WorkspaceInfo {
+  /** Unique to this opening of a folder. Late work from a retired session cannot write into a new one. */
+  sessionId: string;
   /** Random UUID assigned on first open; keys history, grants, and app state. */
   id: string;
   /** Folder name, for display only. */
@@ -26,7 +28,7 @@ export interface AccessInvoke {
   /** Registered workspaces whose folders no longer exist, offered as Reattach History. */
   'access:listReattachCandidates': { args: []; result: ReattachCandidate[] };
   /** Binds the open (unregistered) folder to an existing workspace id. */
-  'access:reattach': { args: [workspaceId: string]; result: WorkspaceInfo };
+  'access:reattach': { args: [workspaceId: string]; result: WorkspaceInfo | null };
   /** Opens Notes App's own source repository as the active workspace for live self-editing. */
   'access:openSelfSource': { args: []; result: WorkspaceInfo | null };
 }

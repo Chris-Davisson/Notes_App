@@ -107,11 +107,11 @@ describe('VS Code-style text editing helpers', () => {
     expect(applyTextareaFormat({ value: 'item', start: 0, end: 4 }, 'check').value).toBe('- [ ] item');
   });
 
-  it('toggles the Nth Markdown checklist item while skipping fenced code blocks and preserving CRLF', () => {
+  it('changes only the selected list marker and preserves fenced code blocks and CRLF', () => {
     const md = '- [ ] first\r\n```md\r\n- [ ] code\r\n```\r\n- [x] second\r\n  - [ ] nested';
     expect(toggleMarkdownTask(md, 0)).toBe('- [x] first\r\n```md\r\n- [ ] code\r\n```\r\n- [x] second\r\n  - [ ] nested');
-    expect(toggleMarkdownTask(md, 1)).toBe('- [ ] first\r\n```md\r\n- [ ] code\r\n```\r\n- [ ] second\r\n  - [ ] nested');
-    expect(toggleMarkdownTask(md, 2)).toBe('- [ ] first\r\n```md\r\n- [ ] code\r\n```\r\n- [x] second\r\n  - [x] nested');
+    expect(toggleMarkdownTask(md, md.indexOf('- [x] second'))).toBe('- [ ] first\r\n```md\r\n- [ ] code\r\n```\r\n- [ ] second\r\n  - [ ] nested');
+    expect(toggleMarkdownTask(md, md.indexOf('- [ ] nested'))).toBe('- [ ] first\r\n```md\r\n- [ ] code\r\n```\r\n- [x] second\r\n  - [x] nested');
     expect(toggleMarkdownTask(md, 9)).toBe(md);
   });
 });

@@ -24,14 +24,16 @@ export type LineEnding = 'lf' | 'crlf' | 'mixed' | 'none';
 
 /** Decoded text of a file. `text` never contains the BOM; `bom` records it. */
 export interface TextFileContent {
+  /** Digest of the actual file bytes, including any BOM or native container. */
+  contentHash?: string;
   path: WsPath;
   text: string;
   bom: boolean;
   eol: LineEnding;
   size: number;
   mtimeMs: number;
-  /** Set when the file is over `config/behavior.json#textSizeLimitBytes`: it opens read-only. */
-  readOnly?: 'tooLarge';
+  /** A large file or a native document awaiting a verified backup. */
+  readOnly?: 'tooLarge' | 'original';
 }
 
 export type Unsubscribe = () => void;

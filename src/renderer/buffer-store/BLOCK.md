@@ -20,11 +20,13 @@ write-path (IPC), watcher events, history (`history:recordLocalUnsaved`), config
 
 ## Notes
 
-- `beforeConflict` runs on every conflict detection before the event; `beforeDiscard` runs before Accept Disk or Revert replaces unsaved text. A failing snapshot is logged and never blocks conflict reporting. `refresh(path)` re-checks disk after suppressed app operations (restore, undo) and treats changes as external. `unsavedPaths()` lists dirty buffers so move rewrites skip them and Live Web pages receive overlays on mount.
-- `hold(path)` and `release(path)` ref-count tabs and board cards showing a path: the first hold opens the buffer, and the last release flushes and closes it. Every view of a path shares the single buffer via `changed` events.
-- `setAutoSave(enabled)` / `isAutoSave()` toggles between debounced autosave (`autosaveDebounceMs`) and Manual Save mode (`save`, `saveAll`, `revert`, `stashUnsaved`).
-- `addFlusher(path, { pending, flush })`: editors with debounced serialization (`rich-editor`) register flushers so `flushAll`, `save`, `close`, and incoming external changes flush pending edits first rather than dropping typing.
+- File operations run in order per path while typing and opening another view remain immediate. Reload, Revert and Accept Disk check the edit revision before replacing text. Keep Mine uses the normal save path and acknowledges only the submitted text.
+- `beforeConflict` runs before each conflict event. A failing snapshot still surfaces the conflict. `beforeDiscard` backs up unsaved text before Accept Disk or Revert replaces it. A failed backup leaves the draft in place. A failed save reports `FileBuffer.saveError` via `changed`. A successful write clears it.
+- `hold(path)` and `release(path)` count tabs and board cards showing a path. The last release checks again after flushing in case the file reopened. Failed writes and conflicts stay available in memory. Manual Save backs up drafts to History before closing.
+- `setAutoSave(enabled)` toggles debounced autosave (`autosaveDebounceMs`). `flushAll()` explicitly saves in either mode. `stashUnsaved()` backs up without writing. `prepareToLeave()` saves in Auto-Save mode and checks that every unresolved draft, including typing after a conflict, has a current History backup. It returns false if the editor cannot flush or the latest draft lacks a durable copy.
+- `addFlusher` registers editors with debounced serialization. An editor can report `hasUnstoredEdits()` separately from `pending()` if a proposed conversion stays visible after the editor backs it up. `unsavedPaths()` includes pending editors. `refresh(path)` checks disk after suppressed app operations (restore, undo).
+- Reads and writes carry the workspace session ID. After a successful workspace switch, `retire()` clears timers, holds and buffers and ignores late results.
 
 ## Tests
 
-`buffer-store.test.ts`: dirty only on user edits, debounced autosave, clean reload emits old/new, conflict holds autosave and runs `beforeConflict` first, Accept Disk / Keep Mine, unseen disk change becomes a conflict, `flushAll`, one buffer per path, snapshot before every conflict even while fatigue-collapsed, failing snapshot still reports conflict, Accept Disk records discarded text, `refresh` reloads clean and conflicts dirty buffers, ref-counted holds save before closing.
+`buffer-store.test.ts` covers user edits, Auto-Save, Manual Save, refresh, conflict fatigue, resolution and failed writes or backups. Delayed IPC tests cover typing during reload and conflict resolution, opening or releasing during a save, retiring a workspace, and checking editor output and draft revisions before exit.

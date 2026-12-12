@@ -12,7 +12,7 @@ Workspace full-text Search tab (`Mod+Shift+F`), displaying grouped file matches 
 
 ## Behavior
 
-`Mod+Shift+F` (`searchWorkspace`) or the Command Palette opens one Search tab in the active pane. Each query change fetches the top 200 files and snippets for the first 30, dropping stale out-of-order responses. Results group by file with up to three matching lines highlighted. Clicking a file opens it; clicking a line opens and reveals that line via `requestReveal` (`src/renderer/view-renderers/reveal.ts`) in Markdown and Code views. Enter opens the first result. Shows *indexing…* while the startup index builds and re-runs automatically on `search:ready`. Query state persists across tab switches.
+The sidebar, `Mod+Shift+F` (`searchWorkspace`) or the Command Palette opens Search. A query fetches the best 200 files and snippets for the first 30. Enter opens the first result only for the current query. Markdown and Code reveal lines. Spatial matches carry a node or edge id. Kanban matches use card source lines. Partial phrase results offer Check all files. The view re-runs automatically on `search:ready`. Returning to Search restores the query and scrolls the selected result into view. Each workspace has its own selection for the lifetime of the window.
 
 ## Dependencies
 

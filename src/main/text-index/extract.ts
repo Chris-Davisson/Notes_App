@@ -1,27 +1,37 @@
 import { parseCanvas } from '../../shared/canvas-format';
+import type { SearchSnippet } from '../../contracts/text-index';
+
+export type SearchLocation = { line: number; target: NonNullable<SearchSnippet['target']> };
 
 /**
  * Block: text-index. The searchable text of a file (Phase 6 decision 3): a
  * page's visible text, a board's card text, labels and file names, and any
  * other text file as it is.
  */
-export function searchableText(path: string, text: string): string {
-  if (/\.(?:canvas|page)$/i.test(path)) return boardText(text);
+export function searchableText(path: string, text: string, locations?: SearchLocation[]): string {
+  if (/\.(?:canvas|page)$/i.test(path)) return boardText(text, locations);
   if (/\.html?$/i.test(path)) return pageText(text);
   return text;
 }
 
-function boardText(text: string): string {
+function boardText(text: string, locations?: SearchLocation[]): string {
   const parsed = parseCanvas(text, { fileRefs: false });
   if (!parsed.ok) return '';
   const out: string[] = [];
+  let line = 1;
+  const add = (value: string, id: string, kind: 'node' | 'edge') => {
+    out.push(value);
+    if (!locations) return;
+    locations.push({ line, target: { kind, id } });
+    line += 1 + (value.match(/\r\n?|\n/g)?.length ?? 0);
+  };
   for (const n of parsed.canvas.data.nodes) {
-    if (n.type === 'text') out.push(n.text);
-    else if (n.type === 'file') out.push(n.file);
-    else if (n.type === 'link') out.push(n.url);
-    if (typeof n.label === 'string' && n.label) out.push(n.label);
+    if (n.type === 'text') add(n.text, n.id, 'node');
+    else if (n.type === 'file') add(n.file, n.id, 'node');
+    else if (n.type === 'link') add(n.url, n.id, 'node');
+    if (typeof n.label === 'string' && n.label) add(n.label, n.id, 'node');
   }
-  for (const e of parsed.canvas.data.edges) if (typeof e.label === 'string' && e.label) out.push(e.label);
+  for (const e of parsed.canvas.data.edges) if (typeof e.label === 'string' && e.label) add(e.label, e.id, 'edge');
   return out.join('\n');
 }
 

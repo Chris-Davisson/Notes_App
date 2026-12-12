@@ -20,6 +20,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "lint": "eslint . && stylelint \"src/**/*.css\"",
     "test": "vitest run",
+    "test:desktop": "npm run build && node scripts/desktop/run.mjs",
     "corpus:report": "tsx scripts/md-corpus/report.ts",
     "bench:generate": "tsx scripts/generate-bench.ts",
     "bench": "npm run build && tsx scripts/bench/run.ts",

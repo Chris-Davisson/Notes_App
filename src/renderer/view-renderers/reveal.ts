@@ -1,4 +1,5 @@
 import type { WsPath } from '../../contracts/paths';
+import type { SearchSnippet } from '../../contracts/text-index';
 
 /**
  * Block: view-renderers. "Open at this line" (Phase 6 decision 6): a search
@@ -6,16 +7,16 @@ import type { WsPath } from '../../contracts/paths';
  * a view that mounts within a few seconds (the one the click opens) takes it
  * as it mounts.
  */
-type Listener = (line: number) => void;
+type Listener = (line: number, snippet: SearchSnippet) => void;
 
 const PENDING_MS = 5000;
-const pending = new Map<string, { line: number; at: number }>();
+const pending = new Map<string, { snippet: SearchSnippet; at: number }>();
 const listeners = new Map<string, Set<Listener>>();
 const pendingTitle = new Map<string, number>();
 
-export function requestReveal(path: WsPath, line: number): void {
-  for (const l of listeners.get(path) ?? []) l(line);
-  pending.set(path, { line, at: Date.now() });
+export function requestReveal(path: WsPath, snippet: SearchSnippet): void {
+  for (const l of listeners.get(path) ?? []) l(snippet.line, snippet);
+  pending.set(path, { snippet, at: Date.now() });
 }
 
 /** Asks a newly created Notebook Page to open with its inline title input focused and selected. */
@@ -39,7 +40,7 @@ export function onReveal(path: WsPath, listener: Listener): () => void {
   const p = pending.get(path);
   if (p) {
     pending.delete(path);
-    if (Date.now() - p.at < PENDING_MS) listener(p.line);
+    if (Date.now() - p.at < PENDING_MS) listener(p.snippet.line, p.snippet);
   }
   return () => {
     set.delete(listener);

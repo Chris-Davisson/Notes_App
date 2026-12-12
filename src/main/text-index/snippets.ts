@@ -1,5 +1,5 @@
 import type { SearchSnippet } from '../../contracts/text-index';
-import { fold, hasNonAscii, words, type ParsedQuery } from './query';
+import { fold, hasNonAscii, MAX_TERM_LENGTH, words, type ParsedQuery } from './query';
 
 /**
  * Block: text-index. Matching lines for a result (Phase 6 decision 6), and
@@ -48,7 +48,6 @@ function lineMatches(line: string, q: ParsedQuery, needles: string[]): [number, 
     }
   };
   for (const t of q.terms) find(t, true);
-  for (const p of q.phrases) for (const t of p) find(t, true);
   if (q.prefix) find(q.prefix, false);
   ranges.sort((a, b) => a[0] - b[0]);
   const merged: [number, number][] = [];
@@ -60,10 +59,42 @@ function lineMatches(line: string, q: ParsedQuery, needles: string[]): [number, 
   return merged;
 }
 
+/** Locate the actual quoted words, including punctuation or a line break between them. */
+function phraseSnippets(text: string, phrases: string[][]): SearchSnippet[] {
+  const { folded, from } = foldWithMap(text);
+  const map = (offset: number) => from ? from[offset]! : offset;
+  const longest = phrases.reduce((length, p) => Math.max(length, p.length), 0);
+  const recent: { word: string; at: number }[] = [];
+  const snippets: SearchSnippet[] = [];
+  const wrapped: SearchSnippet[] = [];
+  let lastEnd = -1;
+  for (const m of folded.matchAll(/[\p{L}\p{N}_]+/gu)) {
+    if (m[0].length > MAX_TERM_LENGTH) continue;
+    recent.push({ word: m[0], at: m.index });
+    if (recent.length > longest) recent.shift();
+    const phrase = phrases.find((p) => p.length <= recent.length && p.every((word, i) => word === recent[recent.length - p.length + i]!.word));
+    if (!phrase) continue;
+    const start = map(recent[recent.length - phrase.length]!.at);
+    if (start <= lastEnd) continue;
+    const lineStart = Math.max(text.lastIndexOf('\n', start - 1), text.lastIndexOf('\r', start - 1)) + 1;
+    const end = map(m.index + m[0].length);
+    lastEnd = end;
+    while (lastEnd < text.length && text[lastEnd] !== '\n' && text[lastEnd] !== '\r') lastEnd++;
+    const full = text.slice(lineStart, lastEnd);
+    const acrossLines = /[\r\n]/.test(full);
+    const group = acrossLines ? wrapped : snippets;
+    if (group.length >= MAX_LINES) continue;
+    const line = acrossLines ? full.replace(/\r\n?|\n/g, ' ') : full;
+    group.push(cut(line, breaksBetween(text, 0, lineStart) + 1, [[start - lineStart, end - lineStart - (full.length - line.length)]]));
+    if (snippets.length === MAX_LINES) break;
+  }
+  return snippets.length ? snippets : wrapped;
+}
+
 /** Up to three matching lines, each cut around its first match. */
 export function snippetsOf(text: string, q: ParsedQuery): SearchSnippet[] {
-  const out: SearchSnippet[] = [];
-  const needles = [...q.terms, ...q.phrases.flat(), ...(q.prefix ? [q.prefix] : [])];
+  const out = q.phrases.length ? phraseSnippets(text, q.phrases) : [];
+  const needles = [...q.terms, ...(q.prefix ? [q.prefix] : [])];
   if (!needles.length) return out;
   // ASCII text folds one to one, so the whole text can be searched at once and only candidate lines looked at.
   const folded = hasNonAscii(text) ? null : text.toLowerCase();
@@ -84,7 +115,7 @@ export function snippetsOf(text: string, q: ParsedQuery): SearchSnippet[] {
     let end = start;
     while (end < text.length && text[end] !== '\n' && text[end] !== '\r') end++;
     const ranges = lineMatches(text.slice(start, end), q, needles);
-    if (ranges.length) out.push(cut(text.slice(start, end), line, ranges));
+    if (ranges.length && !out.some((s) => s.line === line)) out.push(cut(text.slice(start, end), line, ranges));
     start = end + (text[end] === '\r' && text[end + 1] === '\n' ? 2 : 1);
     line++;
   }

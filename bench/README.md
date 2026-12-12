@@ -4,6 +4,8 @@
 
 Budgets are local gates on the reference machine below, not CI gates.
 
+Each run generates a fresh temporary workspace and uses an isolated Electron profile. All probes in the run share this profile, including the preparation and restore steps for cold start. The run leaves your existing `bench/workspace/` untouched.
+
 ## Reference machine
 
 Chris's MacBook Pro. On macOS `boardMemory` counts each process's physical footprint (`footprint`, what Activity Monitor's Memory column shows); on Windows it counts private bytes.

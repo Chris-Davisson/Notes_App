@@ -17,7 +17,7 @@
   "tombstoneWindowMs": 3000,
   "tombstoneMinBytes": 64,
   "largeFileHashEdgeBytes": 65536,
-  "cullingMarginPx": 400,
+  "cullingMarginPx": 48,
   "lowDetailZoom": 0.35,
   "liveCardZoom": 0.175,
   "canvasMinZoom": 0.15,
@@ -54,6 +54,7 @@
     "openSettings": "Mod+,",
     "newTerminal": "Ctrl+`",
     "searchWorkspace": "Mod+Shift+F",
+    "capture": "Mod+Alt+N",
     "focusTree": "Mod+Shift+E"
   },
   "webReloadDebounceMs": 100,

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
 import { settle, tempWorkspace, until } from '../test-fixtures';
-import { createWatcher, nativeBackend, type WatcherHandle } from '.';
+import { createSelfChanges, createWatcher, nativeBackend, type WatcherHandle } from '.';
 
 let ws: Awaited<ReturnType<typeof tempWorkspace>>;
 let watcher: WatcherHandle | undefined;
@@ -43,6 +43,15 @@ const pathOf = (c: FileChange) => (c.type === 'delete' ? c.path : c.stat.path);
 
 // Longer than the warm-up can take (WARMUP_TRIES × WARMUP_WAIT_MS) plus the test itself.
 describe('watcher', { timeout: 20_000 }, () => {
+  it('matches early writes from startup and retires the expectation after an external edit', () => {
+    const changes = createSelfChanges(false);
+    const stat = { path: 'a.md' as WsPath, kind: 'file' as const, mtimeMs: 12, size: 3 };
+    changes.expectSelfChange({ type: 'present', ...stat });
+    expect(changes.isSelf({ type: 'create', stat })).toBe(true);
+    expect(changes.isSelf({ type: 'update', stat: { ...stat, size: 4 } })).toBe(false);
+    expect(changes.isSelf({ type: 'update', stat })).toBe(false);
+  });
+
   it('reports external creates, updates and deletes with stats', async () => {
     const seen = await start({ 'a.md': 'a' });
     await writeFile(ws.abs('b.md'), 'bee');

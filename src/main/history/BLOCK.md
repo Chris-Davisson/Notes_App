@@ -22,6 +22,8 @@ Blob and log writes are temp file then rename. Appends are plain appends; replac
 
 ## Behavior
 
+Before acknowledging a recovery copy, `recordLocalUnsaved` reads its blob back inside the serial queue. It repairs a missing or damaged duplicate and reports failure if verification fails.
+
 - **One serial queue** for every read or change of the in-memory index (hooks, watcher batches, seeding chunks, `history:*` calls), so nothing interleaves halfway.
 - **Index.** Loads after `loadAfter` (`app-shell`'s first paint): from `index.json` when trusted, otherwise every log in queued chunks, yielding between them. Until that finishes, a single path's log is read on first use; folder moves and Deleted Files wait for it. Blobs that lose their last reference are deleted only once the index is complete, since an unread log may share them.
 - **Hooks never fail the write they guard.** A history error is logged and the write goes ahead.

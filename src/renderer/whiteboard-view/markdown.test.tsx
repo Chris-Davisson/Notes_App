@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { WhiteboardFiles } from '../../contracts/views';
 import { renderMarkdown } from './markdown';
+import { toggleMarkdownTask } from './page-editing';
 
 const html = (md: string) => renderToStaticMarkup(<>{renderMarkdown(md)}</>);
 
@@ -50,5 +51,24 @@ describe('card Markdown', () => {
     const links = renderToStaticMarkup(<>{renderMarkdown('[site](https://example.com) [[one]]', { ...ctx, files: files(['one.md']) })}</>);
     expect(links).toContain('data-href="https://example.com"');
     expect(links).toContain('data-wiki="one"');
+  });
+});
+
+describe('Notebook checklist source positions', () => {
+  it('renders focusable tasks pointing to the right markers despite code, quotes, nesting and CRLF', () => {
+    const ctx = { boardPath: 'plan.page' as WsPath, workspaceId: 'ws', files: files([]), preserveLineBreaks: true };
+    const source = [
+      '    - [ ] code sample', '', '~~~', '- [ ] fenced example', '~~~', '',
+      '- [ ] **First** task 📝', '  - [X] Nested task', '', '> 1. [ ] Quoted task',
+    ].join('\r\n');
+    const html = renderToStaticMarkup(<>{renderMarkdown(source, ctx)}</>);
+    const offsets = [...html.matchAll(/data-task-start="(\d+)"/g)].map((m) => Number(m[1]));
+    expect(offsets).toHaveLength(3);
+    expect(html.match(/tabindex="0"/g)).toHaveLength(3);
+    expect(html).toContain('aria-label="First task 📝"');
+    expect(toggleMarkdownTask(source, offsets[0]!)).toBe(source.replace('[ ] **First**', '[x] **First**'));
+    expect(toggleMarkdownTask(source, offsets[1]!)).toBe(source.replace('[X] Nested', '[ ] Nested'));
+    expect(toggleMarkdownTask(source, offsets[2]!)).toBe(source.replace('[ ] Quoted', '[x] Quoted'));
+    expect(toggleMarkdownTask(source, Number.NaN)).toBe(source);
   });
 });

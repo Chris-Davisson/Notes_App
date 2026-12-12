@@ -69,6 +69,17 @@ describe('workspace-scanner', () => {
     expect(scanner.list().map((e) => e.path).sort()).toEqual(['b.md', 'c.md']);
   });
 
+  it('does not roll back live writes or deletions that arrived during a reconcile', async () => {
+    ws = await tempWorkspace({ 'a.md': 'old', 'b.md': 'removed' });
+    const scanner = make();
+    await scanner.start();
+    const walking = scanner.reconcile();
+    const newer = { path: 'a.md' as never, kind: 'file' as const, size: 7, mtimeMs: 100 };
+    scanner.apply([{ type: 'update', stat: newer }, { type: 'delete', path: 'b.md' as never }]);
+    expect(await walking).toEqual([]);
+    expect(scanner.list()).toEqual([newer]);
+  });
+
   it('keeps listing the whole workspace while a reconcile is walking', async () => {
     ws = await tempWorkspace({ 'notes/a.md': 'a', 'notes/b.md': 'b', 'top.md': 't' });
     const scanner = make();

@@ -30,7 +30,7 @@ function fakeDisk(text: string, extra: { readOnly?: 'tooLarge' } = {}) {
     if (channel === 'watcher:externalChanges') external = listener as never;
     return () => {};
   };
-  const buffers = createBufferStore({ api: { invoke, on } as never, autosaveDebounceMs: 10, caseInsensitive: false });
+  const buffers = createBufferStore({ sessionId: 'test', api: { invoke, on } as never, autosaveDebounceMs: 10, caseInsensitive: false });
   buffers.connect();
   return {
     buffers,

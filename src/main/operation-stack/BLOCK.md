@@ -12,6 +12,8 @@ Workspace-level undoable operations with `mtime`-checked undo and redo (`docs/VI
 
 ## Behavior
 
+Restore and link rewrites pass the content hash from the latest read to the write path when available. For protected native documents, Restore asks the user to back up the original first.
+
 - `ops:move`: `write-path` move (history renames the log through its hook). With `rewriteReferences`, `reference-index` decides which files to rewrite before the move runs, and each is rewritten after it through `fs:writeText` with `source: 'rewrite'`, against the `mtime` it was read at. Files in `skip` (unsaved edits in a buffer) and files that changed in between are left alone. Touched: the moved file or folder first, then each rewritten file. Its `mtime` is taken after the rewrites, since writing inside a moved folder changes the folder's own `mtime`.
 - `ops:repairReference` (`referenceRepair`): points every link in one note or board written as `raw` at another file (Broken References).
 - `externalMoves` (main only, `referenceRepair`): after `reference-index` matches moves made outside the app, rewrites what referenced them. The moves already happened, so undo reverts only the rewrites.

@@ -53,6 +53,7 @@ export interface NormalizationBarProps {
 /** Block: history-view (renderer). Version list, diff against current, Restore, Deleted Files. */
 export interface HistoryViewProps {
   path: WsPath;
+  reviewDraft?: boolean;
   onRestore(entry: HistoryEntry): void;
 }
 

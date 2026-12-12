@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Stats } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { constants as zlibConstants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib';
@@ -35,7 +36,7 @@ import { toFileStat } from '../fs-stat';
  * The expectation is set before the final rename (a rename keeps the temp
  * file's mtime), so the watcher can never see the app's own write first.
  */
-export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
+export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
 
 export interface WritePathOptions {
   access: { resolve(path: WsPath, mode?: 'existing' | 'new'): Promise<string> };
@@ -61,6 +62,16 @@ export const NO_HOOKS: MutationHooks = {
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
 
+function sameVersion(a: Stats, b: Stats) {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+class WriteConflict extends Error {
+  constructor(readonly disk: FileStat | null) {
+    super('The file changed while saving.');
+  }
+}
+
 export type WritePath = ReturnType<typeof createWritePath>;
 
 export function createWritePath(options: WritePathOptions) {
@@ -68,6 +79,13 @@ export function createWritePath(options: WritePathOptions) {
   const hooks = options.hooks ?? NO_HOOKS;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const locks = new Map<string, Promise<unknown>>();
+  // Approval belongs to exact bytes in this workspace session. A version
+  // produced by another editor needs its own backup, even at the same path.
+  const editableDocuments = new Map<string, string>();
+  const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+  const documentKey = (path: WsPath) => wsPathKey(path, options.caseInsensitive);
+  const protectedDocument = (path: WsPath, bytes: Uint8Array) =>
+    bytes.length > 0 && editableDocuments.get(documentKey(path)) !== digest(bytes);
 
   /** One mutation at a time per path. */
   function locked<T>(paths: WsPath[], run: () => Promise<T>): Promise<T> {
@@ -88,8 +106,9 @@ export function createWritePath(options: WritePathOptions) {
     }
   }
 
-  async function renameWithRetry(from: string, to: string): Promise<void> {
+  async function renameWithRetry(from: string, to: string, beforeAttempt?: () => Promise<void>): Promise<void> {
     for (let attempt = 0; ; attempt++) {
+      await beforeAttempt?.();
       try {
         await fs.rename(from, to);
         return;
@@ -115,23 +134,48 @@ export function createWritePath(options: WritePathOptions) {
     return s?.isSymbolicLink() ? { absolute: await fs.realpath(absolute), linked: true } : { absolute, linked: false };
   }
 
-  /**
-   * Temp file, expectation, rename. Returns the final stat. `mode` carries the
-   * replaced file's permission bits over (a script keeps its execute bit, a
-   * read-only file stays read-only); `expect` is false for a write through a link.
-   */
-  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array, mode?: number, expect = true): Promise<FileStat> {
-    const tmp = tempBeside(absolute);
-    await fs.writeFile(tmp, bytes);
+  // Publish new files without replacing a file created concurrently. Volumes
+  // without hard links still support exclusive creation via copyFile.
+  async function publishNew(path: WsPath, tmp: string, absolute: string): Promise<FileStat> {
+    let s = await fs.lstat(tmp);
+    options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
     try {
-      if (mode !== undefined) await fs.chmod(tmp, mode & 0o7777);
-      const s = await fs.lstat(tmp);
-      if (expect) options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
-      await renameWithRetry(tmp, absolute);
-      return toFileStat(path, s);
+      await fs.link(tmp, absolute);
     } catch (error) {
-      await fs.unlink(tmp).catch(() => {});
-      throw error;
+      if (!['ENOTSUP', 'EOPNOTSUPP', 'EPERM', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+      await fs.copyFile(tmp, absolute, nodeFs.constants.COPYFILE_EXCL);
+      s = await fs.lstat(absolute);
+      options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
+    }
+    return toFileStat(path, s);
+  }
+
+  /** Recheck the target after staging, including after every retry delay. */
+  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array, current?: Stats | null, expect = true, mode = current?.mode): Promise<FileStat> {
+    const tmp = tempBeside(absolute);
+    let renamed = false;
+    try {
+      await fs.writeFile(tmp, bytes, { flag: 'wx', ...(mode === undefined ? {} : { mode: mode & 0o777 }) });
+      if (!current) {
+        try {
+          return await publishNew(path, tmp, absolute);
+        } catch (error) {
+          if (current !== null || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          const disk = await stat(absolute);
+          throw new WriteConflict(disk && toFileStat(path, disk));
+        }
+      }
+      await fs.chmod(tmp, current.mode & 0o7777);
+      const s = await fs.lstat(tmp);
+      await renameWithRetry(tmp, absolute, async () => {
+        const disk = await stat(absolute);
+        if (!disk || !sameVersion(current, disk)) throw new WriteConflict(disk && toFileStat(path, disk));
+        if (expect) options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: s.size });
+      });
+      renamed = true;
+      return toFileStat(path, s);
+    } finally {
+      if (!renamed) await fs.unlink(tmp).catch(() => {});
     }
   }
 
@@ -144,10 +188,12 @@ export function createWritePath(options: WritePathOptions) {
   }
 
   /** A file's bytes for buffer text: UTF-8, or for a Word or RTF document its format, built over the file as it is now. */
-  async function encodeFor(path: WsPath, absolute: string, text: string, bom: boolean, exists: boolean): Promise<Uint8Array> {
+  async function encodeFor(path: WsPath, text: string, bom: boolean, original: Uint8Array | null): Promise<Uint8Array> {
     const format = richDocFormat(path);
     if (!format) return encode(text, bom);
-    const original = exists ? new Uint8Array(await fs.readFile(absolute)) : null;
+    if (original && protectedDocument(path, original)) {
+      throw new Error('This document needs a backup before editing. Open the original or save a copy.');
+    }
     return (await loadRichDocs()).markdownToRichDoc(format, text, original);
   }
 
@@ -155,6 +201,7 @@ export function createWritePath(options: WritePathOptions) {
     try {
       return await run();
     } catch (error) {
+      if (error instanceof WriteConflict) return { ok: false, reason: 'conflict', disk: error.disk };
       return failure(error);
     }
   }
@@ -411,13 +458,19 @@ export function createWritePath(options: WritePathOptions) {
           if (before.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
           const bytes = await fs.readFile(absolute);
           const after = await fs.lstat(absolute);
-          if (after.mtimeMs !== before.mtimeMs && attempt === 0) continue;
+          if (!sameVersion(before, after)) {
+            if (attempt === 0) continue;
+            return { ok: false, reason: 'error', message: 'The file keeps changing. Try opening it again.' };
+          }
           const format = richDocFormat(path);
           if (format) {
             // A Word or RTF document reads as Markdown; writeText converts it back.
             const text = (await loadRichDocs()).richDocToMarkdown(format, new Uint8Array(bytes));
             if (text === null) return { ok: false, reason: 'binary' };
-            return { ok: true, content: { path, text, bom: false, eol: 'lf', size: after.size, mtimeMs: after.mtimeMs } };
+            return { ok: true, content: {
+              path, text, bom: false, eol: 'lf', size: after.size, mtimeMs: after.mtimeMs, contentHash: digest(bytes),
+              ...(protectedDocument(path, bytes) ? { readOnly: 'original' as const } : {}),
+            } };
           }
           const decoded = decode(bytes);
           if (decoded.kind === 'binary') return { ok: false, reason: 'binary' };
@@ -426,6 +479,7 @@ export function createWritePath(options: WritePathOptions) {
             content: {
               path,
               text: decoded.text,
+              contentHash: digest(bytes),
               bom: decoded.bom,
               eol: decoded.eol,
               size: after.size,
@@ -440,6 +494,29 @@ export function createWritePath(options: WritePathOptions) {
       }
     },
 
+    backUpDocument(path: WsPath, backup: WsPath, expectedMtimeMs: number): Promise<MutationResult> {
+      return locked([path, backup], () =>
+        guard(async () => {
+          if (!richDocFormat(path) || richDocFormat(path) !== richDocFormat(backup)) {
+            return { ok: false, reason: 'denied', message: 'Choose a backup with the same document format.' };
+          }
+          const { absolute } = await throughLink(await options.access.resolve(path));
+          const target = await options.access.resolve(backup, 'new');
+          const before = await fs.lstat(absolute);
+          if (before.mtimeMs !== expectedMtimeMs) throw new WriteConflict(toFileStat(path, before));
+          if (await stat(target)) return { ok: false, reason: 'exists' };
+          const bytes = await fs.readFile(absolute);
+          const result = await atomicWrite(backup, target, bytes, undefined, true, before.mode);
+          changed([{ type: 'create', stat: result }]);
+          if (!bytes.equals(await fs.readFile(target))) throw new Error('The backup could not be verified. The original is unchanged.');
+          const after = await stat(absolute);
+          if (!after || !sameVersion(before, after)) throw new WriteConflict(after && toFileStat(path, after));
+          editableDocuments.set(documentKey(path), digest(bytes));
+          return { ok: true, stat: result };
+        }),
+      );
+    },
+
     writeText(request: WriteTextRequest): Promise<MutationResult> {
       const { path } = request;
       return locked([path], () =>
@@ -450,12 +527,19 @@ export function createWritePath(options: WritePathOptions) {
             request.expectedMtimeMs === null ? current !== null : current === null || current.mtimeMs !== request.expectedMtimeMs;
           if (conflict) return { ok: false, reason: 'conflict', disk: current ? toFileStat(path, current) : null };
           if (current?.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
+          const original = current && (request.expectedHash || richDocFormat(path)) ? await fs.readFile(absolute) : null;
+          if (original && request.expectedHash && digest(original) !== request.expectedHash) {
+            throw new WriteConflict(toFileStat(path, current!));
+          }
+          const bytes = await encodeFor(path, request.text, request.bom, original);
           if (current) await hooks.beforeOverwrite(path);
           else await fs.mkdir(dirname(absolute), { recursive: true });
-          const s = await atomicWrite(path, absolute, await encodeFor(path, absolute, request.text, request.bom, !!current), current?.mode, !linked);
+          const s = await atomicWrite(path, absolute, bytes, current, !linked);
+          const contentHash = digest(bytes);
+          if (richDocFormat(path)) editableDocuments.set(documentKey(path), contentHash);
           await hooks.afterWrite(path, request.text, request.source ?? 'app');
           changed([{ type: current ? 'update' : 'create', stat: s }]);
-          return { ok: true, stat: s };
+          return { ok: true, stat: s, contentHash };
         }),
       );
     },
@@ -466,7 +550,9 @@ export function createWritePath(options: WritePathOptions) {
           const absolute = await options.access.resolve(path, 'new');
           if (await stat(absolute)) return { ok: false, reason: 'exists' };
           await fs.mkdir(dirname(absolute), { recursive: true });
-          const s = await atomicWrite(path, absolute, await encodeFor(path, absolute, text, false, false));
+          const bytes = await encodeFor(path, text, false, null);
+          const s = await atomicWrite(path, absolute, bytes);
+          if (richDocFormat(path)) editableDocuments.set(documentKey(path), digest(bytes));
           await hooks.afterWrite(path, text, 'app');
           changed([{ type: 'create', stat: s }]);
           return { ok: true, stat: s };
@@ -501,17 +587,13 @@ export function createWritePath(options: WritePathOptions) {
             return { ok: true, stat: result };
           }
           const tmp = tempBeside(target);
-          await fs.copyFile(source, tmp);
           try {
-            const ts = await fs.lstat(tmp);
-            options.watcher.expectSelfChange({ type: 'present', path: to, mtimeMs: ts.mtimeMs, size: ts.size });
-            await renameWithRetry(tmp, target);
-            const result = toFileStat(to, ts);
+            await fs.copyFile(source, tmp, nodeFs.constants.COPYFILE_EXCL);
+            const result = await publishNew(to, tmp, target);
             changed([{ type: 'create', stat: result }]);
             return { ok: true, stat: result };
-          } catch (error) {
+          } finally {
             await fs.unlink(tmp).catch(() => {});
-            throw error;
           }
         }),
       );

@@ -5,7 +5,7 @@ import type { SearchResult, SearchSnippet } from '../../contracts/text-index';
 import { createIgnoreMatcher, WRITE_TEMP_PREFIX } from '../../shared/ignore';
 import { decode } from '../../shared/text-codec';
 import { SearchIndex } from './engine';
-import { searchableText } from './extract';
+import { searchableText, type SearchLocation } from './extract';
 import { isEmptyQuery, parseQuery } from './query';
 import { hasPhrases, snippetsOf } from './snippets';
 
@@ -22,7 +22,7 @@ export type ToWorker =
   /** Files changed on disk: re-read, removed, or (a folder appearing) walked. */
   | { type: 'changes'; changes: FileChange[] }
   | { type: 'ready' }
-  | { type: 'search'; id: number; query: string; limit: number }
+  | { type: 'search'; id: number; query: string; limit: number; verifyAll?: boolean }
   | { type: 'snippets'; id: number; query: string; paths: string[] }
   | { type: 'dump'; id: number };
 
@@ -56,12 +56,12 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
   const abs = (path: string) => join(root, ...path.split('/'));
 
   /** A file's searchable text from disk, or null (gone, a folder, binary, over the size limit). */
-  async function read(path: string): Promise<string | null> {
+  async function read(path: string, locations?: SearchLocation[]): Promise<string | null> {
     try {
       const s = await stat(abs(path));
       if (!s.isFile() || s.size > limitBytes) return null;
       const decoded = decode(new Uint8Array(await readFile(abs(path))));
-      return decoded.kind === 'text' ? searchableText(path, decoded.text) : null;
+      return decoded.kind === 'text' ? searchableText(path, decoded.text, locations) : null;
     } catch {
       return null;
     }
@@ -103,20 +103,25 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
     }
   }
 
-  async function search(query: string, limit: number): Promise<SearchResult> {
+  async function search({ id, query, limit, verifyAll }: Extract<ToWorker, { type: 'search' }>): Promise<SearchResult> {
     const q = parseQuery(query);
     if (isEmptyQuery(q)) return { hits: [], total: 0, ready };
     let candidates = index.search(q);
+    let partial = false;
     if (q.phrases.length) {
       const checked = [];
-      for (const c of candidates.slice(0, PHRASE_CHECKS)) {
+      for (const [i, c] of candidates.entries()) {
+        if (id < newest) return { hits: [], total: 0, ready };
+        if (!verifyAll && (i >= PHRASE_CHECKS || checked.length >= limit)) {
+          partial = true;
+          break;
+        }
         const text = await read(c.path);
         if (text !== null && hasPhrases(text, q.phrases)) checked.push(c);
-        if (checked.length >= limit) break;
       }
       candidates = checked;
     }
-    return { hits: candidates.slice(0, limit).map((c) => ({ path: c.path as never, score: c.score })), total: candidates.length, ready };
+    return { hits: candidates.slice(0, limit).map((c) => ({ path: c.path as never, score: c.score })), total: candidates.length, ready, ...(partial ? { partial } : {}) };
   }
 
   async function snippets(id: number, query: string, paths: string[]): Promise<Record<string, SearchSnippet[]>> {
@@ -125,8 +130,13 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
     for (const path of paths) {
       // A newer search arrived while this one was reading: stop, so it does not wait.
       if (id < newest) return {};
-      const text = await read(path);
+      const locations: SearchLocation[] = [];
+      const text = await read(path, locations);
       out[path] = text === null ? [] : snippetsOf(text, q);
+      for (const snippet of out[path]) {
+        const location = locations.findLast((l) => l.line <= snippet.line);
+        if (location) snippet.target = location.target;
+      }
     }
     return out;
   }
@@ -157,9 +167,9 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
         });
         return;
       case 'search': {
-        const { id, query, limit } = message;
+        const { id } = message;
         newest = Math.max(newest, id);
-        serial(async () => post({ type: 'search', id, result: id < newest ? { hits: [], total: 0, ready } : await search(query, limit) }));
+        serial(async () => post({ type: 'search', id, result: id < newest ? { hits: [], total: 0, ready } : await search(message) }));
         return;
       }
       case 'snippets': {

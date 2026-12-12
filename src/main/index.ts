@@ -1,7 +1,7 @@
-import { app, BrowserWindow, Menu, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import type { AppInfo } from '../contracts/app';
+import type { AppInfo, LeaveReason } from '../contracts/app';
 import { MEDIA_SCHEME } from '../contracts/media-protocol';
 import type { WsPath } from '../contracts/paths';
 import type { FileChange } from '../contracts/watcher';
@@ -76,9 +76,7 @@ function registerAppHandlers(): void {
   handle('app:reloadRenderer', async () => {
     const win = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     if (!win) return;
-    await flushRenderer(win);
-    flushes.delete(win);
-    win.webContents.reload();
+    await leaveWorkspace(win, 'reload', () => win.webContents.reload());
   });
   const userData = app.getPath('userData');
   const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'));
@@ -108,7 +106,19 @@ function registerAppHandlers(): void {
  */
 function setMenu(): void {
   const template: Electron.MenuItemConstructorOptions[] = process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }] : [];
-  if (isDev) template.push({ label: 'Develop', submenu: [{ role: 'toggleDevTools' }, { role: 'reload' }] });
+  if (isDev) template.push({
+    label: 'Develop',
+    submenu: [
+      { role: 'toggleDevTools' },
+      {
+        label: 'Reload', accelerator: 'CmdOrCtrl+R',
+        click: () => {
+          const win = BrowserWindow.getFocusedWindow();
+          if (win) void leaveWorkspace(win, 'reload', () => win.webContents.reload());
+        },
+      },
+    ],
+  });
   Menu.setApplicationMenu(template.length ? Menu.buildFromTemplate(template) : null);
 }
 
@@ -160,45 +170,80 @@ async function registerWorkspace(): Promise<void> {
   });
   workspaceHost = host;
   onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));
-  registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), historyRoot, selfSourceRoot);
+  registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), selfSourceRoot, async (reason, open) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    if (!win) return null;
+    try {
+      return await leaveWorkspace(win, reason, open);
+    } catch (error) {
+      dialog.showErrorBox('Could not open folder', error instanceof Error ? error.message : String(error));
+      return null;
+    }
+  });
 }
 
-/** Asks the renderer to flush pending edits and autosaves, up to `closeFlushTimeoutMs`. Once per window. */
-const flushes = new WeakMap<BrowserWindow, Promise<void>>();
-function flushRenderer(win: BrowserWindow): Promise<void> {
-  let done = flushes.get(win);
-  if (!done) {
-    done = new Promise<void>((resolve) => {
-      const finish = () => {
-        off();
-        clearTimeout(timer);
-        resolve();
-      };
-      const off = onSend('app:flushComplete', finish);
-      const timer = setTimeout(finish, behavior('closeFlushTimeoutMs'));
-      emit('app:flushBeforeClose');
+// Never accept an acknowledgement from a canceled request, even after a timeout.
+let nextRequest = 0;
+let leaving = false;
+async function confirmFlush(win: BrowserWindow, request: number, reason: LeaveReason): Promise<boolean> {
+  if (win.webContents.isCrashed()) return true;
+  let off = () => {};
+  const reply = new Promise<boolean>((resolve) => {
+    off = onSend('app:flushComplete', (id, safe) => {
+      if (id === request) resolve(safe === true);
     });
-    flushes.set(win, done);
+    emit('app:flushBeforeClose', request, reason);
+  });
+  try {
+    for (;;) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const result = await Promise.race([
+        reply,
+        new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), behavior('closeFlushTimeoutMs')); }),
+      ]);
+      clearTimeout(timer);
+      if (result !== null) return result;
+      if (win.isDestroyed()) return false;
+      const choice = await dialog.showMessageBox(win, {
+        type: 'warning',
+        message: 'Still protecting your changes',
+        detail: 'Some files have not finished saving. Wait for them or cancel and return to your notes.',
+        buttons: ['Keep waiting', 'Cancel'],
+        cancelId: 1,
+      });
+      if (choice.response !== 0) return false;
+    }
+  } finally {
+    off();
   }
-  return done;
 }
 
-/**
- * Lets the renderer flush before the window closes. Not while quitting:
- * `before-quit` has already flushed, and a close prevented during a quit
- * cancels the quit. Windows and Linux quit anyway when the last window goes;
- * macOS does not, so the app stayed running with no window (a second Cmd+Q,
- * and `npm run bench` waiting on every launch forever).
- */
+/** One transition at a time. No workspace grant changes while the old renderer is still flushing. */
+async function leaveWorkspace<T>(win: BrowserWindow, reason: LeaveReason, proceed: () => T | Promise<T>): Promise<T | null> {
+  if (leaving) return null;
+  leaving = true;
+  const request = ++nextRequest;
+  let committed = false;
+  try {
+    if (!(await confirmFlush(win, request, reason))) return null;
+    const result = await proceed();
+    committed = true;
+    return result;
+  } finally {
+    leaving = false;
+    if (!committed || reason === 'switch' || reason === 'reattach') emit('app:resume', request);
+  }
+}
+
 function flushBeforeClose(win: BrowserWindow): void {
   let flushed = false;
   win.on('close', (event) => {
-    if (flushed || isSmokeTest || quitRequested) return;
+    if (flushed || isSmokeTest || workspaceClosed) return;
     event.preventDefault();
-    void flushRenderer(win).then(() => {
+    void leaveWorkspace(win, 'close', () => {
       flushed = true;
       win.close();
-    });
+    }).catch((error: unknown) => console.error('closing window failed', error));
   });
 }
 
@@ -290,21 +335,18 @@ app.on('window-all-closed', () => {
 // @parcel/watcher subscription aborts the process from native code.
 let workspaceClosed = false;
 let quitting = false;
-/** Set by the first `before-quit`; windows then close without their own flush (`flushBeforeClose`). */
-let quitRequested = false;
 app.on('before-quit', (event) => {
-  quitRequested = true;
   if (workspaceClosed || !workspaceHost) return;
   event.preventDefault();
-  if (quitting) return;
+  if (quitting || leaving) return;
   quitting = true;
   const host = workspaceHost;
-  // Quitting (Cmd+Q, the app menu) reaches here before any window closes: flush the renderer's pending edits first, while the workspace can still take writes.
-  void Promise.all(isSmokeTest ? [] : BrowserWindow.getAllWindows().map(flushRenderer))
-    .then(() => host.close())
-    .catch((error: unknown) => console.error('closing workspace failed', error))
-    .finally(() => {
-      workspaceClosed = true;
-      app.quit();
-    });
+  const shutdown = async () => {
+    await host.close();
+    workspaceClosed = true;
+    app.quit();
+  };
+  const win = BrowserWindow.getAllWindows()[0];
+  const done = win && !isSmokeTest ? leaveWorkspace(win, 'quit', shutdown) : shutdown();
+  void done.catch((error: unknown) => console.error('closing workspace failed', error)).finally(() => { quitting = false; });
 });

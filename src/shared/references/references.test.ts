@@ -43,6 +43,19 @@ describe('reference scanners', () => {
 });
 
 describe('link paths', () => {
+  it('keeps literal hashes and percent escapes distinct from the original query and fragment', () => {
+    const target = p('Résumé (1)/Q#2 %20.md');
+    const source = p('notes/report.md');
+    for (const original of ['old.md', 'a%20b.md', '/old.md']) {
+      for (const angle of [true, false]) {
+        const rewritten = linkText(source, target, original + '?view=full#Notes', angle);
+        expect(rewritten).toContain('Q%232');
+        expect(rewritten).toMatch(/%2520\.md\?view=full#Notes$/);
+        expect(resolveLinkTarget(source, rewritten)).toBe(target);
+      }
+    }
+  });
+
   it('resolves relative, root-relative and encoded targets, and refuses to leave the workspace', () => {
     expect(resolveLinkTarget(p('notes/x.md'), './a b.md')).toBe('notes/a b.md');
     expect(resolveLinkTarget(p('notes/x.md'), '../media/my%20pic.png#frag')).toBe('media/my pic.png');
@@ -100,6 +113,7 @@ describe('rewrites', () => {
     expect(sourceType('boards/plan.canvas')).toBe('canvas');
     expect(sourceType('classes/week1.page')).toBe('canvas');
     expect(sourceType('notes/a.md')).toBe('markdown');
+    expect(sourceType('notes/a.mdx')).toBe('markdown');
     expect(sourceType('boards/sprint.kanban')).toBe('markdown');
   });
 

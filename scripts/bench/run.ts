@@ -1,30 +1,38 @@
-import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
 import { getConfig } from '../../src/shared/config';
 import { BUDGET_ROWS, type BudgetRow } from '../../src/shared/config/schema';
 import { evaluateRow } from './evaluate';
+import { generateBench } from './generate';
 import type { ProbeContext, ProbeResult } from './probe';
 import { PROBES } from './probes';
 
 /**
- * `npm run bench`: launches the built app against bench/workspace, runs every
+ * `npm run bench`: launches the built app against a fresh fixture, runs every
  * registered probe, and checks results against config/budgets.json.
  * Budgets are local gates on the reference machine (bench/README.md), not CI gates.
  */
 async function main() {
-  const workspace = join(process.cwd(), 'bench', 'workspace');
-  if (!existsSync(workspace)) {
-    console.error('bench/workspace is missing. Run `npm run bench:generate` first.');
-    process.exit(2);
-  }
   const budgets = getConfig().budgets;
   const results = new Map<BudgetRow, ProbeResult>();
 
-  for (const probe of PROBES) {
-    const { prepare } = probe;
-    if (prepare) await launched(workspace, (ctx) => prepare.call(probe, ctx));
-    results.set(probe.row, await launched(workspace, (ctx) => probe.run(ctx)));
+  // Preserve the prepared session between probes without touching the user's
+  // layout, preferences, History or the generated notes when a probe fails.
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-bench-'));
+  const profile = join(root, 'profile');
+  const workspace = join(root, 'workspace');
+  try {
+    await mkdir(profile);
+    generateBench(workspace);
+    for (const probe of PROBES) {
+      const { prepare } = probe;
+      if (prepare) await launched(workspace, profile, (ctx) => prepare.call(probe, ctx));
+      results.set(probe.row, await launched(workspace, profile, (ctx) => probe.run(ctx)));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 
   let failed = 0;
@@ -38,8 +46,8 @@ async function main() {
 }
 
 /** Launches the built app against the bench workspace, runs `step`, and closes the app. */
-async function launched<T>(workspace: string, step: (ctx: ProbeContext) => Promise<T>): Promise<T> {
-  const app = await electron.launch({ args: ['.', '--bench-workspace', workspace], env: { ...process.env, NODE_ENV: 'production' } });
+async function launched<T>(workspace: string, profile: string, step: (ctx: ProbeContext) => Promise<T>): Promise<T> {
+  const app = await electron.launch({ args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace], env: { ...process.env, NOTES_TEST_PROFILE: profile, NODE_ENV: 'production' } });
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState('domcontentloaded');

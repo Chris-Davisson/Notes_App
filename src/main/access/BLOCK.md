@@ -12,6 +12,8 @@ Granted folders and files, and workspace identity. Every path-taking IPC handler
 
 ## Notes
 
+The workspace id persists across sessions. Each opening also gets a fresh `sessionId` for buffer IPC. A failed destination check leaves the active grant in place. Reattaching keeps the temporary identity’s History on disk.
+
 Grants whole workspace roots (no single-file grants), enforces symlink and `..` containment inside the granted root, refuses dangling symlinks as free names in `new` mode, assigns stable UUID workspace ids across restarts, and supports Reattach History when a workspace folder moves on disk.
 
 ## Dependencies

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
@@ -25,6 +25,8 @@ const SearchView = lazy(() => import('../search-view/SearchView').then((m) => ({
 const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 export interface PaneViewProps {
+  empty: ReactNode;
+  draftReview: WsPath | null;
   pane: PaneNode;
   active: boolean;
   services: ViewServices;
@@ -39,6 +41,7 @@ export interface PaneViewProps {
   onPainted(tab: Tab): void;
   onRestore(path: WsPath, hash: string): void;
   onRepair(source: WsPath, raw: string, target: WsPath): void;
+  onEditDocument(path: WsPath, choice: 'copy' | 'backup'): Promise<void>;
   workspaceId: string;
   terminals: TerminalSessions;
   registry?: CommandRegistry;
@@ -60,6 +63,16 @@ export function PaneView(props: PaneViewProps) {
   const path = content?.type === 'file' ? content.path : null;
   const [readyTab, setReadyTab] = useState<string | null>(null);
   const buffer = useBuffer(buffers, path);
+  const [preparingDocument, setPreparingDocument] = useState(false);
+  const editDocument = async (choice: 'copy' | 'backup') => {
+    if (!path || preparingDocument) return;
+    setPreparingDocument(true);
+    try {
+      await props.onEditDocument(path, choice);
+    } finally {
+      setPreparingDocument(false);
+    }
+  };
   const undoRedo = useUndoRedo(tab?.id);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
   const collapsed = useSyncExternalStore(fatigue.subscribe, () => (path ? fatigue.isCollapsed(path) : false));
@@ -230,14 +243,22 @@ export function PaneView(props: PaneViewProps) {
         </button>
       </div>
       {!collapsed && bar(false)}
+      {path && waitsForPaint && buffer?.readOnlyReason === 'original' && (
+        <div className="recovery-notice" data-testid="document-protection" role="status">
+          <span><strong>Read-only preview.</strong> Saving can remove images, comments, formatting and tracked changes. A backup keeps the original file beside this one.</span>
+          <button className="app-shell__button" disabled={preparingDocument} onClick={() => void editDocument('copy')}>Edit a copy</button>
+          <button className="app-shell__link" disabled={preparingDocument} onClick={() => void editDocument('backup')}>Back up &amp; edit original</button>
+        </div>
+      )}
       <div
         className="app-shell__content"
         data-testid={active ? 'pane-ready' : 'pane'}
         data-ready={waitsForPaint ? String(readyTab === tab?.id) : 'true'}
         data-path={path ?? ''}
       >
-        {!tab && <div className="app-shell__empty">{notebookMode ? 'Pick a page from your notebook or click + Page.' : 'Pick a file from the tree.'}</div>}
-        {tab && content?.type === 'file' && (!needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
+        {!tab && props.empty}
+        {/* Pages open their own document. Mount immediately so a title rename always has an input target. */}
+        {tab && content?.type === 'file' && (content.view === 'page' || !needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
           <ViewRenderer
             key={tab.id}
             path={content.path}
@@ -251,7 +272,7 @@ export function PaneView(props: PaneViewProps) {
         )}
         {tab && content?.type === 'history' && (
           <Suspense fallback={null}>
-            <HistoryView key={content.path} path={content.path} onRestore={(entry: HistoryEntry) => props.onRestore(content.path, entry.hash)} />
+            <HistoryView key={content.path} path={content.path} reviewDraft={props.draftReview === content.path} onRestore={(entry: HistoryEntry) => props.onRestore(content.path, entry.hash)} />
           </Suspense>
         )}
         {content?.type === 'deletedFiles' && (
@@ -277,10 +298,12 @@ export function PaneView(props: PaneViewProps) {
         {tab && content?.type === 'search' && (
           <Suspense fallback={null}>
             <SearchView
+              workspaceId={props.workspaceId}
+              hasUnsaved={buffers.unsavedPaths().length > 0}
               autoFocus={props.focusTab === tab.id}
-              onOpen={(p, line) => {
-                if (line) requestReveal(p, line);
-                services.open(p);
+              onOpen={(p, snippet) => {
+                if (snippet) requestReveal(p, snippet);
+                services.open(p, snippet?.target?.kind === 'edge' ? 'board' : undefined);
               }}
             />
           </Suspense>
@@ -321,6 +344,7 @@ function useBuffer(buffers: BufferStore, path: WsPath | null): FileBuffer | unde
 }
 
 function stateLabel(buffer: FileBuffer, autoSave: boolean): string {
+  if (buffer.saveError) return 'Not saved';
   switch (buffer.state) {
     case 'dirty':
       return autoSave ? 'Saving…' : 'Unsaved';

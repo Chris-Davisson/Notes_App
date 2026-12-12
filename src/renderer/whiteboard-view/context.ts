@@ -3,6 +3,7 @@ import type { WhiteboardFiles } from '../../contracts/views';
 import type { WsPath } from '../../contracts/paths';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
 import type { WebMount } from '../../contracts/web-sandbox';
+import { behavior } from '../../shared/config';
 
 /** Board-wide services cards need. The value is stable for a board's lifetime, so it never re-renders a card. */
 export interface BoardServices {
@@ -37,26 +38,33 @@ export interface PreviewCache {
   load(path: WsPath, mtimeMs: number): Promise<Preview>;
 }
 
-export function createPreviewCache(read: (path: WsPath) => Promise<Preview>): PreviewCache {
-  const done = new Map<string, Preview>();
-  const pending = new Map<string, Promise<Preview>>();
-  const key = (path: WsPath, mtimeMs: number) => `${mtimeMs}:${path}`;
+export function createPreviewCache(read: (path: WsPath) => Promise<Preview>, capacity = behavior('detailCardBudget')): PreviewCache {
+  // Keep at most one version of a file. Old reads can finish after a newer
+  // edit, so publish only if the entry is still the current request.
+  const entries = new Map<WsPath, { mtimeMs: number; request: Promise<Preview>; value?: Preview }>();
   return {
-    get: (path, mtimeMs) => done.get(key(path, mtimeMs)),
+    get(path, mtimeMs) {
+      const entry = entries.get(path);
+      if (!entry || entry.mtimeMs !== mtimeMs) return;
+      entries.delete(path);
+      entries.set(path, entry);
+      return entry.value;
+    },
     load(path, mtimeMs) {
-      const k = key(path, mtimeMs);
-      const hit = done.get(k);
-      if (hit) return Promise.resolve(hit);
-      let p = pending.get(k);
-      if (!p) {
-        p = read(path).then((preview) => {
-          done.set(k, preview);
-          pending.delete(k);
-          return preview;
-        });
-        pending.set(k, p);
-      }
-      return p;
+      const hit = entries.get(path);
+      if (hit?.mtimeMs === mtimeMs) return hit.request;
+      const request = read(path).catch((): Preview => ({ ok: false, reason: 'Read failed' }));
+      const entry = { mtimeMs, request };
+      entries.delete(path);
+      entries.set(path, entry);
+      if (entries.size > capacity) entries.delete(entries.keys().next().value!);
+      void request.then((preview) => {
+        const current = entries.get(path);
+        if (current !== entry) return;
+        if (preview.ok) current.value = preview;
+        else entries.delete(path);
+      });
+      return request;
     },
   };
 }

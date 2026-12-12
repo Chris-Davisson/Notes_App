@@ -1,0 +1,267 @@
+/** Exercise the shipping renderer and IPC against disposable workspaces only. */
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { _electron as electron } from 'playwright';
+
+const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-desktop-'));
+const profile = join(root, 'profile');
+const alpha = join(root, 'Alpha');
+const bravo = join(root, 'Bravo');
+const board = '---\nkanban-plugin: board\n---\n\n## Backlog\n\nKeep this paragraph\n\n- [ ] Call the library #pilot\n- [ ] Print the list\n\n<!-- reminder to self -->\n\n## Doing\n\n- [ ] Train two volunteers\n';
+const column = (id, x, text) => ({ id, type: 'text', x, y: 40, width: 340, height: 145, text });
+const example = '    - [ ] an example in code\n\n- [ ] the real task';
+const letter = String.raw`{\rtf1\ansi{\colortbl;\red255\green0\blue0;}\cf1 Keep this color\par}`;
+const shapes = JSON.stringify({
+  nodes: [{ ...column('shape', 40, ''), 'x-shape': 'rect' }, column('to', 500, 'Endpoint')],
+  edges: [{ id: 'arrow', fromNode: 'shape', toNode: 'to' }],
+});
+const disk = (file) => readFile(join(alpha, file), 'utf8');
+
+async function eventually(check) {
+  const end = Date.now() + 8000;
+  for (;;) {
+    try { await check(); return; } catch (err) {
+      if (Date.now() >= end) throw err;
+      await delay(50);
+    }
+  }
+}
+
+const launch = () => electron.launch({
+  args: ['scripts/desktop/isolated.cjs', '--bench-workspace', alpha],
+  env: { ...process.env, NOTES_TEST_PROFILE: profile, NOTES_TEST_FAILURES: '1', NODE_ENV: 'production' },
+});
+
+async function regression(app) {
+  const page = await app.firstWindow();
+  const errors = [];
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', (error) => errors.push(error.message));
+  const by = (name) => page.getByTestId(name);
+  const open = (file) => page.locator('.file-tree__row[data-path="' + file + '"]').click();
+  const ready = async () => {
+    await page.locator('[data-testid="tree-ready"][data-ready="true"]').waitFor();
+    await page.waitForFunction(() => !document.body.inert);
+  };
+  const select = async (destination) => {
+    await app.evaluate(({ dialog }, path) => {
+      dialog.showOpenDialog = async () => ({ canceled: !path, filePaths: path ? [path] : [] });
+    }, destination);
+    await page.getByRole('button', { name: 'Open…', exact: true }).click();
+    if (destination) {
+      await page.getByText(destination === bravo ? 'Bravo' : 'Alpha', { exact: true }).first().waitFor();
+      await ready();
+    }
+  };
+  const history = () => page.evaluate(async () => {
+    const entries = await window.notesApi.invoke('history:list', 'Plan.md');
+    return Promise.all(entries.map(async (e) => [e.source, await window.notesApi.invoke('history:readBlob', e.hash)]));
+  });
+  const autosave = (autoSave) => page.evaluate((value) => window.notesApi.invoke('settings:set', { autoSave: value }), autoSave);
+
+  try {
+    await ready();
+    await by('start-pane').waitFor();
+    if (process.env.NOTES_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.NOTES_TEST_SCREENSHOTS, 'start.png') });
+    const picker = page.getByRole('button', { name: 'Choose what to create' });
+    await picker.click();
+    await page.getByRole('button', { name: 'Markdown note', exact: true }).waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await picker.evaluate((el) => el === document.activeElement));
+    await by('workspace-search').click();
+    await by('search-input').fill('"project plan"');
+    await page.locator('.search-view__line mark').first().waitFor();
+    assert.equal(await page.locator('.search-view__lineno').first().innerText(), '4');
+    await page.keyboard.press('Enter');
+    await page.locator('[data-testid="pane-ready"][data-path="Agenda.md"] .cm-content').waitFor();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+n' : 'Control+Alt+n');
+    await page.locator('[data-testid="pane-ready"][data-path="Untitled.md"] .cm-content').waitFor();
+    await page.keyboard.type('Quick capture');
+    await eventually(async () => assert.equal(await disk('Untitled.md'), 'Quick capture'));
+    console.log('OK  Start pane, keyboard menu, exact phrase search and quick capture');
+    const jump = async (word, selector) => {
+      await by('workspace-search').click();
+      await by('search-input').fill(word);
+      await page.locator('.search-view__line').filter({ hasText: word }).first().click();
+      const item = page.locator(selector);
+      await item.waitFor();
+      await eventually(async () => {
+        assert.ok(await item.evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          return rect.top > 0 && rect.left > 0 && rect.top < innerHeight && rect.left < innerWidth;
+        }), 'Match must be in the viewport');
+      });
+    };
+    await jump('lighthouse', '[data-node-id="distant"].is-selected');
+    await jump('shoreline', '[data-node-id="remote"].is-selected');
+    await jump('volunteers', '[data-testid="kanban-card"].is-search-match');
+    await by('workspace-search').click();
+    await page.locator('.search-view__line[aria-current="true"]').filter({ hasText: 'volunteers' }).waitFor();
+    assert.equal(await by('search-input').inputValue(), 'volunteers');
+    console.log('OK  Search centers an offscreen Page column, Canvas card and Kanban task, then returns to the selected result');
+    await open('Plan.md');
+    await autosave(false);
+    await by('manual-save-badge').waitFor();
+    const editor = page.locator('.cm-content').first();
+    await editor.click();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+    await page.keyboard.type(' + Alpha draft');
+    await by('pane-save').waitFor();
+    await select(null);
+    assert.match(await editor.innerText(), /Alpha draft/);
+    await select(bravo);
+    await by('workspace-search').click();
+    assert.equal(await by('search-input').inputValue(), '');
+    await open('Plan.md');
+    await editor.waitFor();
+    assert.equal((await editor.innerText()).trim(), 'Bravo data');
+    assert.deepEqual(await history(), [['initial', 'Bravo data']]);
+    await select(alpha);
+    await by('draft-recovery').waitFor();
+    if (process.env.NOTES_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.NOTES_TEST_SCREENSHOTS, 'recovery.png') });
+    assert.ok((await history()).some(([source, text]) => source === 'local-unsaved' && text === 'Alpha data + Alpha draft'));
+    assert.equal(await disk('Plan.md'), 'Alpha data');
+    assert.equal(await readFile(join(bravo, 'Plan.md'), 'utf8'), 'Bravo data');
+    await by('draft-recovery').getByText('Dismiss').click();
+    console.log('OK  Canceled picker, manual draft recovery and same-name workspace isolation');
+
+    await open('Plan.md');
+    await editor.click();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+    await page.keyboard.type(' + local');
+    await writeFile(join(alpha, 'Plan.md'), 'Remote change');
+    await by('conflict-bar').getByText('Accept Disk').click();
+    await eventually(async () => assert.equal((await editor.innerText()).trim(), 'Remote change'));
+    assert.ok((await history()).some(([source, text]) => source === 'local-unsaved' && text === 'Alpha data + local'));
+    await autosave(true);
+    console.log('OK  External edit keeps local text in History and loads the chosen disk version');
+
+    await open('Failure.md');
+    await writeFile(join(profile, 'deny-save'), '');
+    await editor.click();
+    await page.keyboard.type('Keep this');
+    const failure = by('save-error');
+    await failure.waitFor();
+    assert.equal(await disk('Failure.md'), '');
+    const workspace = await page.evaluate(() => window.notesApi.invoke('access:getWorkspace'));
+    const blobs = join(profile, 'history', workspace.id, 'blobs');
+    await rename(blobs, blobs + '.offline');
+    try {
+      await page.evaluate(() => window.notesApi.invoke('access:openWorkspaceDialog'));
+      await page.waitForFunction(() => !document.body.inert);
+      assert.equal((await page.evaluate(() => window.notesApi.invoke('access:getWorkspace'))).sessionId, workspace.sessionId);
+      assert.match(await editor.innerText(), /Keep this/);
+      await page.getByText(/Your workspace is still open/).waitFor();
+    } finally {
+      await rename(blobs + '.offline', blobs);
+      await rm(join(profile, 'deny-save'));
+    }
+    await failure.getByText('Save a copy').click();
+    await eventually(async () => assert.equal(await disk('Failure copy.md'), 'Keep this'));
+    await failure.getByText('Retry').click();
+    await failure.waitFor({ state: 'hidden' });
+    await eventually(async () => assert.equal(await disk('Failure.md'), 'Keep this'));
+    console.log('OK  Failed save and unavailable History block switching, Save a copy and Retry recover the edit');
+
+    await open('Launch.kanban');
+    await by('kanban-card-check').first().click();
+    await eventually(async () => assert.equal(await disk('Launch.kanban'), board.replace('[ ]', '[x]')));
+    console.log('OK  Kanban toggle preserves surrounding Markdown exactly');
+
+    await open('Examples.page');
+    await page.locator('.nb-text input[type=checkbox]').first().click();
+    await eventually(async () => assert.equal(JSON.parse(await disk('Examples.page')).nodes[0].text, example.replace('[ ] the real', '[x] the real')));
+    await open('Shapes.page');
+    await by('page-column-text').first().click({ position: { x: 10, y: 7 } });
+    await by('notebook-page-sheet').click({ position: { x: 12, y: 12 } });
+    await open('Plan.md');
+    await editor.waitFor();
+    console.log('OK  Page task selection skips indented code');
+
+    await open('Letter.rtf');
+    const protection = by('document-protection');
+    await protection.waitFor();
+    await page.locator('[data-testid="rich-editor"][contenteditable="false"]').waitFor();
+    await protection.getByText('Edit a copy').click();
+    await page.locator('[data-path="Letter copy.rtf"][data-testid="pane-ready"]').waitFor();
+    await page.locator('[data-testid="rich-editor"][contenteditable="true"]').waitFor();
+    assert.equal(await disk('Letter.rtf'), letter);
+    await open('Letter.rtf');
+    await protection.getByText('Back up & edit original').click();
+    const rich = page.locator('[data-testid="rich-editor"][contenteditable="true"]');
+    await rich.click();
+    await page.keyboard.type('Revised');
+    await eventually(async () => assert.match(await disk('Letter.rtf'), /Revised/));
+    assert.equal(await disk('Letter original.rtf'), letter);
+    console.log('OK  Native document preview, edit a copy and verified original-byte backup');
+
+    await by('shell-mode-toggle').click();
+    await by('binder-sidebar').waitFor();
+    for (let i = 1; i <= 5; i++) {
+      const title = 'Handover ' + i;
+      await by('binder-add-page').click();
+      await by('notebook-page-title-input').fill(title);
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('First line ' + i);
+      await eventually(async () => assert.equal(JSON.parse(await disk(title + '.page')).nodes[0]?.text, 'First line ' + i));
+    }
+    assert.equal(await disk('Shapes.page'), shapes);
+    console.log('OK  Blank shape and edge preserved, typing immediately after rename saved');
+    await by('binder-add-page').click();
+    await by('notebook-page-title-input').fill('Slow rename');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('First line during a slow rename');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+w');
+    await eventually(async () => assert.equal(JSON.parse(await disk('Slow rename.page')).nodes[0]?.text, 'First line during a slow rename'));
+    console.log('OK  Closing a tab while renaming waits for the first line');
+    await by('shell-mode-toggle').click();
+    await open('Plan.md');
+    await autosave(false);
+    await by('manual-save-badge').waitFor();
+    await editor.click();
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+    await page.keyboard.type(' before quit');
+    await by('pane-save').waitFor();
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    if (!page.isClosed()) console.error((await page.locator('body').innerText()).slice(0, 900));
+    console.error(errors);
+    throw error;
+  }
+}
+
+let app;
+try {
+  await Promise.all([alpha, bravo, profile].map((path) => mkdir(path)));
+  await writeFile(join(alpha, 'Plan.md'), 'Alpha data');
+  await writeFile(join(alpha, 'Failure.md'), '');
+  await writeFile(join(alpha, 'Agenda.md'), 'project\nplan\nproject\nA project plan for the team');
+  await writeFile(join(bravo, 'Plan.md'), 'Bravo data');
+  await writeFile(join(alpha, 'Launch.kanban'), board);
+  await writeFile(join(alpha, 'Examples.page'), JSON.stringify({ nodes: [column('example', 40, example)], edges: [] }));
+  await writeFile(join(alpha, 'Shapes.page'), shapes);
+  await writeFile(join(alpha, 'Letter.rtf'), letter);
+  await writeFile(join(alpha, 'Long.page'), JSON.stringify({ nodes: [column('start', 40, 'One\nTwo'), { ...column('distant', 60, 'The lighthouse'), y: 2800 }], edges: [] }));
+  await writeFile(join(alpha, 'Map.canvas'), JSON.stringify({ nodes: [column('near', 40, 'Beach'), column('remote', 6100, 'The shoreline')], edges: [] }));
+  app = await launch();
+  await regression(app);
+  await app.close();
+  app = await launch();
+  const reopened = await app.firstWindow();
+  await reopened.getByTestId('draft-recovery').waitFor({ timeout: 8000 });
+  assert.equal(await disk('Plan.md'), 'Remote change');
+  const recovered = await reopened.evaluate(async () => {
+    const entries = await window.notesApi.invoke('history:list', 'Plan.md');
+    return window.notesApi.invoke('history:readBlob', entries.find((entry) => entry.source === 'local-unsaved').hash);
+  });
+  assert.equal(recovered, 'Remote change before quit');
+  await reopened.getByRole('button', { name: 'Review draft' }).click();
+  await reopened.locator('[data-testid="history-entry"][data-source="local-unsaved"].is-selected').waitFor({ timeout: 8000 });
+  console.log('OK  Quit, restart and review the latest unsaved draft');
+} finally {
+  await app?.close();
+  await rm(root, { recursive: true, force: true });
+}

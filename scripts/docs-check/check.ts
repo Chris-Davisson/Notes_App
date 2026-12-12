@@ -128,6 +128,8 @@ export function checkDocs(root: string): Finding[] {
           for (const m of text.matchAll(/`([^`\s]+)`|\]\(([^)\s#]+)(?:#[^)]*)?\)/g)) {
             const p = (m[1] ?? m[2]!).split('#')[0]!;
             const linked = m[2] !== undefined;
+            // Generated outputs can be mentioned on a clean checkout. Links must still resolve.
+            if (!linked && (p === 'src/renderer/generated/tokens.css' || /^bench\/workspace\/?$/.test(p))) continue;
             if (!p || /[*<>…]|\.\.\.|^https?:|^mailto:|\{|\}/.test(p)) continue;
             const docRef = /^\.\.?\/\S*\.md$/.test(p);
             if (!linked && !docRef && !REPO_ROOTS.some((r) => p.startsWith(r))) continue;

@@ -15,7 +15,23 @@ function fakeApi(files: Record<string, string>) {
   const disk = new Map(Object.entries(files).map(([k, v]) => [k, { text: v, mtimeMs: clock++ }]));
   let externalListener: ((changes: FileChange[]) => void) | null = null;
   const writes: string[] = [];
+  // Let a test type, close, or reopen once IPC has picked up its arguments.
+  let pause: { channel: 'fs:readText' | 'fs:writeText'; started(): void; wait: Promise<void> } | undefined;
+  function pauseNext(channel: 'fs:readText' | 'fs:writeText') {
+    let started!: () => void;
+    let resume!: () => void;
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const wait = new Promise<void>((resolve) => { resume = resolve; });
+    pause = { channel, started, wait };
+    return { entered, resume };
+  }
   const invoke = vi.fn(async <C extends InvokeChannel>(channel: C, ...args: InvokeArgs<C>): Promise<InvokeResult<C>> => {
+    if (pause?.channel === channel) {
+      const { started, wait } = pause;
+      pause = undefined;
+      started();
+      await wait;
+    }
     if (channel === 'fs:readText') {
       const path = args[0] as WsPath;
       const f = disk.get(path);
@@ -42,7 +58,7 @@ function fakeApi(files: Record<string, string>) {
     disk.set(path, { text, mtimeMs });
     externalListener?.([{ type: 'update', stat: { path: p(path), kind: 'file', size: text.length, mtimeMs } }]);
   };
-  return { api: { invoke, on } as never, disk, writes, agentWrites };
+  return { api: { invoke, on } as never, invoke, disk, writes, agentWrites, pauseNext };
 }
 
 let events: BufferEvent[];
@@ -58,6 +74,7 @@ function setup(files: Record<string, string>, beforeConflict?: Snapshot, beforeD
   const fake = fakeApi(files);
   const store = createBufferStore({
     api: fake.api,
+    sessionId: 'workspace-a',
     autosaveDebounceMs: DEBOUNCE,
     caseInsensitive: false,
     ...(beforeConflict ? { beforeConflict } : {}),
@@ -319,5 +336,208 @@ describe('buffer-store', () => {
       expect(writes).toEqual([]);
       expect(discarded).toEqual(['draft']);
     });
+  });
+});
+
+describe('protecting drafts during close and workspace switches', () => {
+  const path = p('a.md');
+
+  it('retains a denied last autosave, backs up the draft, and clears its error on retry', async () => {
+    const backup = vi.fn<Snapshot>().mockResolvedValue(undefined);
+    const { store, invoke, disk } = setup({ [path]: 'original' }, undefined, backup);
+    await store.hold(path);
+    store.edit(path, 'mine', 'user');
+    invoke.mockResolvedValueOnce({ ok: false, reason: 'denied', message: 'Permission denied' });
+    await store.release(path);
+    expect(store.get(path)).toMatchObject({ text: 'mine', state: 'dirty', saveError: 'Permission denied' });
+    expect(backup).toHaveBeenCalledWith(expect.objectContaining({ text: 'mine' }));
+    expect(disk.get(path)?.text).toBe('original');
+    expect(events.some((event) => event.type === 'closed')).toBe(false);
+    expect((await store.hold(path)).text).toBe('mine');
+    await store.save(path);
+    expect(store.get(path)?.saveError).toBeUndefined();
+    expect(disk.get(path)?.text).toBe('mine');
+  });
+
+  it('treats rejected writes and failed backups as unresolved and allows retry', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const backup = vi.fn<Snapshot>().mockRejectedValueOnce(new Error('History full')).mockResolvedValue(undefined);
+    const { store, invoke } = setup({ [path]: 'original' }, undefined, backup);
+    await store.open(path);
+    store.edit(path, 'mine', 'user');
+    invoke.mockRejectedValueOnce(new Error('Disk full'));
+    expect(await store.prepareToLeave()).toBe(false);
+    expect(store.get(path)).toMatchObject({ text: 'mine', state: 'dirty', saveError: 'History full' });
+    store.edit(path, 'latest', 'user');
+    invoke.mockRejectedValueOnce(new Error('Disk full'));
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(backup).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'latest' }));
+    expect(store.get(path)).toMatchObject({ state: 'dirty', saveError: 'Disk full' });
+    log.mockRestore();
+  });
+
+  it.each([true, false])('backs up typing after the conflict was first reported (autoSave=%s)', async (autoSave) => {
+    const backup = vi.fn<Snapshot>().mockResolvedValue(undefined);
+    const { store, agentWrites, writes } = setup({ [path]: 'original' }, backup, backup);
+    store.setAutoSave(autoSave);
+    await store.open(path);
+    store.edit(path, 'mine', 'user');
+    agentWrites(path, 'external');
+    await flush();
+    store.edit(path, 'newer draft', 'user');
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(backup.mock.calls.map(([b]) => b.text)).toEqual(['mine', 'newer draft']);
+    expect(writes).toEqual([]);
+    expect(store.get(path)?.state).toBe('conflict');
+  });
+
+  it('does not acknowledge a draft changed while a manual backup was running', async () => {
+    const { store, writes } = setup({ [path]: 'original' }, undefined, async (b) => {
+      if (b.text === 'draft') store.edit(path, 'newer', 'user');
+    });
+    store.setAutoSave(false);
+    await store.open(path);
+    store.edit(path, 'draft', 'user');
+    expect(await store.prepareToLeave()).toBe(false);
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(writes).toEqual([]);
+  });
+
+  it('keeps the draft when Revert or Accept Disk cannot record its backup', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { store, agentWrites } = setup({ [path]: 'original' }, undefined, async () => {
+      throw new Error('History full');
+    });
+    store.setAutoSave(false);
+    await store.open(path);
+    store.edit(path, 'mine', 'user');
+    await store.revert(path);
+    expect(store.get(path)).toMatchObject({ state: 'dirty', text: 'mine', saveError: 'History full' });
+    agentWrites(path, 'external');
+    await store.resolveConflict(path, 'acceptDisk');
+    expect(store.get(path)).toMatchObject({ state: 'conflict', text: 'mine', saveError: 'History full' });
+    log.mockRestore();
+  });
+
+  it('waits for pending editor changes and refuses to leave after a failed or incomplete flush', async () => {
+    const { store, disk } = setup({ [path]: 'original' });
+    await store.open(path);
+    let pending = true;
+    const flushEdits = vi.fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error('Editor unavailable'))
+      .mockResolvedValueOnce(undefined)
+      .mockImplementation(async () => {
+        store.edit(path, 'serialized', 'user');
+        pending = false;
+      });
+    store.addFlusher(path, { pending: () => pending, flush: flushEdits });
+    expect(store.unsavedPaths()).toContain(path);
+    expect(await store.prepareToLeave()).toBe(false);
+    expect(store.get(path)?.saveError).toBe('Editor unavailable');
+    expect(await store.prepareToLeave()).toBe(false);
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(disk.get(path)?.text).toBe('serialized');
+    expect(store.get(path)?.saveError).toBeUndefined();
+  });
+
+  it('allows a held editor conversion backed up by its flusher without normalizing the file', async () => {
+    const { store, writes } = setup({ [path]: 'original' });
+    await store.open(path);
+    const record = vi.fn(async () => {});
+    store.addFlusher(path, { pending: () => true, hasUnstoredEdits: () => false, flush: record });
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(writes).toEqual([]);
+  });
+
+  it('scopes reads and writes to their session and cancels late autosaves and unmount work after retirement', async () => {
+    const { store, invoke, writes, agentWrites } = setup({ [path]: 'original' });
+    await store.hold(path);
+    store.edit(path, 'mine', 'user');
+    expect(await store.prepareToLeave()).toBe(true);
+    expect(invoke).toHaveBeenCalledWith('fs:readText', path, 'workspace-a');
+    expect(invoke).toHaveBeenCalledWith('fs:writeText', expect.objectContaining({ text: 'mine' }), 'workspace-a');
+    store.edit(path, 'late', 'user');
+    store.retire();
+    agentWrites(path, 'other workspace');
+    await store.release(path);
+    await flush();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(writes).toEqual(['mine']);
+    expect(store.get(path)).toBeUndefined();
+  });
+});
+
+describe('edits during disk operations', () => {
+  const path = p('a.md');
+
+  it('keeps typing that arrives while a clean reload is reading the file', async () => {
+    const backup = vi.fn<Snapshot>().mockResolvedValue(undefined);
+    const { store, agentWrites, pauseNext } = setup({ [path]: 'original' }, backup);
+    await store.open(path);
+    const read = pauseNext('fs:readText');
+    agentWrites(path, 'external');
+    await read.entered;
+    store.edit(path, 'typed during read', 'user');
+    read.resume();
+    await flush();
+    expect(store.get(path)).toMatchObject({ state: 'conflict', text: 'typed during read' });
+    expect(backup).toHaveBeenCalledWith(expect.objectContaining({ text: 'typed during read' }));
+  });
+
+  it('only marks text submitted by Keep Mine as written', async () => {
+    const { store, agentWrites, pauseNext, disk } = setup({ [path]: 'original' });
+    store.setAutoSave(false);
+    await store.open(path);
+    store.edit(path, 'mine', 'user');
+    agentWrites(path, 'external');
+    const write = pauseNext('fs:writeText');
+    const resolving = store.resolveConflict(path, 'keepMine');
+    await write.entered;
+    store.edit(path, 'new typing', 'user');
+    write.resume();
+    await resolving;
+    expect(store.get(path)).toMatchObject({ state: 'dirty', text: 'new typing', diskText: 'mine' });
+    expect(disk.get(path)?.text).toBe('mine');
+  });
+
+  it('rechecks the revision before accepting a disk version', async () => {
+    const { store, agentWrites, pauseNext } = setup({ [path]: 'original' });
+    await store.open(path);
+    store.edit(path, 'mine', 'user');
+    agentWrites(path, 'external');
+    const read = pauseNext('fs:readText');
+    const resolving = store.resolveConflict(path, 'acceptDisk');
+    await read.entered;
+    store.edit(path, 'new typing', 'user');
+    read.resume();
+    await resolving;
+    expect(store.get(path)).toMatchObject({ state: 'conflict', text: 'new typing' });
+  });
+
+  it('does not remove a buffer held again during the last release', async () => {
+    const { store, pauseNext } = setup({ [path]: 'original' });
+    await store.hold(path);
+    store.edit(path, 'mine', 'user');
+    const write = pauseNext('fs:writeText');
+    const closing = store.release(path);
+    await write.entered;
+    await store.hold(path);
+    write.resume();
+    await closing;
+    expect(store.get(path)).toMatchObject({ state: 'clean', text: 'mine' });
+    await store.release(path);
+    expect(store.get(path)).toBeUndefined();
+  });
+
+  it('releases a file even if the tab disappeared during its initial read', async () => {
+    const { store, pauseNext } = setup({ [path]: 'original' });
+    const read = pauseNext('fs:readText');
+    const opening = store.hold(path);
+    await read.entered;
+    const closing = store.release(path);
+    read.resume();
+    await Promise.all([opening, closing]);
+    expect(store.get(path)).toBeUndefined();
   });
 });

@@ -55,6 +55,7 @@ export const INVOKE_CHANNELS = {
   'fs:inspectSqlite': true,
   'fs:querySqlite': true,
   'fs:writeText': true,
+  'fs:backUpDocument': true,
   'fs:createFile': true,
   'fs:createFolder': true,
   'fs:copy': true,
@@ -93,6 +94,7 @@ export const INVOKE_CHANNELS = {
 
 export const EVENT_CHANNELS = {
   'app:flushBeforeClose': true,
+  'app:resume': true,
   'app:formatAction': true,
   'access:workspaceChanged': true,
   'scanner:progress': true,

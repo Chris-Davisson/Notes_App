@@ -200,7 +200,7 @@ export type SourceType = 'markdown' | 'canvas' | 'html' | null;
 /** Which scanner reads a file, by extension. */
 export function sourceType(path: string): SourceType {
   const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
-  if (ext === 'md' || ext === 'markdown' || ext === 'kanban') return 'markdown';
+  if (ext === 'md' || ext === 'markdown' || ext === 'mdx' || ext === 'kanban') return 'markdown';
   if (ext === 'canvas' || ext === 'page') return 'canvas';
   if (ext === 'html' || ext === 'htm') return 'html';
   return null;

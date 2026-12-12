@@ -28,7 +28,12 @@ export function words(text: string): string[] {
 export function termCounts(text: string): { counts: Map<string, number>; length: number } {
   const counts = new Map<string, number>();
   let length = 0;
-  for (const w of fold(text).match(WORD) ?? []) {
+  // Consume one token at a time. Materializing every occurrence in a large
+  // file creates a second, much larger working set during the initial scan.
+  const folded = fold(text);
+  const token = new RegExp(WORD);
+  for (let match = token.exec(folded); match; match = token.exec(folded)) {
+    const w = match[0];
     if (w.length > MAX_TERM_LENGTH) continue;
     counts.set(w, (counts.get(w) ?? 0) + 1);
     length++;

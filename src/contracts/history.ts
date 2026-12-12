@@ -23,7 +23,7 @@ export interface HistoryInvoke {
   'history:readBlob': { args: [hash: string]; result: string | null };
   'history:listDeleted': { args: []; result: DeletedFile[] };
   /** Renderer hands over an unsaved buffer the moment a conflict is detected. */
-  'history:recordLocalUnsaved': { args: [path: WsPath, text: string]; result: HistoryEntry };
+  'history:recordLocalUnsaved': { args: [path: WsPath, text: string, sessionId: string]; result: HistoryEntry };
 }
 
 export interface HistoryEvents {

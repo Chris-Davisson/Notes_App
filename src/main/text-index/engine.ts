@@ -1,3 +1,4 @@
+import { detach } from '../../shared/references/scan';
 import { termCounts, words, type ParsedQuery, fold } from './query';
 
 /**
@@ -65,8 +66,10 @@ export class SearchIndex {
       let t = this.termIds.get(term);
       if (t === undefined) {
         t = this.termText.length;
-        this.termIds.set(term, t);
-        this.termText.push(term);
+        // A retained token must not pin an entire folded note in the worker.
+        const word = detach(term);
+        this.termIds.set(word, t);
+        this.termText.push(word);
         this.postingDocs.push([]);
         this.postingCounts.push([]);
         this.sortedTerms = null;
@@ -165,7 +168,8 @@ export class SearchIndex {
 
   /** Term ids starting with `prefix`, the most common first. */
   private expand(prefix: string): number[] {
-    if (!this.sortedTerms) this.sortedTerms = this.termText.filter((_t, i) => this.postingDocs[i]!.length > 0).sort();
+    // Terms can become live again without a new id. Filter inactive ids at lookup.
+    if (!this.sortedTerms) this.sortedTerms = this.termText.slice().sort();
     const sorted = this.sortedTerms;
     let lo = 0;
     let hi = sorted.length;
@@ -179,7 +183,8 @@ export class SearchIndex {
       const t = this.termIds.get(sorted[i]!)!;
       if (this.postingDocs[t]!.length) ids.push(t);
     }
-    return ids.sort((a, b) => this.postingDocs[b]!.length - this.postingDocs[a]!.length).slice(0, MAX_PREFIX_TERMS);
+    const exact = this.termIds.get(prefix);
+    return ids.sort((a, b) => Number(b === exact) - Number(a === exact) || this.postingDocs[b]!.length - this.postingDocs[a]!.length).slice(0, MAX_PREFIX_TERMS);
   }
 
   /** Every (term, path, count) the index holds, sorted: two indexes over the same files compare equal (the drift test). */

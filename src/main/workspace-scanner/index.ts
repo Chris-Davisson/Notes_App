@@ -114,14 +114,16 @@ export class Scanner implements WorkspaceScanner {
   async reconcile(): Promise<FileChange[]> {
     // Walk into a separate map: `list()` must keep returning the full workspace meanwhile.
     const fresh = new Map<WsPathKey, FileStat>();
+    const before = new Map(this.entries);
     await this.walk(fresh);
     const changes: FileChange[] = [];
     for (const [key, stat] of fresh) {
-      const old = this.entries.get(key);
+      const old = before.get(key);
+      if (old !== this.entries.get(key)) continue; // A live change supersedes the walk.
       if (!old) changes.push({ type: 'create', stat });
       else if (old.mtimeMs !== stat.mtimeMs || old.size !== stat.size) changes.push({ type: 'update', stat });
     }
-    for (const [key, stat] of this.entries) if (!fresh.has(key)) changes.push({ type: 'delete', path: stat.path });
+    for (const [key, stat] of before) if (this.entries.get(key) === stat && !fresh.has(key)) changes.push({ type: 'delete', path: stat.path });
     this.apply(changes);
     return changes;
   }

@@ -69,14 +69,15 @@ export type FormatAction =
   | 'quote';
 
 export interface AppEvents {
-  /** Main asks the renderer to flush pending autosaves before the window closes. */
-  'app:flushBeforeClose': [];
+  /** Freeze input until main completes or cancels this specific transition. */
+  'app:flushBeforeClose': [requestId: number, reason: LeaveReason];
+  'app:resume': [requestId: number];
   /** Native text context menu formatting command dispatched to the currently focused editor. */
   'app:formatAction': [action: FormatAction];
 }
 
 export interface AppSends {
-  'app:flushComplete': [];
+  'app:flushComplete': [requestId: number, safe: boolean];
   /**
    * The workspace's tree and restored pane have painted. Main holds the
    * open-time background pass (scanner contents, history index) until then,
@@ -84,3 +85,5 @@ export interface AppSends {
    */
   'app:workspaceShown': [workspaceId: string];
 }
+
+export type LeaveReason = 'switch' | 'reattach' | 'reload' | 'close' | 'quit';

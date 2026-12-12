@@ -881,3 +881,20 @@
   border-bottom: var(--size-hairline) solid var(--color-border);
   flex-shrink: 0;
 }
+
+.kb-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.kb-notice .kb-textarea {
+  flex: 1 1 var(--size-kanban-input);
+}
+
+.kb-card.is-search-match,
+.kb-archive__item.is-search-match {
+  outline: var(--size-edge-width) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-edge-width));
+}

@@ -55,6 +55,7 @@ import { boundsOf, containsCenter, containsPoint, fitViewport, intersects, neare
 import { extractInlineWebPage } from './inline-web';
 import { LocateDialog } from './LocateDialog';
 import { noteName } from './note-name';
+import { onReveal } from '../view-renderers/reveal';
 import { pdfCardFit, type PageSize } from './pdf-fit';
 import { SHAPE_KEY, SHAPES, type ShapeSpec } from './shapes';
 
@@ -285,6 +286,23 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
     [data.nodes, overrides],
   );
   const nodeMap = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  useEffect(() => {
+    if (!size?.width || !size.height) return;
+    return onReveal(props.path, (_, { target }) => {
+      if (!target) return;
+      const edge = target.kind === 'edge' ? dataRef.current.edges.find((e) => e.id === target.id) : null;
+      const ids = edge ? [edge.fromNode, edge.toNode] : target.kind === 'node' ? [target.id] : [];
+      const bounds = boundsOf(dataRef.current.nodes.filter((node) => ids.includes(node.id)), config.groupPadding);
+      if (!bounds) {
+        setNotice('The matching item is no longer on this board.');
+        return;
+      }
+      setSelected(edge ? EMPTY_SET : new Set(ids));
+      setSelectedEdge(edge?.id ?? null);
+      applyViewport(fitViewport(bounds, size, config.minZoom, 1));
+    });
+  }, [props.path, size, applyViewport, config]);
 
   useEffect(() => {
     const ids = new Set(data.nodes.map((n) => n.id));
@@ -1200,7 +1218,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
-        <div className="wb-world" style={{ transform: `translate3d(${vp.x}px, ${vp.y}px, 0) scale(${vp.zoom})` }}>
+        <div className="wb-world" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` }}>
           <div className="wb-groups">{groupElements}</div>
           {view && (
             <ConnectorLayer

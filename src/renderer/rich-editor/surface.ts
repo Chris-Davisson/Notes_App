@@ -35,6 +35,8 @@ export interface SurfaceOptions {
   ctx: RichContext;
   saveDebounceMs: number;
   autoFocus: boolean;
+  /** Preview a native document until the user chooses how to edit it. */
+  readOnly?: boolean;
   /** A save produced new text. */
   onText(text: string): void;
   /** A whole-file save is waiting for the user, or no longer is. */
@@ -152,17 +154,17 @@ export class RichSurface {
     }
     const first = !this.gated;
     this.gated = true;
-    this.view?.setProps({ editable: () => true });
+    this.view?.setProps({ editable: () => !this.o.readOnly });
     this.o.onStateChange?.();
     // Focus waits for the gate: a read-only editor cannot take the caret (`enterCardRich` counts until it has it).
-    if (first && this.o.autoFocus) this.view?.focus();
+    if (first && this.o.autoFocus && !this.o.readOnly) this.view?.focus();
   }
 
   private plugins(): Plugin[] {
     const schema = schemaFor(this.o.kind);
     const guard = new Plugin({
       // While new text is being applied, local edits would be overwritten by it: hold them off.
-      filterTransaction: (tr) => !this.syncing || !tr.docChanged || tr.getMeta(SYNC) === true,
+      filterTransaction: (tr) => (!this.syncing && !this.o.readOnly) || !tr.docChanged || tr.getMeta(SYNC) === true,
     });
     if (this.o.kind === 'txt') return [guard, history(), ...textKeymaps()];
     return [guard, wikiInput(this.o.ctx), markdownInputRules(schema), ...markdownKeymaps(schema), history(), dropCursor(), gapCursor()];
@@ -177,7 +179,7 @@ export class RichSurface {
     const ctx = this.o.ctx;
     this.view = new EditorView(this.o.host, {
       state: EditorState.create({ doc: withCaretRoom(doc), plugins: this.plugins() }),
-      editable: () => this.gated,
+      editable: () => this.gated && !this.o.readOnly,
       nodeViews: this.o.kind === 'md' ? nodeViews(ctx) : {},
       attributes: { class: `rich-doc rich-doc--${this.o.kind}`, spellcheck: 'true', 'data-testid': 'rich-editor' },
       dispatchTransaction: (tr) => this.dispatch(tr),

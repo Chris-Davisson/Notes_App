@@ -12,6 +12,8 @@ Fast directory listing followed by a single startup read of every text file, str
 
 ## Notes
 
+The reconciliation walk compares against the entry map at its start and skips paths updated by the live watcher or write path while the walk was in progress.
+
 Listing (stat only) finishes first and resolves `listed`, which `scanner:getEntries` waits on. File contents are read only when consumers are registered; `history`, `reference-index`, and `text-index` all share one startup pass so every text file is read once. The content pass waits for `contentAfter` (`app:workspaceShown`) and reads four files at a time. Symlinks are not followed.
 
 ## Dependencies

@@ -1,5 +1,4 @@
 import { BrowserWindow, clipboard, dialog, shell } from 'electron';
-import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { WorkspaceInfo } from '../contracts/access';
 import type { WsPath } from '../contracts/paths';
@@ -19,7 +18,7 @@ import { createTextIndex, type TextIndex, type TextIndexChannel } from './text-i
 import { buildBundle } from './context-bundler';
 import { boardNeighbours } from './reference-index/boards';
 import { synthesizeArchitectureCanvas } from './self-host';
-import { createWatcher, type WatcherHandle } from './watcher';
+import { createSelfChanges, createWatcher, type WatcherHandle } from './watcher';
 import { Scanner } from './workspace-scanner';
 import { createWritePath, type WritePath } from './write-path';
 
@@ -46,7 +45,7 @@ interface Session {
 export interface WorkspaceHost {
   open(folder: string): Promise<WorkspaceInfo>;
   close(): Promise<void>;
-  /** The open session's history, for tests and the reattach clean-up. */
+  /** The open session's history, for tests. */
   readonly history: History | null;
   /** `app:workspaceShown`: the renderer painted this workspace, so the background pass may start. */
   startBackground(workspaceId: string): void;
@@ -87,9 +86,15 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
 
   const open = async (folder: string) => {
     performance.mark('workspace:open');
-    await close();
-    const info = await access.open(folder);
+    const info = await access.open(folder, close);
     const root = access.root!;
+    // A deferred operation must never resolve a path against a subsequent grant.
+    const grant = {
+      async resolve(path: WsPath, mode?: 'existing' | 'new') {
+        if (access.workspace?.sessionId !== info.sessionId) throw new Error('Workspace session has ended');
+        return access.resolve(path, mode);
+      },
+    };
     const ignoreGlobs = behavior('watcherIgnoreGlobs');
     const textSizeLimitBytes = behavior('textSizeLimitBytes');
     let startBackground = () => {};
@@ -102,10 +107,10 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       contentAfter: background,
       onProgress: (progress) => emit('scanner:progress', progress),
     });
-    let live: WatcherHandle | null = null;
+    const selfChanges = createSelfChanges(caseInsensitive);
     const history = createHistory({
       dir: join(hostOptions.historyRoot, info.id),
-      access,
+      access: grant,
       caseInsensitive,
       ignored: createIgnoreMatcher(ignoreGlobs),
       textSizeLimitBytes,
@@ -120,7 +125,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     scanner.register(history.consumer);
     let ops: OperationStack | null = null;
     const refs = createReferenceIndex({
-      access,
+      access: grant,
       caseInsensitive,
       textSizeLimitBytes,
       largeFileHashEdgeBytes: behavior('largeFileHashEdgeBytes'),
@@ -152,10 +157,9 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       },
     };
     const writePath = createWritePath({
-      access,
+      access: grant,
       hooks,
-      // Before the watcher is live there are no events to suppress.
-      watcher: { expectSelfChange: (change) => live?.expectSelfChange(change) },
+      watcher: selfChanges,
       trash: (absolute) => shell.trashItem(absolute),
       textSizeLimitBytes,
       renameRetryCount: behavior('renameRetryCount'),
@@ -168,7 +172,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         hostOptions.onFilesChanged?.(changes);
       },
     });
-    ops = createOperationStack({ writePath, history, access, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
+    ops = createOperationStack({ writePath, history, access: grant, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
     const scan = scanner.start();
     void scanner.listed.then(() => performance.mark('workspace:listed'));
     scan.catch((error: unknown) => console.error('workspace-scanner failed', error));
@@ -178,14 +182,13 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     // is a full walk, so it is part of the background pass, after the first paint.
     let reconciled: () => void = () => {};
     const reconcileDone = new Promise<void>((resolve) => (reconciled = resolve));
-    const watcher = scanner.listed.then(() => createWatcher({ root, caseInsensitive, ignoreGlobs })).then(
+    const watcher = scanner.listed.then(() => createWatcher({ root, caseInsensitive, ignoreGlobs, selfChanges })).then(
       async (handle) => {
         if (session?.scanner !== scanner) {
           reconciled();
           await handle.close();
           return null;
         }
-        live = handle;
         performance.mark('watcher:live');
         handle.onExternalChanges((changes) => {
           scanner.apply(changes);
@@ -197,7 +200,9 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         });
         void background
           .then(() => (session?.scanner === scanner ? scanner.reconcile() : []))
-          .then((missed) => {
+          .then((changes) => {
+            if (session?.scanner !== scanner) return;
+            const missed = changes.filter((c) => !selfChanges.isSelf(c));
             performance.mark('workspace:reconciled');
             if (missed.length) {
               emit('watcher:externalChanges', missed);
@@ -226,8 +231,9 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return info;
   };
 
-  const current = (): Session => {
+  const current = (sessionId?: string): Session => {
     if (!session) throw new Error('No workspace is open');
+    if (sessionId !== undefined && sessionId !== access.workspace?.sessionId) throw new Error('Workspace session has ended');
     return session;
   };
 
@@ -236,8 +242,8 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     await s.scanner.listed;
     return s.scanner.list();
   });
-  handle('fs:readText', async (path) => {
-    const s = current();
+  handle('fs:readText', async (path, sessionId) => {
+    const s = current(sessionId);
     const result = await s.writePath.readText(path);
     // A buffer that reads may have reloaded: its next unsaved snapshot starts a new version.
     s.history.noteRead(path);
@@ -261,7 +267,8 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     }
     return s.writePath.createFile(targetPath, text);
   });
-  handle('fs:writeText', (request) => current().writePath.writeText(request));
+  handle('fs:writeText', (request, sessionId) => current(sessionId ?? '').writePath.writeText(request));
+  handle('fs:backUpDocument', (path, backup, mtime, sessionId) => current(sessionId ?? '').writePath.backUpDocument(path, backup, mtime));
   handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
   handle('fs:createFolder', (path) => current().writePath.createFolder(path));
   handle('fs:copy', (from, to) => current().writePath.copy(from, to));
@@ -277,7 +284,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     current().startBackground();
     return current().history.listDeleted();
   });
-  handle('history:recordLocalUnsaved', (path, text) => current().history.recordLocalUnsaved(path, text));
+  handle('history:recordLocalUnsaved', (path, text, sessionId) => current(sessionId ?? '').history.recordLocalUnsaved(path, text));
   handle('ops:move', (from, to, options) => {
     current().startBackground();
     return current().ops.move(from, to, options);
@@ -317,10 +324,10 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     s.startBackground();
     return s.refs.broken(readOrNull(s));
   });
-  handle('search:query', (query, limit) => {
+  handle('search:query', (query, limit, verifyAll) => {
     const s = current();
     s.startBackground();
-    return s.text ? s.text.search(query, limit) : Promise.resolve({ hits: [], total: 0, ready: false });
+    return s.text ? s.text.search(query, limit, verifyAll) : Promise.resolve({ hits: [], total: 0, ready: false });
   });
   handle('search:snippets', (query, paths) => current().text?.snippets(query, paths) ?? Promise.resolve({}));
   handle('bundle:build', async (request) => {
@@ -360,34 +367,37 @@ export function registerAccessHandlers(
   host: WorkspaceHost,
   appState: AppState,
   benchWorkspace: string | null,
-  historyRoot: string,
   selfSourceRoot: string | null = null,
+  transition: (reason: 'switch' | 'reattach', open: () => Promise<WorkspaceInfo>) => Promise<WorkspaceInfo | null> = (_, open) => open(),
 ): void {
+  let starting: Promise<WorkspaceInfo | null> | null = null;
+  const restore = async () => {
+    const folder = benchWorkspace ?? (await access.lastWorkspacePath());
+    return folder ? host.open(folder) : null;
+  };
   handle('access:openWorkspaceDialog', async () => {
     const win = BrowserWindow.getFocusedWindow();
     const options: Electron.OpenDialogOptions = { properties: ['openDirectory'] };
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
     const folder = picked.canceled ? undefined : picked.filePaths[0];
-    return folder ? host.open(folder) : null;
+    return folder ? transition('switch', () => host.open(folder)) : null;
   });
   handle('access:openLastWorkspace', async () => {
-    const folder = benchWorkspace ?? (await access.lastWorkspacePath());
-    return folder ? host.open(folder) : null;
+    if (access.workspace) return access.workspace;
+    // Renderer remounts (including Strict Mode) share a single startup scan.
+    return starting ??= restore().finally(() => { starting = null; });
   });
-  handle('access:openSelfSource', async () => (selfSourceRoot ? host.open(selfSourceRoot) : null));
+  handle('access:openSelfSource', async () => (selfSourceRoot ? transition('switch', () => host.open(selfSourceRoot)) : null));
   handle('access:getWorkspace', () => access.workspace);
   handle('access:listReattachCandidates', () => access.reattachCandidates());
-  handle('access:reattach', async (workspaceId) => {
-    const abandoned = access.workspace?.id;
+  handle('access:reattach', (workspaceId) => transition('reattach', async () => {
     const root = access.root;
     await access.reattach(workspaceId);
     if (!root) throw new Error('No workspace is open');
     // Reopen under the old id, so history, scanner and watcher all follow it.
-    const info = await host.open(root);
-    // The folder's brief identity began seeding its own history; that copy is now unused.
-    if (abandoned && abandoned !== info.id) await rm(join(historyRoot, abandoned), { recursive: true, force: true });
-    return info;
-  });
+    // Preserve the first session's History on disk. It may contain edits or deleted files.
+    return host.open(root);
+  }));
   handle('appState:get', (workspaceId, key) => appState.get(workspaceId, key));
   handle('appState:set', (workspaceId, key, value) => appState.set(workspaceId, key, value));
 }

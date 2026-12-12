@@ -186,6 +186,11 @@
   border-left: var(--size-binder-stripe) solid var(--node-color);
 }
 
+.nb-item.is-selected:not(.is-editing) {
+  outline: var(--size-edge-width) solid var(--color-focus-ring);
+  outline-offset: var(--space-1);
+}
+
 .nb-item__body {
   width: 100%;
   min-height: inherit;

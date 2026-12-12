@@ -1,78 +1,105 @@
 import type { BufferEvent, BufferStore, ConflictChoice, EditOrigin, FileBuffer, PendingEdits } from '../../contracts/buffer-store';
 import type { NotesApi } from '../../contracts/ipc';
-import type { FileStat, WsPath } from '../../contracts/paths';
+import type { FileStat, TextFileContent, WsPath } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
 import { wsPathKey } from '../../shared/workspace-path';
 
-/**
- * Block: buffer-store (renderer). One FileBuffer per open path (VISION
- * Clarifications 1, 3, 4). Two rules: a buffer turns dirty only from a user edit,
- * and a write never lands over a disk change the buffer has not seen.
- */
+/** Block: buffer-store (renderer). One FileBuffer per open path (VISION Clarifications 1, 3, 4). */
 export interface BufferStoreOptions {
   api: Pick<NotesApi, 'invoke' | 'on'>;
+  /** The workspace session that owns these buffers. Main rejects late requests from an old session. */
+  sessionId: string;
   autosaveDebounceMs: number;
   caseInsensitive: boolean;
   /** Initial save mode (`true` by default; `false` disables debounced autosave timers until `save` or `flushAll`). */
   autoSave?: boolean;
-  /**
-   * Runs the moment a conflict is detected, before it is reported or anything
-   * else happens: app-shell records the unsaved text as `local-unsaved` here
-   * (VISION Clarification 4, "Conflict-bar fatigue"). Runs on every detection.
-   */
+  /** Records local-unsaved text before every conflict event, even when the bar is collapsed. */
   beforeConflict?: (buffer: Readonly<FileBuffer>) => Promise<void>;
-  /** Runs before Accept Disk or Revert replaces unsaved text; app-shell records it the same way. */
+  /** Backs up the current text before discard, on manual close or if a write fails on exit. */
   beforeDiscard?: (buffer: Readonly<FileBuffer>) => Promise<void>;
 }
 
 interface Entry {
   buffer: FileBuffer;
   timer: ReturnType<typeof setTimeout> | null;
-  saving: Promise<void> | null;
-  /** An external change that arrived mid-save; handled once the save settles. */
-  deferred: FileChange | null;
+  /** Disk operations run in order for each path. Typing and taking a new hold always happen immediately. */
+  queue: Promise<void>;
+  revision: number;
+  /** Revision whose text was successfully recorded as local-unsaved. */
+  backedUp?: number;
 }
 
 export type BufferStoreHandle = BufferStore & {
   /** Starts listening for watcher changes; returns the stop function. Effects own the subscription. */
   connect(): () => void;
-  /**
-   * Re-checks the disk for a path an app operation changed (restore, undo). The
-   * watcher suppresses the app's own writes, so no buffer hears about them
-   * otherwise. Behaves like an external change: clean reloads, dirty conflicts.
-   */
+  /** Re-checks a path changed by an app operation whose watcher event was suppressed. */
   refresh(path: WsPath): Promise<void>;
-  /** Snapshots any dirty buffers via `beforeDiscard` without writing to disk (used on quit in Manual Save mode). */
+  /** Snapshots drafts without writing to disk. */
   stashUnsaved(): Promise<void>;
+  /** Save or back up all drafts before quitting, reloading, or switching folders. */
+  prepareToLeave(): Promise<boolean>;
+  /** Once a switch succeeds, prevent late callbacks and unmounts from accessing another workspace. */
+  retire(): void;
 };
 
 export function createBufferStore(options: BufferStoreOptions): BufferStoreHandle {
-  const { api } = options;
+  const { api, sessionId } = options;
   let autoSaveEnabled = options.autoSave !== false;
+  let retired = false;
   const entries = new Map<string, Entry>();
   const opening = new Map<string, Promise<FileBuffer>>();
   const listeners = new Map<string, Set<(event: BufferEvent) => void>>();
-  /** Open holds per path (Phase 3 decision 2). */
   const holds = new Map<string, number>();
-  /** Editors' pending-edit flushers per path (`addFlusher`). */
   const flushers = new Map<string, Set<PendingEdits>>();
-  const hasPending = (path: WsPath) => [...(flushers.get(key(path)) ?? [])].some((f) => f.pending());
-  async function runFlushers(path: WsPath) {
-    for (const f of [...(flushers.get(key(path)) ?? [])]) {
-      try {
-        await f.flush();
-      } catch (error) {
-        console.error(`flushing pending edits failed for ${path}`, error);
-      }
-    }
-  }
   const key = (path: WsPath) => wsPathKey(path, options.caseInsensitive);
+  const current = (e: Entry) => entries.get(key(e.buffer.path)) === e;
+  const editors = (e: Entry) => [...(flushers.get(key(e.buffer.path)) ?? [])];
+  const hasPending = (e: Entry) => editors(e).some((f) => f.pending());
+  const hasUnstored = (e: Entry) => editors(e).some((f) => f.hasUnstoredEdits?.() ?? f.pending());
+  const readText = (path: WsPath) => api.invoke('fs:readText', path, sessionId);
 
   const snapshot = (b: FileBuffer): FileBuffer => ({ ...b });
   const emit = (path: WsPath, event: BufferEvent) => {
     for (const k of [key(path), '*']) for (const l of listeners.get(k) ?? []) l(event);
   };
   const changed = (e: Entry) => emit(e.buffer.path, { type: 'changed', buffer: snapshot(e.buffer) });
+  function failure(e: Entry, error: unknown) {
+    if (!current(e)) return;
+    const b = e.buffer;
+    if (b.state === 'saving') b.state = 'dirty';
+    b.saveError = error instanceof Error ? error.message : String(error);
+    changed(e);
+  }
+
+  function enqueue(e: Entry, work: () => Promise<void>): Promise<void> {
+    e.queue = e.queue.then(async () => {
+      if (current(e)) await work();
+    }).catch((error: unknown) => failure(e, error));
+    return e.queue;
+  }
+
+  async function runFlushers(e: Entry): Promise<boolean> {
+    let ok = true;
+    for (const f of editors(e)) {
+      try {
+        if (f.pending()) await f.flush();
+      } catch (error) {
+        failure(e, error);
+        ok = false;
+      }
+    }
+    if (!ok || !current(e)) return false;
+    // A worker can finish with a failed serialization or more typing still queued.
+    if (hasUnstored(e)) {
+      failure(e, 'The editor still has unsaved changes. Try saving again.');
+      return false;
+    }
+    if (e.buffer.state === 'clean' && e.buffer.saveError) {
+      delete e.buffer.saveError;
+      changed(e);
+    }
+    return true;
+  }
 
   const clearTimer = (e: Entry) => {
     if (e.timer !== null) clearTimeout(e.timer);
@@ -81,103 +108,127 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
 
   const schedule = (e: Entry) => {
     clearTimer(e);
-    if (e.buffer.state === 'conflict' || e.buffer.state === 'readOnly') return;
-    e.timer = setTimeout(() => void save(e), options.autosaveDebounceMs);
+    if (!autoSaveEnabled || e.buffer.state !== 'dirty') return;
+    e.timer = setTimeout(() => {
+      e.timer = null;
+      void enqueue(e, async () => {
+        if (autoSaveEnabled) await save(e);
+      });
+    }, options.autosaveDebounceMs);
   };
 
-  /** A failed snapshot must not hold the conflict back: the bar is the user's only way out. */
-  async function snapshotUnsaved(run: ((b: Readonly<FileBuffer>) => Promise<void>) | undefined, b: FileBuffer) {
+  async function backUp(e: Entry, run: BufferStoreOptions['beforeDiscard']): Promise<boolean> {
+    if (!current(e)) return false;
+    const revision = e.revision;
     try {
-      await run?.(snapshot(b));
+      if (!run) throw new Error('File History is unavailable.');
+      await run(snapshot(e.buffer));
+      e.backedUp = revision;
+      return current(e) && revision === e.revision;
     } catch (error) {
-      console.error(`recording unsaved text failed for ${b.path}`, error);
+      console.error(`recording unsaved text failed for ${e.buffer.path}`, error);
+      failure(e, error);
+      return false;
     }
   }
 
   async function conflict(e: Entry, disk: FileStat | null) {
     clearTimer(e);
     e.buffer.state = 'conflict';
-    await snapshotUnsaved(options.beforeConflict, e.buffer);
+    // A failed backup must still surface the conflict and allow a retry.
+    if (options.beforeConflict) await backUp(e, options.beforeConflict);
+    if (!current(e)) return;
     emit(e.buffer.path, { type: 'conflict', path: e.buffer.path, disk });
     changed(e);
   }
 
-  function save(e: Entry): Promise<void> {
+  /** Both normal saves and Keep Mine acknowledge only the text actually sent. */
+  async function save(e: Entry, expectedMtimeMs?: number | null, expectedHash?: string): Promise<void> {
     clearTimer(e);
-    if (e.saving) return e.saving.then(() => (e.buffer.state === 'dirty' ? save(e) : undefined));
     const b = e.buffer;
-    if (b.state !== 'dirty') return Promise.resolve();
+    const keepMine = expectedMtimeMs !== undefined;
+    if (!current(e) || (keepMine ? b.state !== 'conflict' : b.state !== 'dirty')) return;
     const text = b.text;
     b.state = 'saving';
     changed(e);
-    e.saving = (async () => {
-      const result = await api.invoke('fs:writeText', { path: b.path, text, bom: b.bom, expectedMtimeMs: b.diskMtimeMs });
-      e.saving = null;
+    try {
+      const hash = keepMine ? expectedHash : b.diskHash;
+      const request = { path: b.path, text, bom: b.bom, expectedMtimeMs: keepMine ? expectedMtimeMs : b.diskMtimeMs, ...(hash ? { expectedHash: hash } : {}) };
+      const result = await api.invoke('fs:writeText', request, sessionId);
+      if (!current(e)) return;
       if (result.ok) {
         b.diskText = text;
         b.diskMtimeMs = result.stat.mtimeMs;
+        if (result.contentHash) b.diskHash = result.contentHash;
+        else delete b.diskHash;
         b.state = b.text === text ? 'clean' : 'dirty';
+        delete b.saveError;
         changed(e);
-        if (b.state === 'dirty' && autoSaveEnabled) schedule(e);
+        if (b.state === 'dirty') schedule(e);
       } else if (result.reason === 'conflict') {
         await conflict(e, result.disk);
       } else {
-        // Leave it dirty; the next edit retries.
-        b.state = 'dirty';
-        changed(e);
-        console.error(`autosave failed for ${b.path}: ${result.reason}`);
+        b.state = keepMine ? 'conflict' : 'dirty';
+        failure(e, result.message || result.reason);
       }
-      const later = e.deferred;
-      e.deferred = null;
-      if (later) await external(e, later);
-    })();
-    return e.saving;
+    } catch (error) {
+      b.state = keepMine ? 'conflict' : 'dirty';
+      failure(e, error);
+    }
   }
 
-  async function reload(e: Entry): Promise<void> {
+  function replaceText(e: Entry, c: TextFileContent) {
     const b = e.buffer;
-    const result = await api.invoke('fs:readText', b.path);
-    if (!result.ok) {
-      if (result.reason === 'notFound') await conflict(e, null);
-      return;
-    }
     const old = b.text;
-    Object.assign(b, { text: result.content.text, diskText: result.content.text, diskMtimeMs: result.content.mtimeMs, bom: result.content.bom, eol: result.content.eol });
-    if (b.state !== 'readOnly') b.state = 'clean';
+    Object.assign(b, { text: c.text, diskText: c.text, diskMtimeMs: c.mtimeMs, bom: c.bom, eol: c.eol });
+    if (c.contentHash) b.diskHash = c.contentHash;
+    else delete b.diskHash;
+    b.state = c.readOnly ? 'readOnly' : 'clean';
+    if (c.readOnly) b.readOnlyReason = c.readOnly;
+    else delete b.readOnlyReason;
+    delete b.saveError;
+    e.revision++;
     if (old !== b.text) emit(b.path, { type: 'reloaded', path: b.path, oldContent: old, newContent: b.text });
     changed(e);
   }
 
-  async function external(e: Entry, change: FileChange): Promise<void> {
-    if (e.saving) {
-      e.deferred = change;
+  /** A watcher change or a manual refresh. Never replace typing that arrived while reading. */
+  async function external(e: Entry, change?: FileChange): Promise<void> {
+    const b = e.buffer;
+    if (hasPending(e)) await runFlushers(e);
+    if (!current(e)) return;
+    if (change?.type === 'delete') return conflict(e, null);
+    if (change && change.stat.mtimeMs !== b.diskMtimeMs && (b.state === 'dirty' || b.state === 'conflict' || hasPending(e))) return conflict(e, change.stat);
+    const revision = e.revision;
+    const result = await readText(b.path);
+    if (!current(e)) return;
+    if (!result.ok) {
+      if (result.reason === 'notFound') await conflict(e, null);
+      else failure(e, result.message || result.reason);
       return;
     }
-    const b = e.buffer;
-    if (change.type === 'delete') return conflict(e, null);
-    if (change.stat.mtimeMs === b.diskMtimeMs) return;
-    if (b.state === 'clean' && hasPending(b.path)) {
-      // An editor still holds typing for this buffer: push it in, so the change below meets a dirty buffer and conflicts.
-      await runFlushers(b.path);
-      if (e.saving) {
-        e.deferred = change;
-        return;
-      }
+    const c = result.content;
+    if (c.mtimeMs === b.diskMtimeMs && c.contentHash === b.diskHash && c.text === b.diskText && c.readOnly === b.readOnlyReason && c.bom === b.bom) return;
+    if (hasPending(e)) await runFlushers(e);
+    if (!current(e)) return;
+    if (revision !== e.revision || hasPending(e) || (b.state !== 'clean' && b.state !== 'readOnly')) {
+      return conflict(e, { path: b.path, kind: 'file', size: c.size, mtimeMs: c.mtimeMs });
     }
-    if (b.state === 'clean' || b.state === 'readOnly') return reload(e);
-    return conflict(e, change.stat);
+    replaceText(e, c);
   }
 
   const onExternal = (changes: FileChange[]) => {
     for (const change of changes) {
       const path = change.type === 'delete' ? change.path : change.stat.path;
       const prefix = `${key(path)}/`;
-      for (const [k, e] of entries) if (k === key(path) || (change.type === 'delete' && k.startsWith(prefix))) void external(e, change);
+      for (const [k, e] of entries) {
+        if (k === key(path) || (change.type === 'delete' && k.startsWith(prefix))) void enqueue(e, () => external(e, change));
+      }
     }
   };
 
   async function read(path: WsPath): Promise<FileBuffer> {
-    const result = await api.invoke('fs:readText', path);
+    const result = await readText(path);
     if (result.ok) {
       const c = result.content;
       return {
@@ -185,6 +236,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
         text: c.text,
         diskText: c.text,
         diskMtimeMs: c.mtimeMs,
+        ...(c.contentHash ? { diskHash: c.contentHash } : {}),
         bom: c.bom,
         eol: c.eol,
         state: c.readOnly ? 'readOnly' : 'clean',
@@ -197,15 +249,48 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
     throw new Error(`Cannot open ${path}: ${result.reason}`);
   }
 
+  const safe = (e: Entry) =>
+    !hasUnstored(e) && (e.buffer.state === 'clean' || e.buffer.state === 'readOnly' || (e.buffer.state !== 'saving' && e.backedUp === e.revision));
+
+  /** A closed tab may be the only place a draft exists. Check the latest revision after each async step. */
+  async function protect(e: Entry, write: boolean): Promise<boolean> {
+    if (!(await runFlushers(e))) return false;
+    clearTimer(e);
+    if (write) await save(e);
+    if (!current(e) || hasUnstored(e)) return false;
+    if (!safe(e)) {
+      if (!(await backUp(e, options.beforeDiscard ?? options.beforeConflict))) return false;
+    }
+    return safe(e);
+  }
+
+  async function prepare(write: boolean): Promise<boolean> {
+    const results = await Promise.all([...entries.values()].map(async (e) => {
+      let ok = false;
+      await enqueue(e, async () => { ok = await protect(e, write); });
+      return !current(e) || ok;
+    }));
+    // Typing in another file may have arrived while a slow file was being saved.
+    return !retired && results.every(Boolean) && [...entries.values()].every(safe);
+  }
+
+  function forget(e: Entry) {
+    clearTimer(e);
+    entries.delete(key(e.buffer.path));
+    emit(e.buffer.path, { type: 'closed', path: e.buffer.path });
+  }
+
   const store: BufferStoreHandle = {
     async open(path) {
+      if (retired) throw new Error('Workspace closed.');
       const k = key(path);
       const existing = entries.get(k);
       if (existing) return snapshot(existing.buffer);
       let pending = opening.get(k);
       if (!pending) {
         pending = read(path).then((buffer) => {
-          entries.set(k, { buffer, timer: null, saving: null, deferred: null });
+          if (retired) throw new Error('Workspace closed.');
+          entries.set(k, { buffer, timer: null, queue: Promise.resolve(), revision: 0 });
           emit(path, { type: 'opened', buffer: snapshot(buffer) });
           return buffer;
         });
@@ -217,7 +302,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
 
     hold(path) {
       const k = key(path);
-      holds.set(k, (holds.get(k) ?? 0) + 1);
+      if (!retired) holds.set(k, (holds.get(k) ?? 0) + 1);
       return store.open(path);
     },
 
@@ -241,37 +326,46 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
       const e = entries.get(key(path));
       if (!e || e.buffer.state === 'readOnly' || text === e.buffer.text) return;
       e.buffer.text = text;
+      e.revision++;
       if (origin !== 'user') return;
       if (e.buffer.state === 'dirty' && text === e.buffer.diskText) {
         clearTimer(e);
         e.buffer.state = 'clean';
+        delete e.buffer.saveError;
         changed(e);
         return;
       }
       if (e.buffer.state === 'clean') e.buffer.state = 'dirty';
       changed(e);
-      if (autoSaveEnabled) schedule(e);
+      schedule(e);
     },
 
     async save(path) {
-      await runFlushers(path);
       const e = entries.get(key(path));
-      if (!e) return;
-      await save(e);
+      if (e) await enqueue(e, async () => {
+        if (await runFlushers(e)) await save(e);
+      });
     },
 
     async revert(path) {
-      await runFlushers(path);
       const e = entries.get(key(path));
       if (!e) return;
-      clearTimer(e);
-      const b = e.buffer;
-      if (b.text !== b.diskText) await snapshotUnsaved(options.beforeDiscard, b);
-      const old = b.text;
-      b.text = b.diskText;
-      if (b.state !== 'readOnly') b.state = 'clean';
-      if (old !== b.text) emit(b.path, { type: 'reloaded', path: b.path, oldContent: old, newContent: b.text });
-      changed(e);
+      await enqueue(e, async () => {
+        if (!(await runFlushers(e))) return;
+        if (e.buffer.state === 'conflict') return resolve(e, 'acceptDisk');
+        clearTimer(e);
+        const b = e.buffer;
+        if (b.state !== 'dirty') return;
+        if (options.beforeDiscard && !(await backUp(e, options.beforeDiscard))) return;
+        if (hasPending(e)) return;
+        const old = b.text;
+        b.text = b.diskText;
+        b.state = 'clean';
+        e.revision++;
+        delete b.saveError;
+        if (old !== b.text) emit(b.path, { type: 'reloaded', path: b.path, oldContent: old, newContent: b.text });
+        changed(e);
+      });
     },
 
     isAutoSave() {
@@ -281,30 +375,27 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
     setAutoSave(enabled) {
       if (autoSaveEnabled === enabled) return;
       autoSaveEnabled = enabled;
-      for (const e of entries.values()) {
-        if (enabled) {
-          if (e.buffer.state === 'dirty') schedule(e);
-        } else {
-          clearTimer(e);
-        }
-      }
+      for (const e of entries.values()) schedule(e);
     },
 
     async flushAll() {
-      await Promise.all([...entries.values()].map(async (e) => {
-        await runFlushers(e.buffer.path);
-        await save(e);
-      }));
+      await Promise.all([...entries.values()].map((e) => store.save(e.buffer.path)));
     },
 
     async stashUnsaved() {
-      await Promise.all([...entries.values()].map(async (e) => {
-        await runFlushers(e.buffer.path);
-        clearTimer(e);
-        if (e.buffer.state === 'dirty' && e.buffer.text !== e.buffer.diskText) {
-          await snapshotUnsaved(options.beforeDiscard, e.buffer);
-        }
-      }));
+      await prepare(false);
+    },
+
+    prepareToLeave: () => prepare(autoSaveEnabled),
+
+    retire() {
+      retired = true;
+      for (const e of entries.values()) clearTimer(e);
+      entries.clear();
+      opening.clear();
+      holds.clear();
+      flushers.clear();
+      listeners.clear();
     },
 
     addFlusher(path, flusher) {
@@ -320,45 +411,25 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
 
     async resolveConflict(path, choice: ConflictChoice) {
       const e = entries.get(key(path));
-      if (!e || e.buffer.state !== 'conflict') return;
-      const b = e.buffer;
-      if (choice === 'acceptDisk' && b.text !== b.diskText) await snapshotUnsaved(options.beforeDiscard, b);
-      const disk = await api.invoke('fs:readText', path);
-      if (choice === 'acceptDisk') {
-        if (!disk.ok) return store.close(path);
-        b.state = 'clean';
-        return reload(e);
-      }
-      b.diskMtimeMs = disk.ok ? disk.content.mtimeMs : 0;
-      b.state = 'dirty';
-      const result = await api.invoke('fs:writeText', { path, text: b.text, bom: b.bom, expectedMtimeMs: disk.ok ? disk.content.mtimeMs : null });
-      if (result.ok) {
-        b.diskText = b.text;
-        b.diskMtimeMs = result.stat.mtimeMs;
-        b.state = 'clean';
-        changed(e);
-      } else if (result.reason === 'conflict') {
-        await conflict(e, result.disk);
-      } else {
-        changed(e);
-      }
+      if (!e) return;
+      await enqueue(e, async () => {
+        if (e.buffer.state === 'conflict' && await runFlushers(e)) await resolve(e, choice);
+      });
     },
 
     async close(path) {
-      if (!entries.has(key(path))) return;
-      await runFlushers(path);
-      const e = entries.get(key(path));
+      const k = key(path);
+      const pending = opening.get(k);
+      if (pending) await pending.catch(() => {});
+      const e = entries.get(k);
       if (!e) return;
-      if (autoSaveEnabled) {
-        await save(e);
-      } else {
-        clearTimer(e);
-        if (e.buffer.state === 'dirty' && e.buffer.text !== e.buffer.diskText) {
-          await snapshotUnsaved(options.beforeDiscard, e.buffer);
-        }
-      }
-      entries.delete(key(path));
-      emit(path, { type: 'closed', path });
+      await enqueue(e, async () => {
+        if (holds.has(k) || !(await protect(e, autoSaveEnabled))) return;
+        if (holds.has(k) || !current(e) || !safe(e)) return;
+        // Keep conflicts and failed writes available to retry when the user reopens the file.
+        if (e.buffer.state === 'conflict' || (autoSaveEnabled && e.buffer.state === 'dirty')) return;
+        forget(e);
+      });
     },
 
     subscribe(path, listener) {
@@ -374,20 +445,35 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
     },
 
     unsavedPaths() {
-      return [...entries.values()].filter((e) => e.buffer.state === 'dirty' || e.buffer.state === 'saving' || e.buffer.state === 'conflict').map((e) => e.buffer.path);
+      return [...entries.values()]
+        .filter((e) => e.buffer.state === 'dirty' || e.buffer.state === 'saving' || e.buffer.state === 'conflict' || hasPending(e))
+        .map((e) => e.buffer.path);
     },
 
     async refresh(path) {
       const e = entries.get(key(path));
-      if (!e) return;
-      const result = await api.invoke('fs:readText', path);
-      if (!result.ok) {
-        if (result.reason === 'notFound') await external(e, { type: 'delete', path });
-        return;
-      }
-      const c = result.content;
-      await external(e, { type: 'update', stat: { path, kind: 'file', size: c.size, mtimeMs: c.mtimeMs } });
+      if (e) await enqueue(e, () => external(e));
     },
   };
+
+  async function resolve(e: Entry, choice: ConflictChoice) {
+    const b = e.buffer;
+    const revision = e.revision;
+    if (choice === 'acceptDisk' && b.text !== b.diskText && options.beforeDiscard && !(await backUp(e, options.beforeDiscard))) return;
+    const disk = await readText(b.path);
+    if (!current(e)) return;
+    if (!disk.ok && disk.reason !== 'notFound') {
+      failure(e, disk.message || disk.reason);
+      return;
+    }
+    if (choice === 'acceptDisk') {
+      if (revision !== e.revision || hasPending(e)) return;
+      if (disk.ok) replaceText(e, disk.content);
+      else forget(e);
+      return;
+    }
+    await save(e, disk.ok ? disk.content.mtimeMs : null, disk.ok ? disk.content.contentHash : undefined);
+  }
+
   return store;
 }

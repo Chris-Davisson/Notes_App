@@ -105,9 +105,9 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
         case 'rename':
         case 'move': {
           const to = command.type === 'rename' ? wsJoin(wsDirname(command.path), command.newName) : wsJoin(command.newParent, wsBasename(command.path));
-          if (to === command.path) return;
+          if (to === command.path) return false;
           const moveOptions = options.confirmMove ? await options.confirmMove(command.path, to) : { rewriteReferences: false };
-          if (!moveOptions) return;
+          if (!moveOptions) return false;
           // An operation, so Recent Operations can undo it (VISION Clarification 8).
           const result = await api.invoke('ops:move', command.path, to, moveOptions);
           check(result, command);
@@ -131,6 +131,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
       }
       saveExpanded();
       await refresh();
+      return true;
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -68,21 +68,24 @@ export class Access {
     return this.options.caseInsensitive ? child.toLowerCase().startsWith(prefix.toLowerCase()) : child.startsWith(prefix);
   }
 
-  /** Grants and opens a folder, registering it on first open. */
-  async open(folder: string): Promise<WorkspaceInfo> {
+  /** Validate and persist the new grant before retiring a working session. */
+  async open(folder: string, beforeActivate?: () => Promise<void>): Promise<WorkspaceInfo> {
     const root = await realpath(folder);
     if (!(await stat(root)).isDirectory()) throw new AccessError(`Not a folder: ${folder}`);
     const now = (this.options.now ?? Date.now)();
-    let entry = this.registry.entries.find((e) => this.same(e.path, root));
+    const next = structuredClone(this.registry);
+    let entry = next.entries.find((e) => this.same(e.path, root));
     const isNew = !entry;
     if (!entry) {
       entry = { id: (this.options.newId ?? randomUUID)(), path: root, label: basename(root), lastOpenedMs: now };
-      this.registry.entries.push(entry);
+      next.entries.push(entry);
     }
     entry.lastOpenedMs = now;
-    this.registry.lastPath = root;
-    await this.save();
-    this.current = { info: { id: entry.id, label: entry.label }, root, isNew };
+    next.lastPath = root;
+    await writeJsonAtomic(this.options.registryFile, next);
+    await beforeActivate?.();
+    this.registry = next;
+    this.current = { info: { id: entry.id, label: entry.label, sessionId: randomUUID() }, root, isNew };
     return this.current.info;
   }
 
@@ -111,14 +114,16 @@ export class Access {
   async reattach(workspaceId: string): Promise<WorkspaceInfo> {
     const cur = this.current;
     if (!cur) throw new AccessError('No workspace is open');
-    const target = this.registry.entries.find((e) => e.id === workspaceId);
-    if (!target) throw new AccessError(`Unknown workspace: ${workspaceId}`);
-    this.registry.entries = this.registry.entries.filter((e) => e.id !== cur.info.id);
+    const next = structuredClone(this.registry);
+    const target = next.entries.find((e) => e.id === workspaceId);
+    if (!target || target.id === cur.info.id || !cur.isNew || await exists(target.path)) throw new AccessError('History is no longer available to reattach.');
+    next.entries = next.entries.filter((e) => e.id !== cur.info.id);
     target.path = cur.root;
     target.label = basename(cur.root);
     target.lastOpenedMs = (this.options.now ?? Date.now)();
-    await this.save();
-    this.current = { info: { id: target.id, label: target.label }, root: cur.root, isNew: false };
+    await writeJsonAtomic(this.options.registryFile, next);
+    this.registry = next;
+    this.current = { info: { id: target.id, label: target.label, sessionId: randomUUID() }, root: cur.root, isNew: false };
     return this.current.info;
   }
 
@@ -148,9 +153,6 @@ export class Access {
     return absolute;
   }
 
-  private save(): Promise<void> {
-    return writeJsonAtomic(this.options.registryFile, this.registry);
-  }
 }
 
 /** Exists as an entry, a dangling link included. */

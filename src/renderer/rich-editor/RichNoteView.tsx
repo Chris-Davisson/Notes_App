@@ -46,7 +46,8 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
   const initial = buffers.get(path);
   const known = fallbacks.get(path);
   const [fallback, setFallback] = useState<string | null>(known && initial && known.text === initial.text ? known.detail : null);
-  const readOnly = initial?.state === 'readOnly';
+  const preview = initial?.readOnlyReason === 'original';
+  const readOnly = initial?.state === 'readOnly' && !preview;
   const [format, setFormat] = useState<FormatAdapter | null>(null);
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
       ctx,
       saveDebounceMs: behavior('richSaveDebounceMs'),
       autoFocus,
+      readOnly: preview,
       onText: (text) => buffers.edit(path, text, 'user'),
       onHeld: setHeld,
       onGateFailed: (detail) => {
@@ -110,7 +112,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     });
     surfaceRef.current = surface;
     // `.txt` is plain text: no formatting bar.
-    if (kind === 'md') {
+    if (kind === 'md' && !preview) {
       adapter = richAdapter(surface, formatListeners);
       setFormat(adapter);
       releaseFormat = setActiveFormatHandler(formatHandlerForAdapter(adapter), host.current);
@@ -132,6 +134,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     });
     const removeFlusher = buffers.addFlusher(path, {
       pending: () => surface.pending() || surface.heldSave() !== null,
+      hasUnstoredEdits: () => surface.pending(),
       flush: async () => {
         await surface.flush();
         const h = surface.heldSave();
@@ -155,7 +158,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
       void surface.close().finally(removeFlusher);
     };
     // The surface is created once per path; the props it reads are stable for a tab.
-  }, [path, fallback, readOnly]);
+  }, [path, fallback, readOnly, preview]);
 
   if (fallback !== null || readOnly) {
     return (

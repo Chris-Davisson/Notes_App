@@ -12,11 +12,14 @@ export interface FileBuffer {
   /** Text as last read from or written to disk. */
   diskText: string;
   diskMtimeMs: number;
+  diskHash?: string;
   bom: boolean;
   eol: LineEnding;
   state: BufferState;
+  /** Most recent save, editor flush or recovery failure. Cleared after a successful retry. */
+  saveError?: string;
   /** Set when state is 'readOnly'. */
-  readOnlyReason?: 'tooLarge' | 'binary';
+  readOnlyReason?: 'tooLarge' | 'binary' | 'original';
 }
 
 export type EditOrigin = 'user' | 'load' | 'reload';
@@ -35,6 +38,8 @@ export type ConflictChoice = 'acceptDisk' | 'keepMine';
 export interface PendingEdits {
   /** True while edits are held. An external change then flushes them and becomes a conflict instead of a reload. */
   pending(): boolean;
+  /** Some editors keep a proposed conversion on screen after backing it up in History. */
+  hasUnstoredEdits?(): boolean;
   /** Pushes held edits into the buffer now. */
   flush(): Promise<void>;
 }
@@ -43,8 +48,8 @@ export interface BufferStore {
   open(path: WsPath): Promise<FileBuffer>;
   /**
    * Keeps the buffer open (opening it if needed) until every hold is released.
-   * The last `release` saves any pending edit and closes it (Phase 3
-   * decision 2: a buffer lives while a tab or an entered card shows it).
+   * The last `release` saves pending edits. Failed saves and unresolved
+   * conflicts stay in memory so reopening the file recovers the draft.
    */
   hold(path: WsPath): Promise<FileBuffer>;
   release(path: WsPath): Promise<void>;

@@ -177,6 +177,14 @@ describe('history', () => {
     expect(await t.versions(t.history, 'a.md')).toEqual(['app:mine', 'external:sneaky', 'initial:v0']);
   });
 
+  it('verifies and repairs a missing duplicate blob before acknowledging a recovery copy', async () => {
+    const t = await setup({ 'a.md': 'original' });
+    const entry = await t.history.recordLocalUnsaved(p('a.md'), 'draft');
+    await rm(join(t.dir, 'blobs', entry.hash));
+    const same = await t.history.recordLocalUnsaved(p('a.md'), 'draft');
+    expect(await t.history.readBlob(same.hash)).toBe('draft');
+  });
+
   it('coalesces local-unsaved snapshots across external writes until the buffer saves or reads', async () => {
     const t = await setup({ 'a.md': 'v0' });
     await t.scan(t.history);

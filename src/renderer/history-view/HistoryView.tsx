@@ -12,7 +12,7 @@ import './history-view.css';
  * (right), and Restore, which app-shell runs as an operation (VISION
  * Clarifications 6 and 8).
  */
-export function HistoryView({ path, onRestore }: HistoryViewProps) {
+export function HistoryView({ path, reviewDraft, onRestore }: HistoryViewProps) {
   const [entries, setEntries] = useState<HistoryEntry[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [current, setCurrent] = useState<string | null>(null);
@@ -34,7 +34,9 @@ export function HistoryView({ path, onRestore }: HistoryViewProps) {
     };
   }, [path]);
 
-  const selected = entries?.find((e) => entryId(e) === selectedId) ?? entries?.[0] ?? null;
+  useEffect(() => { if (reviewDraft) setSelectedId(null); }, [reviewDraft]);
+  const draft = reviewDraft ? entries?.find((e) => e.source === 'local-unsaved') : undefined;
+  const selected = entries?.find((e) => entryId(e) === selectedId) ?? draft ?? entries?.[0] ?? null;
   const selectedHash = selected?.hash ?? null;
 
   useEffect(() => {
@@ -75,16 +77,19 @@ export function HistoryView({ path, onRestore }: HistoryViewProps) {
       <ul className="history-view__list" aria-label="Versions">
         {entries?.length === 0 && <li className="history-view__empty">No versions recorded yet.</li>}
         {entries?.map((e) => (
-          <li
-            key={entryId(e)}
-            className={`history-view__entry${selected && entryId(e) === entryId(selected) ? ' is-selected' : ''}`}
-            data-testid="history-entry"
-            data-source={e.source}
-            onClick={() => setSelectedId(entryId(e))}
-          >
-            <span className="history-view__source">{SOURCE_LABELS[e.source]}</span>
-            <span className="history-view__time">{formatTime(e.time)}</span>
-            <span className="history-view__size">{formatSize(e.size)}</span>
+          <li key={entryId(e)}>
+            <button
+              type="button"
+              className={`history-view__entry${selected === e ? ' is-selected' : ''}`}
+              data-testid="history-entry"
+              data-source={e.source}
+              aria-pressed={selected === e}
+              onClick={() => setSelectedId(entryId(e))}
+            >
+              <span className="history-view__source">{SOURCE_LABELS[e.source]}</span>
+              <span className="history-view__time">{formatTime(e.time)}</span>
+              <span className="history-view__size">{formatSize(e.size)}</span>
+            </button>
           </li>
         ))}
       </ul>

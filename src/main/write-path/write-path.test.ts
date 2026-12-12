@@ -5,6 +5,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { ExpectedSelfChange } from '../../contracts/watcher';
 import type { MutationHooks } from '../../contracts/write-path';
 import { Access } from '../access';
+import { markdownToRichDoc } from '../rich-docs';
 import { tempWorkspace } from '../test-fixtures';
 import { createWritePath, wholeCharacters, type WriteFs } from '.';
 
@@ -42,6 +43,43 @@ async function setup(files: Record<string, string | Uint8Array>, overrides: { fs
 }
 
 describe('write-path', () => {
+  it.each(['docx', 'rtf'] as const)('requires a verified backup before replacing an existing %s document', async (format) => {
+    const original = markdownToRichDoc(format, '# Important\n', null);
+    const path = p('original.' + format);
+    const backup = p('backup.' + format);
+    const { wp } = await setup({ [path]: original });
+    const { mtimeMs } = await fs.stat(ws.abs(path));
+    expect(await wp.readText(path)).toMatchObject({ ok: true, content: { readOnly: 'original' } });
+    const write = { path, text: 'Revised\n', bom: false, expectedMtimeMs: mtimeMs };
+    expect(await wp.writeText(write)).toMatchObject({ ok: false, message: expect.stringContaining('backup') });
+    expect(await wp.backUpDocument(path, backup, mtimeMs - 1)).toMatchObject({ ok: false, reason: 'conflict' });
+    expect((await wp.backUpDocument(path, backup, mtimeMs)).ok).toBe(true);
+    expect((await fs.readFile(ws.abs(backup))).equals(original)).toBe(true);
+    expect(await wp.readText(backup)).toMatchObject({ ok: true, content: { readOnly: 'original' } });
+    const first = await wp.writeText(write);
+    if (!first.ok) throw new Error('first edit failed');
+    expect((await wp.writeText({ ...write, text: 'Again\n', expectedMtimeMs: first.stat.mtimeMs })).ok).toBe(true);
+    expect((await fs.readFile(ws.abs(backup))).equals(original)).toBe(true);
+    await fs.writeFile(ws.abs(path), original);
+    expect(await wp.readText(path)).toMatchObject({ ok: true, content: { readOnly: 'original' } });
+    expect((await wp.writeText({ ...write, expectedMtimeMs: (await fs.stat(ws.abs(path))).mtimeMs })).ok).toBe(false);
+  });
+
+  it('keeps the original locked when verification of the backup fails', async () => {
+    const original = markdownToRichDoc('rtf', 'Keep this\n', null);
+    const path = p('note.rtf');
+    const { wp } = await setup({ [path]: original }, { fs: { ...fs,
+      async link(from, to) {
+        await fs.link(from, to);
+        await fs.writeFile(to, 'truncated');
+      },
+    } });
+    const { mtimeMs } = await fs.stat(ws.abs(path));
+    expect(await wp.backUpDocument(path, p('backup.rtf'), mtimeMs)).toMatchObject({ ok: false, message: expect.stringContaining('verified') });
+    expect((await wp.writeText({ path, text: 'changed', expectedMtimeMs: mtimeMs, bom: false })).ok).toBe(false);
+    expect((await fs.readFile(ws.abs(path))).equals(original)).toBe(true);
+  });
+
   it('reads text with BOM and EOL recorded, and marks large files read-only', async () => {
     const { wp } = await setup({ 'a.md': new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69, 0x0d, 0x0a]), 'big.md': 'x'.repeat(20), 'b.bin': new Uint8Array([0, 1]) });
     expect(await wp.readText(p('a.md'))).toMatchObject({ ok: true, content: { text: 'hi\r\n', bom: true, eol: 'crlf' } });
@@ -109,6 +147,18 @@ describe('write-path', () => {
     expect(await fs.readFile(ws.abs('real.md'), 'utf8')).toBe('agent');
   });
 
+  it('detects different bytes with an identical timestamp before a save begins', async () => {
+    const { wp } = await setup({ 'a.md': 'one' });
+    await fs.utimes(ws.abs('a.md'), 1000, 1000);
+    const r = await wp.readText(p('a.md'));
+    if (!r.ok) throw new Error('read failed');
+    await fs.writeFile(ws.abs('a.md'), 'two');
+    await fs.utimes(ws.abs('a.md'), 1000, 1000);
+    const req = { path: p('a.md'), text: 'mine', bom: false, expectedMtimeMs: r.content.mtimeMs, expectedHash: r.content.contentHash! };
+    expect(await wp.writeText(req)).toMatchObject({ ok: false, reason: 'conflict' });
+    expect(await fs.readFile(ws.abs('a.md'), 'utf8')).toBe('two');
+  });
+
   it('holds the write on an mtime mismatch', async () => {
     const { wp, calls } = await setup({ 'a.md': 'old' });
     const result = await wp.writeText({ path: p('a.md'), text: 'x', bom: false, expectedMtimeMs: 1 });
@@ -117,6 +167,64 @@ describe('write-path', () => {
     expect(calls).toEqual([]);
     expect(await wp.writeText({ path: p('a.md'), text: 'x', bom: false, expectedMtimeMs: null })).toMatchObject({ reason: 'conflict' });
     expect(await wp.writeText({ path: p('gone.md'), text: 'x', bom: false, expectedMtimeMs: 5 })).toMatchObject({ reason: 'conflict', disk: null });
+  });
+
+  it('keeps a replacement made by another editor during staging, even at the same mtime and size', async () => {
+    const { wp, calls, expected } = await setup({ 'a.md': 'old' }, { fs: { ...fs,
+      async writeFile(...args) {
+        await fs.writeFile(...args);
+        await fs.writeFile(ws.abs('theirs'), 'new');
+        await fs.utimes(ws.abs('theirs'), 1000, 1000);
+        await fs.rename(ws.abs('theirs'), ws.abs('a.md'));
+      },
+    } });
+    await fs.utimes(ws.abs('a.md'), 1000, 1000);
+    const result = await wp.writeText({ path: p('a.md'), text: 'mine', bom: false, expectedMtimeMs: 1000000 });
+    expect(result).toMatchObject({ ok: false, reason: 'conflict', disk: { size: 3 } });
+    expect(await fs.readFile(ws.abs('a.md'), 'utf8')).toBe('new');
+    expect(await fs.readdir(ws.root)).toEqual(['a.md']);
+    expect(calls).toEqual(['beforeOverwrite a.md']);
+    expect(expected).toEqual([]);
+  });
+
+  it('does not resurrect a file deleted while waiting to retry a busy save', async () => {
+    const { wp, sleeps } = await setup({ 'a.md': 'old' }, { fs: { ...fs,
+      async rename(_from, to) {
+        await fs.unlink(to);
+        throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      },
+    } });
+    const { mtimeMs } = await fs.stat(ws.abs('a.md'));
+    expect(await wp.writeText({ path: p('a.md'), text: 'mine', bom: false, expectedMtimeMs: mtimeMs }))
+      .toEqual({ ok: false, reason: 'conflict', disk: null });
+    expect(sleeps).toEqual([5]);
+    expect(await fs.readdir(ws.root)).toEqual([]);
+  });
+
+  it.each(['EEXIST', 'ENOTSUP'])('publishes a new file exclusively when another creator wins (%s)', async (code) => {
+    const { wp } = await setup({}, { fs: { ...fs,
+      async link(_from, to) {
+        await fs.writeFile(to, 'theirs');
+        throw Object.assign(new Error('link failed'), { code });
+      },
+    } });
+    expect(await wp.createFile(p('a.md'), 'mine')).toMatchObject({ ok: false, reason: 'exists' });
+    expect(await wp.writeText({ path: p('b.md'), text: 'mine', bom: false, expectedMtimeMs: null }))
+      .toMatchObject({ ok: false, reason: 'conflict', disk: { path: 'b.md' } });
+    expect(await fs.readFile(ws.abs('a.md'), 'utf8')).toBe('theirs');
+    expect(await fs.readFile(ws.abs('b.md'), 'utf8')).toBe('theirs');
+    expect((await fs.readdir(ws.root)).sort()).toEqual(['a.md', 'b.md']);
+  });
+
+  it('cleans partial staging files on a failed write', async () => {
+    const { wp } = await setup({}, { fs: { ...fs,
+      async writeFile(path) {
+        await fs.writeFile(path, 'partial');
+        throw new Error('disk full');
+      },
+    } });
+    expect(await wp.createFile(p('a.md'), 'mine')).toMatchObject({ ok: false, message: 'disk full' });
+    expect(await fs.readdir(ws.root)).toEqual([]);
   });
 
   it('retries the rename on EPERM/EBUSY with doubling backoff, then gives up', async () => {

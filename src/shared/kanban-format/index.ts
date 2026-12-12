@@ -37,6 +37,8 @@ export interface KanbanLane {
 }
 
 export interface KanbanBoard {
+  /** Original markup retained by immutable operations and omitted for newly built boards. */
+  source?: KanbanSource;
   frontmatter: string;
   preamble: string;
   lanes: KanbanLane[];
@@ -114,178 +116,206 @@ function formatLaneHeading(lane: KanbanLane): string {
   return lane.wipLimit && lane.wipLimit > 0 ? `${lane.title} (${lane.wipLimit})` : lane.title;
 }
 
-const SETTINGS_BLOCK = /\n*%%[ \t]*kanban:settings[ \t]*\n```(?:json)?[ \t]*\n([\s\S]*?)\n```[ \t]*\n%%\s*$/i;
+/** Keep layout separate from the editable model. Unknown Markdown stays in its
+ * original slot, and a moved card carries its own spelling and indentation. */
+interface SourceSection {
+  heading: string;
+  title: string;
+  complete: boolean;
+  parts: (string | { card: true } | { marker: string })[];
+}
 
-/** Parses Obsidian Kanban Markdown into a structured `KanbanBoard`. */
+interface KanbanSource {
+  text: string;
+  header: string;
+  lanes: Map<string, SourceSection>;
+  archive?: SourceSection;
+  cards: Map<string, { original: KanbanCard; raw: string; firstLine: number; lastLine: number }>;
+  settingsBlock: string;
+  settings: KanbanSettings;
+  invalidSettings: boolean;
+}
+
+const SETTINGS_BLOCK = /^%%[ \t]*kanban:settings[ \t]*\r?\n```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```[ \t]*\r?\n%%\s*$(?![\s\S])/im;
+const TASK = /^([-*+][ \t]+)\[([ xX])\]([ \t]*)(.*)$/;
+const BULLET = /^([-*+][ \t]+)(.*)$/;
+const INDENT = /^(?:\t| {2})/;
+
+/** Parse the model and retain raw lines, including mixed endings and final whitespace. */
 export function parseKanban(rawText: string): KanbanBoard {
-  const eol: '\n' | '\r\n' = rawText.includes('\r\n') ? '\r\n' : '\n';
-  let text = (rawText.startsWith('\uFEFF') ? rawText.slice(1) : rawText).replace(/\r\n/g, '\n');
+  const eol = rawText.includes('\r\n') ? '\r\n' : '\n';
+  const bom = rawText.startsWith('\uFEFF') ? '\uFEFF' : '';
+  let text = rawText.slice(bom.length);
+  const fm = /^(---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*)(?:\r?\n|$)/.exec(text);
+  if (fm) text = text.slice(fm[0].length);
 
-  // 1. Extract leading YAML frontmatter if present.
-  let frontmatter = '';
-  const fmMatch = /^(---[ \t]*\n[\s\S]*?\n---[ \t]*)(?:\n|$)/.exec(text);
-  if (fmMatch) {
-    frontmatter = fmMatch[1]!;
-    text = text.slice(fmMatch[0].length);
-  }
-
-  // 2. Extract trailing Obsidian `%% kanban:settings ... %%` JSON block.
   let settings: KanbanSettings = { 'kanban-plugin': 'board', 'show-checkboxes': true };
-  const settingsMatch = SETTINGS_BLOCK.exec(text);
-  if (settingsMatch) {
-    text = text.slice(0, settingsMatch.index);
+  const block = SETTINGS_BLOCK.exec(text);
+  let invalidSettings = false;
+  if (block) {
+    text = text.slice(0, block.index);
     try {
-      const parsed = JSON.parse(settingsMatch[1]!.trim()) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        settings = { ...settings, ...(parsed as KanbanSettings) };
-      }
+      const parsed: unknown = JSON.parse(block[1]!);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) invalidSettings = true;
+      else settings = { ...settings, ...parsed };
     } catch {
-      // Keep default settings if trailing JSON is malformed.
+      invalidSettings = true;
     }
   }
 
-  // 3. Split optional archive section (`***` horizontal rule followed by `## Archive`).
-  let mainText = text;
-  let archiveText = '';
-  const archiveSplit = /\n[ \t]*\*{3,}[ \t]*\n+/.exec(text);
-  if (archiveSplit) {
-    const after = text.slice(archiveSplit.index + archiveSplit[0].length);
-    if (/^##[ \t]+Archive\b/i.test(after.trimStart())) {
-      mainText = text.slice(0, archiveSplit.index);
-      archiveText = after;
-    }
-  }
-
-  // 4. Parse lanes & cards from mainText.
-  const lines = mainText.split('\n');
-  const preambleLines: string[] = [];
+  const source: KanbanSource = {
+    text: rawText, header: bom + (fm?.[0] ?? ''), lanes: new Map(), cards: new Map(),
+    settingsBlock: block?.[0] ?? '', settings: { ...settings }, invalidSettings,
+  };
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const firstLine = 1 + (source.header.match(/\n/g)?.length ?? 0);
+  const content = (i: number) => (lines[i] ?? '').replace(/\r?\n$/, '');
   const lanes: KanbanLane[] = [];
-  let curLane: KanbanLane | null = null;
-  let curCard: KanbanCard | null = null;
-
-  const pushCardLine = (card: KanbanCard, continuation: string) => {
-    card.text = `${card.text}\n${continuation}`;
-  };
-
-  for (const line of lines) {
-    const heading = /^##[ \t]+(.+?)[ \t]*$/.exec(line);
-    if (heading) {
-      curCard = null;
-      const { title, wipLimit } = parseLaneHeading(heading[1]!);
-      curLane = { id: makeId('lane'), title, complete: false, ...(wipLimit ? { wipLimit } : {}), cards: [] };
-      lanes.push(curLane);
-      continue;
-    }
-
-    if (!curLane) {
-      preambleLines.push(line);
-      continue;
-    }
-
-    if (/^\*\*Complete\*\*[ \t]*$/i.test(line.trim()) && curLane.cards.length === 0) {
-      curLane.complete = true;
-      continue;
-    }
-
-    const task = /^[-*+][ \t]+\[([ xX])\][ \t]*(.*)$/.exec(line);
-    if (task) {
-      curCard = { id: makeId('card'), checked: task[1]!.toLowerCase() === 'x', text: task[2]! };
-      curLane.cards.push(curCard);
-      continue;
-    }
-
-    // Plain bullet item inside a lane (also accepted as an unchecked card for compatibility with regular `.md` files).
-    const bullet = /^[-*+][ \t]+(.*)$/.exec(line);
-    if (bullet) {
-      curCard = { id: makeId('card'), checked: false, text: bullet[1]! };
-      curLane.cards.push(curCard);
-      continue;
-    }
-
-    // Indented continuation line belonging to the current card.
-    if (curCard && /^(?:\t| {2,})\S/.test(line)) {
-      pushCardLine(curCard, line.replace(/^(?:\t| {2})/, ''));
-      continue;
-    }
-
-    if (line.trim() === '') {
-      curCard = null;
-    }
-  }
-
-  // 5. Parse archived cards if present.
   const archive: KanbanCard[] = [];
-  if (archiveText) {
-    let archCard: KanbanCard | null = null;
-    for (const line of archiveText.split('\n')) {
-      if (/^##[ \t]+Archive\b/i.test(line)) continue;
-      const task = /^[-*+][ \t]+\[([ xX])\][ \t]*(.*)$/.exec(line);
-      if (task) {
-        archCard = { id: makeId('arch'), checked: task[1]!.toLowerCase() === 'x', text: task[2]! };
-        archive.push(archCard);
+  let section: SourceSection | undefined;
+  let cards: KanbanCard[] = [];
+  let fence: string | null = null;
+  let preamble = '';
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    const line = content(i);
+    // Never interpret example Markdown in a fenced block as live cards or lanes.
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (fence || delimiter) {
+      if (!fence) fence = delimiter![1]!;
+      else if (delimiter?.[1]?.startsWith(fence) && !delimiter[2]?.trim()) fence = null;
+      if (section) section.parts.push(raw);
+      else preamble += raw;
+      continue;
+    }
+
+    if (!source.archive && /^\*{3,}[ \t]*$/.test(line)) {
+      let j = i + 1;
+      while (j < lines.length && !content(j).trim()) j++;
+      if (/^##[ \t]+Archive[ \t]*$/i.test(content(j))) {
+        section = { heading: lines.slice(i, j + 1).join(''), title: '', complete: false, parts: [] };
+        source.archive = section;
+        cards = archive;
+        i = j;
         continue;
-      }
-      const bullet = /^[-*+][ \t]+(.*)$/.exec(line);
-      if (bullet) {
-        archCard = { id: makeId('arch'), checked: true, text: bullet[1]! };
-        archive.push(archCard);
-        continue;
-      }
-      if (archCard && /^(?:\t| {2,})\S/.test(line)) {
-        pushCardLine(archCard, line.replace(/^(?:\t| {2})/, ''));
-      } else if (line.trim() === '') {
-        archCard = null;
       }
     }
-  }
+    const heading = /^##[ \t]+(.+?)[ \t]*$/.exec(line);
+    if (heading && !source.archive) {
+      const lane: KanbanLane = { id: makeId('lane'), ...parseLaneHeading(heading[1]!), complete: false, cards: [] };
+      lanes.push(lane);
+      cards = lane.cards;
+      section = { heading: raw, title: formatLaneHeading(lane), complete: false, parts: [] };
+      source.lanes.set(lane.id, section);
+      continue;
+    }
+    if (!section) {
+      preamble += raw;
+      continue;
+    }
+    if (!source.archive && !section.complete && cards.length === 0 && /^\*\*Complete\*\*$/i.test(line.trim())) {
+      lanes[lanes.length - 1]!.complete = section.complete = true;
+      section.parts.push({ marker: raw });
+      continue;
+    }
 
-  const preamble = preambleLines.join('\n').trim();
+    const task = TASK.exec(line);
+    const bullet = task ?? BULLET.exec(line);
+    if (!bullet) {
+      section.parts.push(raw);
+      continue;
+    }
+    const start = i;
+    const body = [task ? task[4]! : bullet[2]!];
+    // Blank lines belong to the card only when followed by more indented detail.
+    // The writer uses a single tab even on an empty paragraph.
+    let j = i + 1;
+    while (j < lines.length) {
+      const next = content(j);
+      if (INDENT.test(next)) {
+        while (i + 1 < j) {
+          body.push('');
+          i++;
+        }
+        body.push(next.replace(INDENT, ''));
+        i = j;
+      } else if (next.trim()) break;
+      j++;
+    }
+    const card = { id: makeId('card'), text: body.join('\n'), checked: task ? task[2] !== ' ' : !!source.archive };
+    cards.push(card);
+    source.cards.set(card.id, { original: { ...card }, raw: lines.slice(start, i + 1).join(''), firstLine: firstLine + start, lastLine: firstLine + i });
+    section.parts.push({ card: true });
+  }
+  source.header += preamble;
+  if (/^%%[ \t]*kanban:settings\b/im.test(text)) source.invalidSettings = true;
   return {
-    frontmatter: frontmatter || DEFAULT_FRONTMATTER,
-    preamble,
-    lanes,
-    archive,
-    settings,
-    eol,
+    frontmatter: fm?.[1]?.replace(/\r\n/g, '\n') || DEFAULT_FRONTMATTER,
+    preamble: preamble.trim().replace(/\r\n/g, '\n'), lanes, archive, settings, eol, source,
   };
 }
 
-function serializeCard(card: KanbanCard): string {
-  const lines = card.text.split(/\r?\n/);
-  const head = `- [${card.checked ? 'x' : ' '}] ${lines[0] ?? ''}`;
-  if (lines.length === 1) return head;
-  const rest = lines.slice(1).map((l) => `\t${l}`);
-  return [head, ...rest].join('\n');
+/** A checkbox edit replaces just its marker. Only a changed card body is reindented. */
+function serializeCard(board: KanbanBoard, card: KanbanCard): string {
+  const saved = board.source?.cards.get(card.id);
+  const mark = card.checked ? 'x' : ' ';
+  if (saved && saved.original.text === card.text) {
+    if (saved.original.checked === card.checked) return saved.raw;
+    return saved.raw.replace(/^([-*+][ \t]+)(?:\[[ xX]\])?/, (prefix, bullet: string) =>
+      prefix === bullet ? `${bullet}[${mark}] ` : `${bullet}[${mark}]`);
+  }
+  const first = saved?.raw.split('\n', 1)[0]?.replace(/\r$/, '') ?? '';
+  const task = TASK.exec(first);
+  const bullet = task?.[1] ?? BULLET.exec(first)?.[1] ?? '- ';
+  const check = task && saved?.original.checked === card.checked ? task[2] : mark;
+  const end = saved ? (/\r?\n$/.exec(saved.raw)?.[0] ?? '') : board.eol;
+  return `${bullet}[${check}]${task?.[3] ?? ' '}${card.text.replace(/\r?\n/g, board.eol + '\t')}${end}`;
 }
 
-/** Serializes a `KanbanBoard` back to clean Obsidian-compatible Markdown. */
+/** Serialize edits without normalizing surrounding prose, code, YAML or settings. */
 export function serializeKanban(board: KanbanBoard): string {
-  const parts: string[] = [];
-  parts.push(board.frontmatter || DEFAULT_FRONTMATTER);
-  if (board.preamble) parts.push(board.preamble);
-
-  for (const lane of board.lanes) {
-    const section: string[] = [`## ${formatLaneHeading(lane)}`];
-    if (lane.complete) section.push('', '**Complete**');
-    else section.push('');
-    for (const card of lane.cards) {
-      section.push(serializeCard(card));
+  const { source, eol } = board;
+  let out = source?.header ?? [board.frontmatter || DEFAULT_FRONTMATTER, board.preamble].filter(Boolean).join('\n\n').replace(/\r?\n/g, eol) + eol + eol;
+  const append = (raw: string) => {
+    if (!raw) return;
+    if (out && out !== '\uFEFF' && !out.endsWith('\n')) out += eol;
+    out += raw;
+  };
+  const writeSection = (lane: KanbanLane | null, original?: SourceSection) => {
+    const cards = lane?.cards ?? board.archive;
+    const title = lane ? formatLaneHeading(lane) : '';
+    if (!original) append(lane ? `## ${title}${eol}${eol}` : ['***', '', '## Archive', '', ''].join(eol));
+    else if (!lane || original.title === title) append(original.heading);
+    else append(original.heading.replace(/^(##[ \t]+).*?(?=[ \t]*(?:\r?\n)?$)/, (_, prefix: string) => prefix + title));
+    if (lane?.complete && !original?.complete) append(`**Complete**${eol}`);
+    let index = 0;
+    for (const part of original?.parts ?? []) {
+      if (typeof part === 'string') append(part);
+      else if ('marker' in part) {
+        if (lane?.complete) append(part.marker);
+      } else if (index < cards.length) append(serializeCard(board, cards[index++]!));
     }
-    if (lane.cards.length === 0) section.push('');
-    parts.push(section.join('\n'));
-  }
+    while (index < cards.length) append(serializeCard(board, cards[index++]!));
+  };
 
-  if (board.archive.length > 0) {
-    const archLines = ['***', '', '## Archive', ''];
-    for (const card of board.archive) archLines.push(serializeCard(card));
-    parts.push(archLines.join('\n'));
+  // Never let deleting a list also delete prose or fenced examples the board didn't display.
+  const kept = new Set(board.lanes.map((lane) => lane.id));
+  for (const [id, section] of source?.lanes ?? []) {
+    if (!kept.has(id) && section.parts.some((p) => typeof p === 'string' && p.trim())) {
+      throw new Error('This list also contains other text. Use Markdown view to review it before deleting the list.');
+    }
   }
+  for (const lane of board.lanes) writeSection(lane, source?.lanes.get(lane.id));
+  if (board.archive.length || source?.archive) writeSection(null, source?.archive);
 
   const settingsJson = JSON.stringify(board.settings);
-  parts.push(`%% kanban:settings\n\`\`\`\n${settingsJson}\n\`\`\`\n%%`);
-
-  const lf = `${parts.join('\n\n').replace(/\n{4,}/g, '\n\n\n')}\n`;
-  return board.eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
+  if (source && JSON.stringify(source.settings) === settingsJson) append(source.settingsBlock);
+  else {
+    if (source?.invalidSettings) throw new Error('Fix the Kanban settings in Markdown view before changing them here.');
+    append(['%% kanban:settings', '```', settingsJson, '```', '%%', ''].join(eol));
+  }
+  return out;
 }
 
 /* ============================================================================
@@ -557,4 +587,43 @@ export function sortLaneCards(board: KanbanBoard, laneId: string, by: 'dueDate' 
       return { ...l, cards };
     }),
   };
+}
+
+/** The indices are meaningful only on the parsed snapshot where editing started. */
+export type KanbanDraft = { board: KanbanBoard; draft: string } & (
+  | { kind: 'editCard'; laneIdx: number; cardIdx: number }
+  | { kind: 'addCard' | 'editLane'; laneIdx: number }
+  | { kind: 'addLane' }
+);
+
+export function hasDraftChanges(edit: KanbanDraft): boolean {
+  if (!edit.draft.trim()) return false;
+  switch (edit.kind) {
+    case 'editCard': return edit.draft !== edit.board.lanes[edit.laneIdx]?.cards[edit.cardIdx]?.text;
+    case 'editLane': return edit.draft.trim() !== edit.board.lanes[edit.laneIdx]?.title;
+    default: return true;
+  }
+}
+
+/** A stale draft is a recovery snapshot only. Never replay its indices on a newer board. */
+export function prepareKanbanDraft(edit: KanbanDraft, currentText: string | undefined): { stale: boolean; text: string } | null {
+  if (!hasDraftChanges(edit)) return null;
+  const { board, draft } = edit;
+  let next: KanbanBoard;
+  if (edit.kind === 'addLane') next = addLane(board, draft);
+  else {
+    const lane = board.lanes[edit.laneIdx]!;
+    if (edit.kind === 'editCard') next = updateCard(board, lane.id, lane.cards[edit.cardIdx]!.id, { text: draft });
+    else if (edit.kind === 'addCard') next = addCard(board, lane.id, draft);
+    else next = renameLane(board, lane.id, draft);
+  }
+  return { stale: currentText === undefined || currentText !== board.source?.text, text: serializeKanban(next) };
+}
+
+/** New notes are created beside the board. A relative link is unique, even if
+ * the same note name exists elsewhere, and keeps the target after a move. */
+export function extractedNoteLink(fileName: string): string {
+  const label = fileName.replace(/\.md$/i, '').replace(/[[\]]/g, '');
+  const url = encodeURIComponent(fileName).replace(/\(/g, '%28').replace(/\)/g, '%29');
+  return `[${label}](./${url})`;
 }

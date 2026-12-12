@@ -15,6 +15,8 @@ export interface WatcherHandle extends Watcher {
 }
 
 export interface WatcherOptions {
+  /** Shared with the write path before the native subscription is ready. */
+  selfChanges?: ReturnType<typeof createSelfChanges>;
   /** Real path of the workspace root. */
   root: string;
   caseInsensitive: boolean;
@@ -33,12 +35,8 @@ export function nativeBackend(platform: NodeJS.Platform = process.platform): par
   return 'inotify';
 }
 
-export async function createWatcher(options: WatcherOptions): Promise<WatcherHandle> {
-  const { root, caseInsensitive } = options;
-  const ignored = createIgnoreMatcher(options.ignoreGlobs);
-  const listeners = new Set<(changes: FileChange[]) => void>();
+export function createSelfChanges(caseInsensitive: boolean) {
   const expectations = new Map<string, ExpectedSelfChange>();
-  let chain = Promise.resolve();
 
   const isSelf = (change: FileChange): boolean => {
     const path = change.type === 'delete' ? change.path : change.stat.path;
@@ -50,8 +48,22 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
       expectations.delete(key); // Recreated by someone else.
       return false;
     }
-    return change.type !== 'delete' && change.stat.mtimeMs === exp.mtimeMs && change.stat.size === exp.size;
+    if (change.type !== 'delete' && change.stat.mtimeMs === exp.mtimeMs && change.stat.size === exp.size) return true;
+    expectations.delete(key);
+    return false;
   };
+  return {
+    isSelf,
+    expectSelfChange(change: ExpectedSelfChange) { expectations.set(wsPathKey(change.path, caseInsensitive), change); },
+  };
+}
+
+export async function createWatcher(options: WatcherOptions): Promise<WatcherHandle> {
+  const { root, caseInsensitive } = options;
+  const ignored = createIgnoreMatcher(options.ignoreGlobs);
+  const listeners = new Set<(changes: FileChange[]) => void>();
+  const { isSelf, expectSelfChange } = options.selfChanges ?? createSelfChanges(caseInsensitive);
+  let chain = Promise.resolve();
 
   const toChange = async (event: parcel.Event): Promise<FileChange | null> => {
     const path = wsPathFromAbsolute(root, event.path, caseInsensitive);
@@ -92,9 +104,7 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    expectSelfChange(change) {
-      expectations.set(wsPathKey(change.path, caseInsensitive), change);
-    },
+    expectSelfChange,
     async close() {
       listeners.clear();
       await subscription.unsubscribe();

@@ -6,13 +6,23 @@ import type { SearchResult } from '../../contracts/text-index';
 import { tempWorkspace } from '../test-fixtures';
 import { SearchIndex } from './engine';
 import { searchableText } from './extract';
-import { fold, parseQuery } from './query';
+import { fold, parseQuery, termCounts, words } from './query';
 import { hasPhrases, snippetsOf } from './snippets';
 import { createWorkerCore, type FromWorker, type ToWorker } from './worker-core';
 
 const search = (index: SearchIndex, q: string) => index.search(parseQuery(q)).map((c) => c.path);
 
 describe('query', () => {
+  it('counts long notes token by token using the same words as queries', () => {
+    const line = 'CAFÉ Café ecole 🎹 工作 abc_123 𐐀 ' + 'x'.repeat(65) + '\n';
+    const { counts, length } = termCounts(line.repeat(10000));
+    const expected = new Map<string, number>();
+    for (const word of words(line)) expected.set(word, (expected.get(word) ?? 0) + 10000);
+    expect(counts).toEqual(expected);
+    expect(length).toBe(words(line).length * 10000);
+    expect(termCounts('Next').length).toBe(1);
+  });
+
   it('folds case and accents', () => {
     expect(fold('Café ÉCOLE')).toBe('cafe ecole');
   });
@@ -26,6 +36,20 @@ describe('query', () => {
 });
 
 describe('index', () => {
+  it('keeps reactivated words and exact matches even with dozens of common expansions', () => {
+    const index = new SearchIndex();
+    index.set('one.md', 'zebra');
+    expect(search(index, 'zebra')).toEqual(['one.md']);
+    index.set('one.md', 'pony');
+    expect(search(index, 'zebra')).toEqual([]);
+    index.set('one.md', 'zebra');
+    expect(search(index, 'zebra')).toEqual(['one.md']);
+    const expansions = Array.from({ length: 80 }, (_, i) => 'zebra' + i).join(' ');
+    index.set('two.md', expansions);
+    index.set('three.md', expansions);
+    expect(search(index, 'zebra')).toContain('one.md');
+  });
+
   it('needs every word, matches the last as a prefix, and ranks file names first', () => {
     const index = new SearchIndex();
     index.set('notes/fox.md', 'The quick brown animal.');
@@ -73,6 +97,14 @@ describe('searchable text', () => {
 });
 
 describe('snippets and phrases', () => {
+  it('shows the actual phrase over partial matches, including folded words and phrases across lines', () => {
+    const q = parseQuery('"project plan"');
+    const text = 'project\nproject\nplan\nThe próject, plan\n';
+    expect(snippetsOf(text, q)).toEqual([{ line: 4, text: 'The próject, plan', ranges: [[4, 17]] }]);
+    expect(snippetsOf('Project\r\nplan', q)).toEqual([{ line: 1, text: 'Project plan', ranges: [[0, 12]] }]);
+    expect(snippetsOf('project extra plan', q)).toEqual([]);
+  });
+
   it('finds whole words and the prefix, keeping offsets through accents', () => {
     const q = parseQuery('café fo');
     const [s] = snippetsOf('line one\nA Café near the forest, a fox.\nnone', q);
@@ -147,6 +179,17 @@ describe('worker core', () => {
     expect(got(100)).toMatchObject({ result: {} });
     expect(got(101)).toMatchObject({ result: { hits: [], total: 0 } });
     expect(got(102)).toMatchObject({ result: { total: 1 } });
+  });
+
+  it('reports partial phrase results and offers a complete check beyond the initial 400 candidates', async () => {
+    ws = await tempWorkspace({ 'z.md': 'red fox' });
+    const { handle, ask } = core();
+    handle({ type: 'init', root: ws.root, caseInsensitive: false, textSizeLimitBytes: 1000, ignoreGlobs: [] });
+    for (let i = 0; i < 401; i++) handle({ type: 'set', path: i + '.md', text: 'fox red' });
+    handle({ type: 'set', path: 'z.md', text: 'red fox' });
+    const query = (verifyAll: boolean) => ask<SearchResult>((id) => ({ type: 'search', id, query: '"red fox"', limit: 10, verifyAll }));
+    expect(await query(false)).toMatchObject({ hits: [], partial: true });
+    expect(await query(true)).toMatchObject({ hits: [{ path: 'z.md' }], total: 1 });
   });
 
   it('after a torture session of outside edits, equals a cold rebuild', async () => {
