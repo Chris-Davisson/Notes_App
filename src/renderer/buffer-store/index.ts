@@ -450,6 +450,11 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
         .map((e) => e.buffer.path);
     },
 
+    hasUnsaved(path) {
+      const e = entries.get(key(path));
+      return !!e && (e.buffer.state === 'dirty' || e.buffer.state === 'saving' || e.buffer.state === 'conflict' || hasPending(e));
+    },
+
     async refresh(path) {
       const e = entries.get(key(path));
       if (e) await enqueue(e, () => external(e));

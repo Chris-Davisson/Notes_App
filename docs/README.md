@@ -9,6 +9,7 @@ Documentation index, precedence rules, and settled invariants for **Notes App**.
 3. **`../config/`** — Live visual tokens (`tokens.json`), behavioral tunables (`behavior.json`), and performance budgets (`budgets.json`).
 4. **`../src/<process>/<block>/BLOCK.md`** — Per-block responsibilities, internals, dependencies, owned budget rows, and tests. Read only the blocks you are modifying.
 5. **`VISION.md`** — Prescriptive design principles, non-goals, building-block philosophy, Performance Budget targets, Config Values reference table, architectural invariants (Clarifications 1–8), and Block Inventory.
+6. **`RELEASE.md`** — Automated verification gates and checklists for taking builds from test-worthy (alpha/dogfooding) to release-worthy (signed public distribution).
 
 ## Rules for Working With Docs
 

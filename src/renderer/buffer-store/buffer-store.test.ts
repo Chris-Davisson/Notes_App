@@ -70,13 +70,13 @@ afterEach(() => vi.useRealTimers());
 
 type Snapshot = (buffer: { path: WsPath; text: string }) => Promise<void>;
 
-function setup(files: Record<string, string>, beforeConflict?: Snapshot, beforeDiscard?: Snapshot) {
+function setup(files: Record<string, string>, beforeConflict?: Snapshot, beforeDiscard?: Snapshot, caseInsensitive = false) {
   const fake = fakeApi(files);
   const store = createBufferStore({
     api: fake.api,
     sessionId: 'workspace-a',
     autosaveDebounceMs: DEBOUNCE,
-    caseInsensitive: false,
+    caseInsensitive,
     ...(beforeConflict ? { beforeConflict } : {}),
     ...(beforeDiscard ? { beforeDiscard } : {}),
   });
@@ -539,5 +539,19 @@ describe('edits during disk operations', () => {
     read.resume();
     await Promise.all([opening, closing]);
     expect(store.get(path)).toBeUndefined();
+  });
+
+  it('reports hasUnsaved case-insensitively across dirty state and pending flushers', async () => {
+    const { store } = setup({ 'Notes/Board.kanban': 'clean' }, undefined, undefined, true);
+    await store.open(p('Notes/Board.kanban'));
+    expect(store.hasUnsaved(p('notes/board.kanban'))).toBe(false);
+    let pending = true;
+    store.addFlusher(p('Notes/Board.kanban'), { pending: () => pending, flush: async () => {} });
+    expect(store.hasUnsaved(p('notes/board.kanban'))).toBe(true);
+    pending = false;
+    expect(store.hasUnsaved(p('notes/board.kanban'))).toBe(false);
+    store.edit(p('Notes/Board.kanban'), 'dirty', 'user');
+    expect(store.hasUnsaved(p('notes/board.kanban'))).toBe(true);
+    expect(store.hasUnsaved(p('other.md'))).toBe(false);
   });
 });

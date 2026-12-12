@@ -78,4 +78,6 @@ export interface BufferStore {
   subscribe(path: WsPath | '*', listener: (event: BufferEvent) => void): Unsubscribe;
   /** Paths whose buffer holds text not on disk (dirty, saving, or in conflict): an in-app move leaves their links alone; a Live Web page sends them on mount. */
   unsavedPaths(): WsPath[];
+  /** True when the path's buffer holds edits not on disk (dirty, saving, conflict, or pending flusher). Case-folded on Windows/macOS. */
+  hasUnsaved(path: WsPath): boolean;
 }

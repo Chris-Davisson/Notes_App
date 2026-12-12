@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { Stats } from 'node:fs';
+import type { Dirent, Stats } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { constants as zlibConstants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib';
@@ -21,11 +21,11 @@ import type {
   WriteTextRequest,
 } from '../../contracts/write-path';
 import { extractArchiveEntry, listArchive, parseOfficeContainer } from '../../shared/binary-formats';
-import { WRITE_TEMP_PREFIX } from '../../shared/ignore';
+import { type IgnoreMatcher, isWriteTemp, WRITE_TEMP_PREFIX } from '../../shared/ignore';
 import { extensionOf } from '../../shared/mime';
 import { pdfPageSizes } from '../../shared/pdf-pages';
 import { decode, encode } from '../../shared/text-codec';
-import { wsPathKey } from '../../shared/workspace-path';
+import { wsDirname, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { AccessError } from '../access';
 import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { toFileStat } from '../fs-stat';
@@ -36,7 +36,7 @@ import { toFileStat } from '../fs-stat';
  * The expectation is set before the final rename (a rename keeps the temp
  * file's mtime), so the watcher can never see the app's own write first.
  */
-export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readFile' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
+export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readdir' | 'readFile' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
 
 export interface WritePathOptions {
   access: { resolve(path: WsPath, mode?: 'existing' | 'new'): Promise<string> };
@@ -47,6 +47,7 @@ export interface WritePathOptions {
   renameRetryCount: number;
   renameRetryBackoffMs: number;
   caseInsensitive: boolean;
+  ignored?: IgnoreMatcher;
   fs?: WriteFs;
   sleep?: (ms: number) => Promise<void>;
   /** Every successful mutation, so the scanner's entry list stays current. */
@@ -77,6 +78,7 @@ export type WritePath = ReturnType<typeof createWritePath>;
 export function createWritePath(options: WritePathOptions) {
   const fs = options.fs ?? nodeFs;
   const hooks = options.hooks ?? NO_HOOKS;
+  const ignored = options.ignored ?? (() => false);
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const locks = new Map<string, Promise<unknown>>();
   // Approval belongs to exact bytes in this workspace session. A version
@@ -207,6 +209,62 @@ export function createWritePath(options: WritePathOptions) {
   }
 
   const changed = (changes: FileChange[]) => options.onMutated?.(changes);
+
+  /** Creates missing parent directories and reports each created folder so the scanner tree stays connected. */
+  async function ensureParentDirs(path: WsPath, absolute: string): Promise<FileStat[]> {
+    const missing: { ws: WsPath; abs: string }[] = [];
+    let ws = wsDirname(path);
+    let abs = dirname(absolute);
+    while (ws) {
+      if (await stat(abs)) break;
+      missing.push({ ws, abs });
+      ws = wsDirname(ws);
+      abs = dirname(abs);
+    }
+    if (!missing.length) return [];
+    await fs.mkdir(dirname(absolute), { recursive: true });
+    missing.reverse();
+    const created: FileStat[] = [];
+    for (const dir of missing) {
+      const s = await stat(dir.abs);
+      if (!s) continue;
+      const entry = toFileStat(dir.ws, s);
+      if (!ignored(dir.ws)) {
+        options.watcher.expectSelfChange({ type: 'present', path: entry.path, mtimeMs: entry.mtimeMs, size: 0 });
+        created.push(entry);
+      }
+    }
+    return created;
+  }
+
+  /** Lists a folder and its non-ignored, non-symlink descendants so scanner and indexes stay current after folder moves/copies. */
+  async function collectTree(rootPath: WsPath, rootAbs: string): Promise<FileStat[]> {
+    const rootStat = await stat(rootAbs);
+    if (!rootStat) return [];
+    const out: FileStat[] = [toFileStat(rootPath, rootStat)];
+    if (!rootStat.isDirectory()) return out;
+    const stack: { ws: WsPath; abs: string }[] = [{ ws: rootPath, abs: rootAbs }];
+    while (stack.length) {
+      const dir = stack.pop()!;
+      let items: Dirent[];
+      try {
+        items = await fs.readdir(dir.abs, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const item of items) {
+        if (item.isSymbolicLink() || isWriteTemp(item.name)) continue;
+        const childWs = wsJoin(dir.ws, item.name.normalize('NFC'));
+        if (ignored(childWs)) continue;
+        const childAbs = join(dir.abs, item.name);
+        const childStat = await stat(childAbs);
+        if (!childStat) continue;
+        out.push(toFileStat(childWs, childStat));
+        if (childStat.isDirectory()) stack.push({ ws: childWs, abs: childAbs });
+      }
+    }
+    return out;
+  }
 
   return {
     /** Up to `maxBytes` of a text file, cut back to a whole UTF-8 character. */
@@ -532,13 +590,17 @@ export function createWritePath(options: WritePathOptions) {
             throw new WriteConflict(toFileStat(path, current!));
           }
           const bytes = await encodeFor(path, request.text, request.bom, original);
+          let parents: FileStat[] = [];
           if (current) await hooks.beforeOverwrite(path);
-          else await fs.mkdir(dirname(absolute), { recursive: true });
+          else parents = await ensureParentDirs(path, absolute);
           const s = await atomicWrite(path, absolute, bytes, current, !linked);
           const contentHash = digest(bytes);
           if (richDocFormat(path)) editableDocuments.set(documentKey(path), contentHash);
           await hooks.afterWrite(path, request.text, request.source ?? 'app');
-          changed([{ type: current ? 'update' : 'create', stat: s }]);
+          changed([
+            ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+            { type: current ? 'update' : 'create', stat: s },
+          ]);
           return { ok: true, stat: s, contentHash };
         }),
       );
@@ -549,12 +611,15 @@ export function createWritePath(options: WritePathOptions) {
         guard(async () => {
           const absolute = await options.access.resolve(path, 'new');
           if (await stat(absolute)) return { ok: false, reason: 'exists' };
-          await fs.mkdir(dirname(absolute), { recursive: true });
+          const parents = await ensureParentDirs(path, absolute);
           const bytes = await encodeFor(path, text, false, null);
           const s = await atomicWrite(path, absolute, bytes);
           if (richDocFormat(path)) editableDocuments.set(documentKey(path), digest(bytes));
           await hooks.afterWrite(path, text, 'app');
-          changed([{ type: 'create', stat: s }]);
+          changed([
+            ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+            { type: 'create', stat: s },
+          ]);
           return { ok: true, stat: s };
         }),
       );
@@ -567,6 +632,7 @@ export function createWritePath(options: WritePathOptions) {
           if (await stat(absolute)) return { ok: false, reason: 'exists' };
           await fs.mkdir(absolute);
           const s = toFileStat(path, (await stat(absolute))!);
+          options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: 0 });
           changed([{ type: 'create', stat: s }]);
           return { ok: true, stat: s };
         }),
@@ -580,17 +646,28 @@ export function createWritePath(options: WritePathOptions) {
           const target = await options.access.resolve(to, 'new');
           if (await stat(target)) return { ok: false, reason: 'exists' };
           const s = await fs.lstat(source);
+          const parents = await ensureParentDirs(to, target);
           if (s.isDirectory()) {
             await fs.cp(source, target, { recursive: true, errorOnExist: true, force: false });
-            const result = toFileStat(to, (await stat(target))!);
-            changed([{ type: 'create', stat: result }]);
+            const entries = await collectTree(to, target);
+            for (const entry of entries) {
+              options.watcher.expectSelfChange({ type: 'present', path: entry.path, mtimeMs: entry.mtimeMs, size: entry.size });
+            }
+            const result = entries[0] ?? toFileStat(to, (await stat(target))!);
+            changed([
+              ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+              ...entries.map((entry) => ({ type: 'create' as const, stat: entry })),
+            ]);
             return { ok: true, stat: result };
           }
           const tmp = tempBeside(target);
           try {
             await fs.copyFile(source, tmp, nodeFs.constants.COPYFILE_EXCL);
             const result = await publishNew(to, tmp, target);
-            changed([{ type: 'create', stat: result }]);
+            changed([
+              ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+              { type: 'create', stat: result },
+            ]);
             return { ok: true, stat: result };
           } finally {
             await fs.unlink(tmp).catch(() => {});
@@ -607,9 +684,13 @@ export function createWritePath(options: WritePathOptions) {
           const caseOnly = from !== to && wsPathKey(from, options.caseInsensitive) === wsPathKey(to, options.caseInsensitive);
           if (!caseOnly && (await stat(target))) return { ok: false, reason: 'exists' };
           const s = await fs.lstat(source);
-          if (!caseOnly) options.watcher.expectSelfChange({ type: 'absent', path: from });
-          options.watcher.expectSelfChange({ type: 'present', path: to, mtimeMs: s.mtimeMs, size: s.isDirectory() ? 0 : s.size });
-          await fs.mkdir(dirname(target), { recursive: true });
+          const before = s.isDirectory() ? await collectTree(from, source) : [toFileStat(from, s)];
+          for (const entry of before) {
+            const destPath = (to + entry.path.slice(from.length)) as WsPath;
+            if (!caseOnly) options.watcher.expectSelfChange({ type: 'absent', path: entry.path });
+            options.watcher.expectSelfChange({ type: 'present', path: destPath, mtimeMs: entry.mtimeMs, size: entry.size });
+          }
+          const parents = await ensureParentDirs(to, target);
           if (caseOnly) {
             // The file system treats both names as one file; go through a temp name so the case change lands.
             const tmp = tempBeside(source);
@@ -619,8 +700,13 @@ export function createWritePath(options: WritePathOptions) {
             await renameWithRetry(source, target);
           }
           await hooks.afterMove(from, to);
-          const result = toFileStat(to, s);
-          changed([{ type: 'delete', path: from }, { type: 'create', stat: result }]);
+          const moved = s.isDirectory() ? await collectTree(to, target) : [toFileStat(to, s)];
+          const result = moved[0] ?? toFileStat(to, s);
+          changed([
+            ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+            ...(caseOnly ? [] : [{ type: 'delete' as const, path: from }]),
+            ...moved.map((entry) => ({ type: 'create' as const, stat: entry })),
+          ]);
           return { ok: true, stat: result };
         }),
       );

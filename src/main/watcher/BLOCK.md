@@ -22,7 +22,7 @@ access, config
 
 The write path, startup reconciliation and native watcher share self-change expectations from the start of a workspace session. This covers writes made during subscription. A different event retires the old expectation.
 
-The backend is selected explicitly per platform (`nativeBackend`) so `@parcel/watcher` never blocks the main process probing synchronously for Watchman. `src/main/workspace.ts` subscribes after the initial directory listing without delaying tree display; `workspace-scanner`'s `reconcile` catches changes missed before watch attach. Always unsubscribe before quitting so native teardown never aborts the process.
+The backend is selected explicitly per platform (`nativeBackend`) so `@parcel/watcher` never blocks the main process probing synchronously for Watchman. `src/main/workspace.ts` subscribes after the initial directory listing without delaying tree display; `workspace-scanner`'s `reconcile` catches changes missed before watch attach. On macOS, `@parcel/watcher` loads lazily after `node-pty` so `pty.node`'s exception-aware `Napi::details::CallbackData::Wrapper` wins dyld weak-symbol coalescing instead of `watcher.node`'s no-exceptions copy aborting on C++ throws. Always unsubscribe before quitting so native teardown never aborts the process.
 
 ## Tests
 

@@ -2,8 +2,9 @@ import * as fs from 'node:fs/promises';
 import { basename } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
-import type { ExpectedSelfChange } from '../../contracts/watcher';
+import type { ExpectedSelfChange, FileChange } from '../../contracts/watcher';
 import type { MutationHooks } from '../../contracts/write-path';
+import { createIgnoreMatcher } from '../../shared/ignore';
 import { Access } from '../access';
 import { markdownToRichDoc } from '../rich-docs';
 import { tempWorkspace } from '../test-fixtures';
@@ -13,11 +14,12 @@ let ws: Awaited<ReturnType<typeof tempWorkspace>>;
 afterEach(() => ws?.dispose());
 const p = (s: string) => s as WsPath;
 
-async function setup(files: Record<string, string | Uint8Array>, overrides: { fs?: WriteFs; caseInsensitive?: boolean } = {}) {
+async function setup(files: Record<string, string | Uint8Array>, overrides: { fs?: WriteFs; caseInsensitive?: boolean; ignoreGlobs?: string[] } = {}) {
   ws = await tempWorkspace(files);
-  const access = await Access.create({ registryFile: `${ws.root}/../reg-${Date.now()}.json`, caseInsensitive: !!overrides.caseInsensitive });
+  const access = await Access.create({ registryFile: `${ws.root}/../reg-${Date.now()}-${Math.random()}.json`, caseInsensitive: !!overrides.caseInsensitive });
   await access.open(ws.root);
   const expected: ExpectedSelfChange[] = [];
+  const mutated: FileChange[][] = [];
   const calls: string[] = [];
   const hooks: MutationHooks = {
     beforeOverwrite: async (path) => void calls.push(`beforeOverwrite ${path}`),
@@ -36,10 +38,12 @@ async function setup(files: Record<string, string | Uint8Array>, overrides: { fs
     renameRetryCount: 3,
     renameRetryBackoffMs: 5,
     caseInsensitive: !!overrides.caseInsensitive,
+    ...(overrides.ignoreGlobs ? { ignored: createIgnoreMatcher(overrides.ignoreGlobs) } : {}),
+    onMutated: (changes) => mutated.push(changes),
     sleep: async (ms) => void sleeps.push(ms),
     ...(overrides.fs ? { fs: overrides.fs } : {}),
   });
-  return { wp, expected, calls, trash, sleeps };
+  return { wp, expected, mutated, calls, trash, sleeps };
 }
 
 describe('write-path', () => {
@@ -267,6 +271,49 @@ describe('write-path', () => {
     expect(renames[0]).toMatch(/^notes\.md→\.notesapp-tmp-/);
     expect(renames[1]).toMatch(/→Notes\.md$/);
     expect(await fs.readdir(ws.root)).toContain('Notes.md');
+  });
+
+  it('reports created parents and folder descendants on createFile, copy, move, and case-only folder rename', async () => {
+    const { wp, mutated, expected } = await setup(
+      { 'Dir/a.md': 'a', 'Dir/sub/b.md': 'b', 'Dir/node_modules/skip.js': 'x' },
+      { caseInsensitive: true, ignoreGlobs: ['node_modules'] },
+    );
+    const describeChanges = (changes: FileChange[]) =>
+      changes.map((c) => (c.type === 'delete' ? `delete ${c.path}` : `${c.type} ${c.stat.kind}:${c.stat.path}`)).sort();
+
+    expect((await wp.createFile(p('nested/deep/new.md'), 'hi')).ok).toBe(true);
+    expect(describeChanges(mutated.at(-1)!)).toEqual([
+      'create dir:nested',
+      'create dir:nested/deep',
+      'create file:nested/deep/new.md',
+    ]);
+
+    expect((await wp.copy(p('Dir'), p('Dir copy'))).ok).toBe(true);
+    expect(describeChanges(mutated.at(-1)!)).toEqual([
+      'create dir:Dir copy',
+      'create dir:Dir copy/sub',
+      'create file:Dir copy/a.md',
+      'create file:Dir copy/sub/b.md',
+    ]);
+    expect(expected.map((e) => `${e.type} ${e.path}`)).toContain('present Dir copy/sub/b.md');
+
+    expect((await wp.move({ from: p('Dir'), to: p('dir') })).ok).toBe(true);
+    expect(describeChanges(mutated.at(-1)!)).toEqual([
+      'create dir:dir',
+      'create dir:dir/sub',
+      'create file:dir/a.md',
+      'create file:dir/sub/b.md',
+    ]);
+
+    expect((await wp.move({ from: p('dir'), to: p('archive/dir') })).ok).toBe(true);
+    expect(describeChanges(mutated.at(-1)!)).toEqual([
+      'create dir:archive',
+      'create dir:archive/dir',
+      'create dir:archive/dir/sub',
+      'create file:archive/dir/a.md',
+      'create file:archive/dir/sub/b.md',
+      'delete dir',
+    ]);
   });
 
   it('refuses paths outside the workspace', async () => {

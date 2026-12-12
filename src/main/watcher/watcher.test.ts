@@ -32,6 +32,8 @@ async function start(files: Record<string, string> = {}) {
     await until(() => (warmedUp ? true : undefined), WARMUP_WAIT_MS).catch(() => {});
   }
   if (!warmedUp) throw new Error('watcher delivered no event for repeated writes right after subscribing');
+  // macOS FSEvents can deliver fixture writes from tempWorkspace alongside the warmup event.
+  seen.length = 0;
   return seen;
 }
 

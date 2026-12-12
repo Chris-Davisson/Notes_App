@@ -135,4 +135,80 @@ describe('workspace wiring', () => {
     expect(await invoke('ops:undo', moved.operation.id, false)).toEqual({ ok: true });
     expect(await readFile(ws.abs('notes/a.md'), 'utf8')).toBe('mine\r\n');
   });
+
+  it('keeps folder descendants in scanner and reference-index across folder moves, undo, and folder copies', async () => {
+    ws = await tempWorkspace({
+      'notes/a.md': '# A\n',
+      'notes/sub/deep.md': 'See [a](../a.md)\n',
+      'notes/node_modules/pkg.js': 'ignored\n',
+      'top.md': 'See [a](notes/a.md)\n',
+    });
+    const access = await Access.create({ registryFile: join(ws.root, '..', `reg-folder-${process.pid}.json`), caseInsensitive: false });
+    host = createWorkspaceHost(access, false, { historyRoot: join(ws.root, '..', `history-folder-${process.pid}`) });
+    await host.open(ws.root);
+    await host.history!.ready;
+    const listed = async () => ((await invoke('scanner:getEntries')) as { path: string }[]).map((e) => e.path).sort();
+
+    // Moving a non-empty folder (creating a new parent folder) keeps every descendant in the scanner.
+    const move = (await invoke('ops:move', 'notes', 'archive/notes', { rewriteReferences: true })) as { ok: true; operation: { id: string } };
+    expect(move.ok).toBe(true);
+    expect(await listed()).toEqual(['archive', 'archive/notes', 'archive/notes/a.md', 'archive/notes/sub', 'archive/notes/sub/deep.md', 'top.md']);
+    expect(((await invoke('refs:incoming', 'archive/notes/a.md')) as { source: string }[]).map((r) => r.source).sort()).toEqual([
+      'archive/notes/sub/deep.md',
+      'top.md',
+    ]);
+
+    // Undoing the folder move restores every descendant in the scanner and reference index.
+    expect(await invoke('ops:undo', move.operation.id, false)).toEqual({ ok: true });
+    expect(await listed()).toEqual(['archive', 'notes', 'notes/a.md', 'notes/sub', 'notes/sub/deep.md', 'top.md']);
+    expect(((await invoke('refs:incoming', 'notes/a.md')) as { source: string }[]).map((r) => r.source).sort()).toEqual([
+      'notes/sub/deep.md',
+      'top.md',
+    ]);
+
+    // Copying a non-empty folder adds all non-ignored descendants to both scanner and reference index.
+    expect(await invoke('fs:copy', 'notes', 'notes copy')).toMatchObject({ ok: true });
+    expect(await listed()).toEqual([
+      'archive',
+      'notes',
+      'notes copy',
+      'notes copy/a.md',
+      'notes copy/sub',
+      'notes copy/sub/deep.md',
+      'notes/a.md',
+      'notes/sub',
+      'notes/sub/deep.md',
+      'top.md',
+    ]);
+    expect(((await invoke('refs:outgoing', 'notes copy/sub/deep.md')) as { target: string | null }[]).map((r) => r.target)).toEqual(['notes copy/a.md']);
+  });
+
+  it('keeps folder descendants in scanner and reference-index on a case-only folder rename', async () => {
+    ws = await tempWorkspace({
+      'Notes/a.md': '# A\n',
+      'Notes/sub/deep.md': 'See [a](../a.md)\n',
+      'top.md': 'See [a](Notes/a.md)\n',
+    });
+    const access = await Access.create({ registryFile: join(ws.root, '..', `reg-case-${process.pid}.json`), caseInsensitive: true });
+    host = createWorkspaceHost(access, true, { historyRoot: join(ws.root, '..', `history-case-${process.pid}`) });
+    await host.open(ws.root);
+    await host.history!.ready;
+    const listed = async () => ((await invoke('scanner:getEntries')) as { path: string }[]).map((e) => e.path).sort();
+
+    const move = (await invoke('ops:move', 'Notes', 'notes', { rewriteReferences: false })) as { ok: true; operation: { id: string } };
+    expect(move.ok).toBe(true);
+    expect(await listed()).toEqual(['notes', 'notes/a.md', 'notes/sub', 'notes/sub/deep.md', 'top.md']);
+    expect(((await invoke('refs:incoming', 'notes/a.md')) as { source: string }[]).map((r) => r.source).sort()).toEqual([
+      'notes/sub/deep.md',
+      'top.md',
+    ]);
+    expect(((await invoke('refs:outgoing', 'notes/sub/deep.md')) as { target: string | null }[]).map((r) => r.target)).toEqual(['notes/a.md']);
+
+    expect(await invoke('ops:undo', move.operation.id, false)).toEqual({ ok: true });
+    expect(await listed()).toEqual(['Notes', 'Notes/a.md', 'Notes/sub', 'Notes/sub/deep.md', 'top.md']);
+    expect(((await invoke('refs:incoming', 'Notes/a.md')) as { source: string }[]).map((r) => r.source).sort()).toEqual([
+      'Notes/sub/deep.md',
+      'top.md',
+    ]);
+  });
 });

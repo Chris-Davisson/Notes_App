@@ -97,7 +97,7 @@ export function TaskPrompt({ source, sessionId, preferred, buffers, exists, onAd
 
   const submit = async () => {
     if (!ready || !board || !destination || saving) return;
-    if (buffers.unsavedPaths().includes(board)) {
+    if (buffers.hasUnsaved(board)) {
       setError('Save the open board or resolve its conflict before adding a task.');
       return;
     }
@@ -125,7 +125,7 @@ export function TaskPrompt({ source, sessionId, preferred, buffers, exists, onAd
         <div className="task-prompt__source">
           <span title={source.path}>{wsBasename(source.path)}</span>
           {source.anchor.kind === 'line' ? 'Line ' + source.anchor.line : source.anchor.kind === 'node' ? 'Page column' : 'Page'}
-          {buffers.unsavedPaths().includes(source.path) && ' · Unsaved edits'}
+          {buffers.hasUnsaved(source.path) && ' · Unsaved edits'}
         </div>
         <label>Task
           <input ref={input} data-testid="task-title" placeholder="What needs to happen?" value={title} disabled={saving} onChange={(e) => setTitle(e.target.value)} />

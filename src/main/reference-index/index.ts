@@ -154,8 +154,6 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
 
   // ---- resolution -----------------------------------------------------------
 
-  const exists = (path: WsPath | null): path is WsPath => !!path && files.has(key(path));
-
   /** The files a wikilink could mean: by name, narrowed by its folders when it has any. */
   function wikiCandidates(raw: string, fileKeys: Map<string, Set<WsPathKey>> = names, fileMap: Map<WsPathKey, FileInfo> = files): WsPath[] {
     const out: WsPath[] = [];
@@ -174,8 +172,8 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
       const c = wikiCandidates(ref.raw);
       return { ...strip(ref), target: c.length === 1 ? c[0]! : null, status: c.length === 1 ? 'ok' : c.length > 1 ? 'ambiguous' : 'broken' };
     }
-    const ok = exists(ref.target);
-    return { ...strip(ref), target: ok ? ref.target : null, status: ok ? 'ok' : 'broken' };
+    const hit = ref.target ? files.get(key(ref.target)) : undefined;
+    return { ...strip(ref), target: hit ? hit.path : null, status: hit ? 'ok' : 'broken' };
   }
 
   const strip = (ref: StoredRef): ReferenceLocation => ({ source: ref.source, kind: ref.kind, raw: ref.raw, range: ref.range, ...(ref.nodeId ? { nodeId: ref.nodeId } : {}) });
@@ -460,7 +458,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
       for (const n of wikiKeys(path)) {
         for (const ref of byWiki.get(n) ?? []) {
           const r = resolveRef(ref);
-          if (r.target === path) out.push(r);
+          if (r.target && key(r.target) === key(path)) out.push(r);
         }
       }
       return out;

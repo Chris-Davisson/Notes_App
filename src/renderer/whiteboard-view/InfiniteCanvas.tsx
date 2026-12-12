@@ -266,6 +266,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const [presentIndex, setPresentIndex] = useState<number | null>(null);
   const [quickSpawn, setQuickSpawn] = useState<QuickSpawnState | null>(null);
   const toolsId = useId();
+  const toolsExtraRef = useRef<HTMLDivElement>(null);
   const [openMenu, setOpenMenu] = useState<'layout' | 'export' | 'shape' | null>(null);
   const [draft, setDraft] = useState<DraftEdge | null>(null);
   const [marquee, setMarquee] = useState<CanvasRect | null>(null);
@@ -742,6 +743,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       return;
     }
     setVideoUrl(null);
+    if (toolsExtraRef.current?.matches(':popover-open')) toolsExtraRef.current.hidePopover();
     const width = config.newCard.width * VIDEO_CARD_SCALE;
     const height = Math.round(width / VIDEO_ASPECT + lengthToken('size', 'card-header'));
     const center = viewCenter();
@@ -1268,12 +1270,15 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
             <button type="button" className="wb-toolbar__more" popoverTarget={toolsId} title="More board tools" aria-label="More board tools">
               <Icon name="more" />
             </button>
-            <div id={toolsId} className="wb-toolbar__extra" popover="auto" onClick={(e) => {
+            <div ref={toolsExtraRef} id={toolsId} className="wb-toolbar__extra" popover="auto" onClick={(e) => {
               const button = (e.target as Element).closest('button');
-              if (!button || button.matches('[data-testid="add-video"], .wb-dropdown-anchor > button') || !e.currentTarget.matches(':popover-open')) return;
+              if (!button || button.matches('[data-testid="add-video"], [data-keep-open], .wb-dropdown-anchor > button') || !e.currentTarget.matches(':popover-open')) return;
               e.currentTarget.hidePopover();
             }} onToggle={(event) => {
-              if (event.newState === 'closed') setOpenMenu(null);
+              if (event.newState === 'closed') {
+                setOpenMenu(null);
+                setVideoUrl(null);
+              }
             }}>
               {!readOnly && videoUrl === null && (
                 <button type="button" data-testid="add-video" onClick={() => setVideoUrl('')} title="Place a YouTube video on the board">
@@ -1369,11 +1374,11 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
                 </button>
               )}
               <span className="wb-toolbar__gap" />
-              <button type="button" onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
+              <button type="button" data-keep-open onClick={() => zoomBy(1 / ZOOM_BUTTON_STEP)} title="Zoom out">
                 −
               </button>
               <span className="wb-toolbar__zoom">{`${Math.round(vp.zoom * 100)}%`}</span>
-              <button type="button" onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
+              <button type="button" data-keep-open onClick={() => zoomBy(ZOOM_BUTTON_STEP)} title="Zoom in">
                 +
               </button>
               <button type="button" onClick={fit} title="Fit the board">

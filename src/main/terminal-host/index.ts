@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants, existsSync, statSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, fstatSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { TERMINAL_ID, type TerminalStart } from '../../contracts/terminal';
 
@@ -17,6 +17,13 @@ export interface Pty {
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
+  /** Optional UnixTerminal properties checked before calling native ioctl resize. */
+  readonly fd?: number;
+  readonly pid?: number;
+  readonly _emittedClose?: boolean;
+  readonly _boundClose?: boolean;
+  readonly _writable?: boolean;
+  readonly _socket?: { readonly destroyed?: boolean };
 }
 
 export type SpawnPty = (file: string, args: string[], options: { name: string; cols: number; rows: number; cwd: string; env: Record<string, string> }) => Pty;
@@ -84,6 +91,25 @@ export function ensureSpawnHelper(ptyDir: string, arch: string = process.arch): 
 
 const validSize = (n: number) => Number.isInteger(n) && n > 0 && n <= MAX_CELLS;
 
+function isPtyResizable(pty: Pty): boolean {
+  if (pty._emittedClose || pty._boundClose || pty._writable === false || pty._socket?.destroyed) return false;
+  if (process.platform !== 'win32' && typeof pty.fd === 'number') {
+    try {
+      fstatSync(pty.fd);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof pty.pid === 'number' && pty.pid > 0) {
+    try {
+      process.kill(pty.pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false;
+    }
+  }
+  return true;
+}
+
 export interface TerminalHostOptions {
   spawn: SpawnPty;
   shell(): ShellChoice;
@@ -106,10 +132,10 @@ export interface TerminalHost {
 }
 
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
-  const sessions = new Map<string, Pty>();
+  const sessions = new Map<string, { pty: Pty; cols: number; rows: number }>();
 
   const forget = (id: string, pty: Pty) => {
-    if (sessions.get(id) === pty) sessions.delete(id);
+    if (sessions.get(id)?.pty === pty) sessions.delete(id);
   };
 
   return {
@@ -126,32 +152,54 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
       } catch (error) {
         return { ok: false, reason: 'failed', message: error instanceof Error ? error.message : String(error) };
       }
-      sessions.set(id, pty);
-      pty.onData((data) => sessions.get(id) === pty && options.onData(id, data));
+      sessions.set(id, { pty, cols, rows });
+      pty.onData((data) => sessions.get(id)?.pty === pty && options.onData(id, data));
       pty.onExit(({ exitCode }) => {
-        if (sessions.get(id) !== pty) return;
+        if (sessions.get(id)?.pty !== pty) return;
         forget(id, pty);
         options.onExit(id, exitCode);
       });
       return { ok: true, shell: shell.file };
     },
     input(id, data) {
-      if (typeof data === 'string') sessions.get(id)?.write(data);
+      if (typeof data !== 'string') return;
+      try {
+        sessions.get(id)?.pty.write(data);
+      } catch {
+        // The PTY can close while input is in flight.
+      }
     },
     resize(id, cols, rows) {
-      if (validSize(cols) && validSize(rows)) sessions.get(id)?.resize(cols, rows);
+      if (!validSize(cols) || !validSize(rows)) return;
+      const entry = sessions.get(id);
+      if (!entry || (entry.cols === cols && entry.rows === rows) || !isPtyResizable(entry.pty)) return;
+      try {
+        entry.pty.resize(cols, rows);
+        entry.cols = cols;
+        entry.rows = rows;
+      } catch {
+        // The PTY can close between the check and ioctl (EBADF/ENOTTY).
+      }
     },
     kill(id) {
-      const pty = sessions.get(id);
-      if (!pty) return;
-      forget(id, pty);
-      pty.kill();
+      const entry = sessions.get(id);
+      if (!entry) return;
+      forget(id, entry.pty);
+      try {
+        entry.pty.kill();
+      } catch {
+        // Process already exited.
+      }
       options.onExit(id, 0);
     },
     killAll() {
-      for (const [id, pty] of [...sessions]) {
-        forget(id, pty);
-        pty.kill();
+      for (const [id, entry] of [...sessions]) {
+        forget(id, entry.pty);
+        try {
+          entry.pty.kill();
+        } catch {
+          // Process already exited.
+        }
       }
     },
     get size() {

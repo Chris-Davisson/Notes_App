@@ -8,7 +8,7 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 2. **[`src/contracts/`](src/contracts/)** — Typed APIs, events, and IPC channels (`src/contracts/ipc.ts` is the allowlist).
 3. **[`config/`](config/)** — All design tokens (`tokens.json`), behavioral tunables (`behavior.json`), and performance budgets (`budgets.json`).
 4. **`src/<process>/<block>/BLOCK.md`** — Short per-block behavior notes, dependencies, and test coverage. Read only the blocks you touch.
-5. **[`docs/VISION.md`](docs/VISION.md)** & **[`docs/README.md`](docs/README.md)** — Prescriptive design principles, non-goals, architectural invariants, config/budget reference tables, and doc rules.
+5. **[`docs/VISION.md`](docs/VISION.md)**, **[`docs/README.md`](docs/README.md)** & **[`docs/RELEASE.md`](docs/RELEASE.md)** — Prescriptive design principles, non-goals, architectural invariants, config/budget reference tables, doc rules, and testing/release checklists.
 
 ## What It Does Today
 
@@ -53,4 +53,4 @@ Node 22.22.2 or later. Windows PowerShell 5.1 has no `&&`; run commands one at a
 | `npm run bench` | Build and run performance budget probes on a fresh temporary workspace and profile |
 | `npm run package:win` | Build unpacked Windows app in `release/win-unpacked/` (when cross-packaging from macOS using bundled prebuilds: `npx electron-builder --win dir --x64 -c.npmRebuild=false`) |
 | `npm run package:mac` | Build unpacked macOS arm64 app in `release/mac-arm64/` |
-| `npm run test:packaged:mac` | Verify the Mac package signature, file watcher, first-line save and draft recovery in a disposable profile. With the default terminal setting it also checks the terminal helper. Pass `-- "/path/to/Notes App.app"` to check a different local build. |
+| `npm run test:packaged:mac` | Build `release/mac-arm64/` via `npm run package:mac`, then verify the Mac package signature, file watcher, first-line save and draft recovery in a disposable profile. With the default terminal setting it also checks the terminal helper. Run `node scripts/desktop/packaged-mac.mjs "/path/to/Notes App.app"` directly to check an existing local build without rebuilding. |

@@ -1,10 +1,35 @@
-import * as parcel from '@parcel/watcher';
-import { basename } from 'node:path';
+import type * as parcel from '@parcel/watcher';
+import { createRequire } from 'node:module';
+import { basename, join } from 'node:path';
 import type { WsPath } from '../../contracts/paths';
 import type { ExpectedSelfChange, FileChange, Watcher } from '../../contracts/watcher';
 import { createIgnoreMatcher, isWriteTemp, toWatcherGlobs } from '../../shared/ignore';
 import { wsPathFromAbsolute, wsPathKey } from '../../shared/workspace-path';
 import { statOrNull, toFileStat } from '../fs-stat';
+
+let cachedSubscribe: typeof parcel.subscribe | null = null;
+
+/**
+ * Loads `@parcel/watcher` lazily. On macOS, `node-pty` must load first: both
+ * addons export weak `Napi::details::CallbackData::Wrapper` symbols, and
+ * `@parcel/watcher` is compiled without C++ exceptions while `node-pty` throws
+ * `Napi::Error`. Because macOS dyld coalesces weak symbols in load order, loading
+ * `watcher.node` first causes any C++ throw in `pty.node` (e.g. `PtyResize` EBADF)
+ * to hit `std::terminate()` / `SIGABRT` instead of unwinding to JavaScript.
+ */
+function loadParcelSubscribe(): typeof parcel.subscribe {
+  if (cachedSubscribe) return cachedSubscribe;
+  const load = createRequire(typeof __filename === 'string' ? __filename : join(process.cwd(), 'package.json'));
+  if (process.platform === 'darwin') {
+    try {
+      load('node-pty');
+    } catch {
+      // Optional preload; terminal-host surfaces any real load failure on first start.
+    }
+  }
+  cachedSubscribe = (load('@parcel/watcher') as typeof parcel).subscribe;
+  return cachedSubscribe;
+}
 
 /**
  * Block: watcher (main). One recursive `@parcel/watcher` subscription per
@@ -91,7 +116,7 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
     });
   };
 
-  const subscription = await (options.subscribe ?? parcel.subscribe)(
+  const subscription = await (options.subscribe ?? loadParcelSubscribe())(
     root,
     (error, events) => {
       if (!error) handle(events);

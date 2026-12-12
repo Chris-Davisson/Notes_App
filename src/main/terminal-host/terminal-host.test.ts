@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -118,5 +119,71 @@ describe('terminal-host', () => {
     ensureSpawnHelper(pty, 'arm64');
     expect(statSync(join(prebuilt, 'spawn-helper')).mode & 0o777).toBe(0o755);
     expect(() => ensureSpawnHelper(join(pty, 'missing'), 'arm64')).not.toThrow();
+  });
+
+  it('skips redundant or closing resizes and swallows errors from a dying PTY', () => {
+    const { h, spawned } = host();
+    h.start(ID, 80, 24);
+    const pty = spawned[0]!.pty as Pty & {
+      resizeCount?: number;
+      _boundClose?: boolean;
+      _emittedClose?: boolean;
+      _socket?: { destroyed?: boolean };
+    };
+    let resizeCalls = 0;
+    pty.resize = () => {
+      resizeCalls++;
+      throw new Error('ioctl(2) failed, EBADF');
+    };
+    // Unchanged dimensions should not call into the PTY at all.
+    h.resize(ID, 80, 24);
+    expect(resizeCalls).toBe(0);
+    // Closing PTYs must not call into native resize at all.
+    pty._boundClose = true;
+    h.resize(ID, 90, 30);
+    expect(resizeCalls).toBe(0);
+    pty._boundClose = false;
+    pty._socket = { destroyed: true };
+    h.resize(ID, 90, 30);
+    expect(resizeCalls).toBe(0);
+    // Even if the PTY closes mid-call and throws, resize/write/kill never crash main.
+    pty._socket = { destroyed: false };
+    expect(() => h.resize(ID, 90, 30)).not.toThrow();
+    expect(resizeCalls).toBe(1);
+    pty.write = () => { throw new Error('EIO'); };
+    pty.kill = () => { throw new Error('ESRCH'); };
+    expect(() => h.input(ID, 'ls\r')).not.toThrow();
+    expect(() => h.kill(ID)).not.toThrow();
+  });
+
+  it.skipIf(process.platform !== 'darwin')('catches node-pty native errors without SIGABRT even when watcher is loaded first', () => {
+    // On macOS, dyld coalesces weak Napi::details::CallbackData::Wrapper symbols
+    // across native addons. Loading @parcel/watcher (compiled without C++ exceptions)
+    // before node-pty causes any Napi::Error throw in pty.node (such as PtyResize EBADF)
+    // to call std::terminate() / SIGABRT unless node-pty loads first.
+    const dir = mkdtempSync(join(tmpdir(), 'pty-watcher-abi-'));
+    try {
+      const script = [
+        'import { createWatcher } from "./src/main/watcher/index.ts";',
+        'import { createRequire } from "node:module";',
+        'const require = createRequire(import.meta.url);',
+        `const w = await createWatcher({ root: ${JSON.stringify(dir)}, caseInsensitive: true, ignoreGlobs: [] });`,
+        'const pty = require("node-pty");',
+        'const p = pty.spawn("/usr/bin/true", [], { cols: 80, rows: 24, cwd: process.cwd() });',
+        'await new Promise((r) => p.onExit(r));',
+        'let caught = "";',
+        'try { p.resize(90, 30); } catch (e) { caught = String(e.message ?? e); }',
+        'await w.close();',
+        'if (!caught.includes("ioctl")) process.exit(2);',
+      ].join('\n');
+      const res = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+      });
+      expect(res.signal).toBeNull();
+      expect(res.status, res.stderr).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

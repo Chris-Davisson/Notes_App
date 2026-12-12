@@ -103,6 +103,7 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
       value={state.block}
       onChange={(e) => {
         adapter.setBlock(e.target.value as BlockStyle);
+        if (extra.current?.matches(':popover-open')) extra.current.hidePopover();
         adapter.focus();
       }}
     >

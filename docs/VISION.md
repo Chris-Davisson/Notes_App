@@ -256,7 +256,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `fixtures/` | Markdown round-trip regression corpus (`fixtures/md-corpus/`) |
 | `scripts/` | Build, token compiler, bench generator/probes, corpus runner, `docs:check` |
 | `bench/` | Generated bench workspace (gitignored) plus `bench/README.md` |
-| `docs/` | `docs/VISION.md`, `docs/README.md` |
+| `docs/` | `docs/VISION.md`, `docs/README.md`, `docs/RELEASE.md` |
 
 ### Block Inventory
 

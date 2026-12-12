@@ -167,6 +167,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       renameRetryCount: behavior('renameRetryCount'),
       renameRetryBackoffMs: behavior('renameRetryBackoffMs'),
       caseInsensitive,
+      ignored: createIgnoreMatcher(ignoreGlobs),
       onMutated: (changes) => {
         scanner.apply(changes);
         refs.applyChanges(changes, 'self');

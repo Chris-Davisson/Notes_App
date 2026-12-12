@@ -37,13 +37,14 @@ const NOTES = {
 };
 
 async function setup(files: Record<string, string | Uint8Array> = NOTES, overrides: Partial<ReferenceIndexOptions> = {}) {
+  const caseInsensitive = overrides.caseInsensitive ?? false;
   ws = await tempWorkspace(files);
-  const access = await Access.create({ registryFile: join(ws.root, '..', `reg-${Date.now()}-${Math.random()}.json`), caseInsensitive: false });
+  const access = await Access.create({ registryFile: join(ws.root, '..', `reg-${Date.now()}-${Math.random()}.json`), caseInsensitive });
   await access.open(ws.root);
   const moved: { from: WsPath; to: WsPath }[][] = [];
   const refs = createReferenceIndex({
     access,
-    caseInsensitive: false,
+    caseInsensitive,
     textSizeLimitBytes: LIMIT,
     largeFileHashEdgeBytes: 16,
     tombstoneWindowMs: WINDOW,
@@ -51,7 +52,7 @@ async function setup(files: Record<string, string | Uint8Array> = NOTES, overrid
     onMovedOutside: (m) => moved.push(m),
     ...overrides,
   });
-  const scanner = new Scanner({ root: ws.root, caseInsensitive: false, ignored: createIgnoreMatcher([]), textSizeLimitBytes: LIMIT });
+  const scanner = new Scanner({ root: ws.root, caseInsensitive, ignored: createIgnoreMatcher([]), textSizeLimitBytes: LIMIT });
   scanner.register(refs.consumer);
   const noHooks: MutationHooks = { beforeOverwrite: async () => {}, afterWrite: async () => {}, beforeDelete: async () => {}, afterMove: async () => {} };
   const writePath = createWritePath({
@@ -62,10 +63,10 @@ async function setup(files: Record<string, string | Uint8Array> = NOTES, overrid
     textSizeLimitBytes: LIMIT,
     renameRetryCount: 1,
     renameRetryBackoffMs: 1,
-    caseInsensitive: false,
+    caseInsensitive,
     onMutated: (changes) => refs.applyChanges(changes, 'self'),
   });
-  const ops = createOperationStack({ writePath, history: { readBlob: async () => null }, access, references: refs });
+  const ops = createOperationStack({ writePath, history: { readBlob: async () => null }, access, references: refs, caseInsensitive });
   await scanner.start();
   await refs.settled();
   const read = async (path: WsPath) => {
@@ -217,6 +218,29 @@ describe('reference-index', () => {
     expect(await text('notes/a.md')).toContain('[gone](c.md)');
     expect(await ops.undo(result.operation.id, false)).toEqual({ ok: true });
     expect(await text('notes/a.md')).toContain('[gone](missing.md)');
+  });
+
+  it('keeps folder references across a case-only folder rename and indexes copied folders', async () => {
+    const files: Record<string, string | Uint8Array> = {
+      'Notes/a.md': '# A\n',
+      'Notes/sub/deep.md': 'See [a](../a.md) and ![pic](../pic.png)\n',
+      'Notes/pic.png': new Uint8Array([137, 80, 78, 71, 1, 2, 3, 4]),
+      'top.md': 'See [a](Notes/a.md) and ![pic](Notes/pic.png)\n',
+    };
+    // Exceed DRAIN_CHUNK (16) so pending dirty files are still queued when applyChanges runs.
+    for (let i = 0; i < 20; i++) files[`Notes/extra-${i}.md`] = `See [a](a.md)\n`;
+    const { refs, ops, writePath } = await setup(files, { caseInsensitive: true });
+    const rename = await ops.move(p('Notes'), p('notes'), { rewriteReferences: false });
+    expect(rename.ok).toBe(true);
+    expect((await refs.incoming(p('notes/pic.png'))).map((r) => r.source).sort()).toEqual(['notes/sub/deep.md', 'top.md']);
+    expect((await refs.outgoing(p('top.md'))).map((r) => [r.target, r.status])).toEqual([
+      ['notes/a.md', 'ok'],
+      ['notes/pic.png', 'ok'],
+    ]);
+    expect((await refs.incoming(p('notes/a.md'))).map((r) => r.source)).toContain('notes/extra-19.md');
+
+    expect((await writePath.copy(p('notes'), p('notes copy'))).ok).toBe(true);
+    expect((await refs.outgoing(p('notes copy/sub/deep.md'))).map((r) => r.target)).toEqual(['notes copy/a.md', 'notes copy/pic.png']);
   });
 });
 

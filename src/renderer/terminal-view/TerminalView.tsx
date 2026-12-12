@@ -63,7 +63,9 @@ function createScreen(session: Session): XtermScreen {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.onData((data) => api.send('terminal:input', session.id, data));
-  term.onResize(({ cols, rows }) => api.send('terminal:resize', session.id, cols, rows));
+  term.onResize(({ cols, rows }) => {
+    if (session.state === 'running') api.send('terminal:resize', session.id, cols, rows);
+  });
   // Ctrl+C copies when text is selected (else it interrupts); Ctrl+Shift+C/V copy and paste, as Windows Terminal does.
   term.attachCustomKeyEventHandler((e) => {
     if (e.type !== 'keydown' || !e.ctrlKey || e.altKey || e.metaKey) return true;
@@ -143,6 +145,12 @@ export function TerminalView({ session, autoFocus }: TerminalViewProps) {
     const screen = session.screen as XtermScreen | null;
     if (screen && !session.restored && session.state === 'idle') void session.start(screen.term.cols, screen.term.rows);
   }, [session]);
+
+  useEffect(() => {
+    if (state !== 'running') return;
+    const screen = session.screen as XtermScreen | null;
+    if (screen) api.send('terminal:resize', session.id, screen.term.cols, screen.term.rows);
+  }, [session, state]);
 
   const start = () => {
     const screen = session.screen as XtermScreen | null;

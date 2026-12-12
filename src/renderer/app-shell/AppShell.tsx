@@ -177,7 +177,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               }
             }
           }
-          if (tabHolds <= 1 && buffers.get(closingTab.content.path)?.state !== 'conflict' && buffers.unsavedPaths().includes(closingTab.content.path)) {
+          if (tabHolds <= 1 && buffers.get(closingTab.content.path)?.state !== 'conflict' && buffers.hasUnsaved(closingTab.content.path)) {
             setUnsavedPrompt({ path: closingTab.content.path, command });
             return;
           }
@@ -430,7 +430,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       const tab = activeTab(pane);
       if (tab && sameContent(tab.content, content)) return;
       // A terminal is never replaced (its shell would die), a dirty file in Manual Save stays open, and a file already open in the pane is focused.
-      const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.unsavedPaths().includes(tab.content.path);
+      const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.hasUnsaved(tab.content.path);
       if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual || pane.tabs.some((t) => sameContent(t.content, content))) {
         lastReplace.current = null;
         openContent(content);
@@ -495,7 +495,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       if (trimmed === wsBasename(path)) return true;
       try {
         await buffers.save(path);
-        if (buffers.unsavedPaths().includes(path)) {
+        if (buffers.hasUnsaved(path)) {
           setNotice('Resolve unsaved changes before renaming this file.');
           return false;
         }
@@ -650,7 +650,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   );
 
   const allowTaskAction = useCallback((op: OperationSummary) => {
-    if (op.kind !== 'addTask' || !op.touched.some((path) => buffers.unsavedPaths().includes(path))) return true;
+    if (op.kind !== 'addTask' || !op.touched.some((path) => buffers.hasUnsaved(path))) return true;
     setNotice('The board has unsaved changes. Review them before undoing or redoing this task.');
     return false;
   }, [buffers]);
@@ -1136,7 +1136,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         onAdded={({ operation, task }) => {
           preferredBoard.current = task.board;
           setTaskPrompt(null);
-          setCreatedTask({ operation, task, source: taskPrompt.path, excerpt: taskPrompt.excerpt, unsaved: buffers.unsavedPaths().includes(taskPrompt.path) });
+          setCreatedTask({ operation, task, source: taskPrompt.path, excerpt: taskPrompt.excerpt, unsaved: buffers.hasUnsaved(taskPrompt.path) });
           void Promise.all([tree.refresh(), buffers.refresh(task.board)]).catch(() => setNotice('Task saved, but the board could not be refreshed. Reopen it to see your task.'));
         }} />}
       {bundlePrompt && <BundlePrompt {...bundlePrompt} onCopied={() => setConfirmation('Context copied to the clipboard.')} onClose={() => setBundlePrompt(null)} />}
@@ -1168,7 +1168,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
                   const { path, command } = unsavedPrompt;
                   setUnsavedPrompt(null);
                   void buffers.revert(path).then(() => {
-                    if (buffers.get(path)?.state === 'clean' && !buffers.unsavedPaths().includes(path)) applyNow(command);
+                    if (buffers.get(path)?.state === 'clean' && !buffers.hasUnsaved(path)) applyNow(command);
                   });
                 }}
               >
@@ -1181,7 +1181,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
                   const { path, command } = unsavedPrompt;
                   setUnsavedPrompt(null);
                   void buffers.save(path).then(() => {
-                    if (buffers.get(path)?.state === 'clean' && !buffers.unsavedPaths().includes(path)) applyNow(command);
+                    if (buffers.get(path)?.state === 'clean' && !buffers.hasUnsaved(path)) applyNow(command);
                   });
                 }}
               >

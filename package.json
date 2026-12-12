@@ -22,7 +22,7 @@
     "test": "vitest run",
     "test:layout": "npm run build && node scripts/desktop/layout.mjs",
     "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs",
-    "test:packaged:mac": "node scripts/desktop/packaged-mac.mjs",
+    "test:packaged:mac": "npm run package:mac && node scripts/desktop/packaged-mac.mjs",
     "corpus:report": "tsx scripts/md-corpus/report.ts",
     "bench:generate": "tsx scripts/generate-bench.ts",
     "bench": "npm run build && tsx scripts/bench/run.ts",

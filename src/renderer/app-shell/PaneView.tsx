@@ -22,6 +22,10 @@ import { ViewRenderer } from '../view-renderers/ViewRenderer';
 import { ViewBoundary } from './ViewBoundary';
 import { displayPageTitle } from './binder-model';
 
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+const UNDO_HINT = IS_MAC ? 'Undo (⌘Z)' : 'Undo (Ctrl+Z)';
+const REDO_HINT = IS_MAC ? 'Redo (⌘⇧Z)' : 'Redo (Ctrl+Shift+Z / Ctrl+Y)';
+
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
 const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
@@ -142,7 +146,7 @@ export function PaneView(props: PaneViewProps) {
             className="app-shell__icon"
             data-testid="pane-undo"
             disabled={!undoRedo.canUndo}
-            title="Undo (Mod+Z)"
+            title={UNDO_HINT}
             aria-label="Undo"
             onClick={() => getUndoRedo(tab?.id)?.undo()}
           >
@@ -153,7 +157,7 @@ export function PaneView(props: PaneViewProps) {
             className="app-shell__icon"
             data-testid="pane-redo"
             disabled={!undoRedo.canRedo}
-            title="Redo (Mod+Shift+Z / Ctrl+Y)"
+            title={REDO_HINT}
             aria-label="Redo"
             onClick={() => getUndoRedo(tab?.id)?.redo()}
           >
