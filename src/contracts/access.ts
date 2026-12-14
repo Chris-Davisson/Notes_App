@@ -1,3 +1,5 @@
+import type { WsPath } from './paths';
+
 /**
  * Block: access (main). Granted folders and files, and workspace identity.
  * Every path-taking IPC handler checks a path against this block before using it.
@@ -20,6 +22,7 @@ export interface ReattachCandidate {
 }
 
 export interface AccessInvoke {
+  'access:openFolder': { args: [path: WsPath, target: 'terminal' | 'files', sessionId: string]; result: void };
   /** Shows the folder picker; grants and opens the chosen folder. Null when cancelled. */
   'access:openWorkspaceDialog': { args: []; result: WorkspaceInfo | null };
   /** Reopens the last workspace if its folder still exists. */

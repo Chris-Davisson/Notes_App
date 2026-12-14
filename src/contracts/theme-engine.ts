@@ -35,6 +35,11 @@ export interface AppSettings {
   sidebarWidth: number | null;
   /** Whether edits save automatically after `autosaveDebounceMs` (`true` by default); `false` enables Manual Save mode. */
   autoSave?: boolean;
+  showTokenCount?: boolean;
+  headerSize?: 'compact' | 'standard' | 'large';
+  headingScale?: number;
+  showMarkdownToolbar?: boolean;
+  canvasBorder?: number;
   /** Shell presentation: `'workspace'` (IDE tree, tabs, splits) or `'notebook'` (calm 2-column Binder & single focused page). */
   shellMode?: ShellMode;
   /** Optional user hotkey overrides (`commandId → binding`); omitted when none are set. */

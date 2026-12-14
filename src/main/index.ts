@@ -333,6 +333,7 @@ async function runSmokeChecks(win: BrowserWindow): Promise<void> {
 }
 
 void app.whenReady().then(async () => {
+  if (isDev && !app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'public', 'icon.png'));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => callback(permitted(permission, details.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(permission, details.requestingUrl ?? origin));
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [`${YOUTUBE_EMBED_ORIGIN}/embed/*`] }, (details, callback) =>

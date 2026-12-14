@@ -2,7 +2,7 @@ import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type Ke
 import { AUTO_UPDATE_LINKS_KEY, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
-import type { CustomTheme } from '../../contracts/theme-engine';
+import type { AppSettings, CustomTheme } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
 import { api } from '../ipc';
 import { ThemeContext } from './context';
@@ -348,7 +348,35 @@ export function SettingsView({
 
       {/* 3. Typography */}
       <section className="settings__section">
-        <h2 className="settings__heading">Typography</h2>
+        <h2 className="settings__heading">Typography &amp; layout</h2>
+        <label className="settings__row">
+          <span>Header size</span>
+          <select data-testid="settings-header-size" value={settings.headerSize ?? 'compact'}
+            onChange={(e) => void engine.set({ headerSize: e.target.value as AppSettings['headerSize'] })}>
+            <option value="compact">Compact</option>
+            <option value="standard">Standard</option>
+            <option value="large">Large</option>
+          </select>
+        </label>
+        <label className="settings__row">
+          <span>Markdown heading size</span>
+          <input type="range" data-testid="settings-heading-scale" min={min} max={max} step={SCALE_STEP}
+            value={settings.headingScale ?? 1} onChange={(e) => void engine.set({ headingScale: Number(e.target.value) })} />
+          <span className="settings__value">{Math.round((settings.headingScale ?? 1) * 100)}%</span>
+        </label>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
+            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
+          <span>Show Markdown formatting toolbar</span>
+        </label>
+        <label className="settings__row">
+          <span>Canvas border thickness</span>
+          <select data-testid="settings-canvas-border" value={settings.canvasBorder ?? ''}
+            onChange={(e) => void engine.set({ canvasBorder: e.target.value === '' ? undefined : Number(e.target.value) })}>
+            <option value="">Theme default</option>
+            {[0, 1, 2, 3, 4, 5, 6].map((width) => <option key={width} value={width}>{width ? width + ' px' : 'None'}</option>)}
+          </select>
+        </label>
         <FontField label="Interface font" value={t.uiFont} onCommit={(uiFont) => void engine.set({ typography: { ...t, uiFont } })} />
         <FontField label="Monospace font" value={t.monoFont} onCommit={(monoFont) => void engine.set({ typography: { ...t, monoFont } })} />
         <label className="settings__row">
@@ -385,6 +413,12 @@ export function SettingsView({
             ? 'Manual Save active: edits stay in memory until you press Save (Mod+S) or Save All (Mod+Alt+S). Revert and unsaved-close warnings are enabled.'
             : 'Auto-Save active: edits write atomically after quiet typing, checking mtime and recording History first.'}
         </p>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-token-count" checked={settings.showTokenCount !== false}
+            onChange={(e) => void engine.set({ showTokenCount: e.target.checked })} />
+          <span>Show token count after words in Markdown and text files</span>
+        </label>
+        <p className="settings__note">Counts use o200k_base locally. Other models may tokenize text differently.</p>
         <h2 className="settings__heading">This workspace</h2>
         <label className="settings__row">
           <input

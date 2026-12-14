@@ -915,6 +915,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         bg: tok('--color-canvas-bg'),
         cardBg: tok('--color-card-bg'),
         cardBorder: tok('--color-card-border'),
+        borderWidth: tok('--canvas-border') ? Number.parseFloat(tok('--canvas-border')) : undefined,
         groupBg: tok('--color-group-bg'),
         groupBorder: tok('--color-group-border'),
         text: tok('--color-text'),

@@ -21,6 +21,8 @@ export function themeProperties(settings: AppSettings, customs: readonly CustomT
   const preset = custom ? custom.base : tokens.themes[settings.theme] ? settings.theme : tokens.defaultTheme;
   const props: Record<string, string> = {};
   for (const [group, values] of Object.entries(custom?.tokens ?? {})) for (const [key, value] of Object.entries(values)) props[tokenVarName(group, key)] = String(value);
+  if (settings.headingScale) props['--md-heading-scale'] = String(settings.headingScale);
+  if (settings.canvasBorder !== undefined) props['--canvas-border'] = settings.canvasBorder + 'px';
   const { uiFont, monoFont, scale } = settings.typography;
   if (uiFont) props[tokenVarName('font', 'ui')] = uiFont;
   if (monoFont) props[tokenVarName('font', 'mono')] = monoFont;
@@ -67,6 +69,8 @@ export function createThemeEngine(api: Pick<NotesApi, 'invoke' | 'on'>, tokens: 
     for (const [name, value] of Object.entries(props)) root.style.setProperty(name, value);
     applied = Object.keys(props);
     root.dataset.theme = preset;
+    root.dataset.headerSize = settings.headerSize ?? 'compact';
+    root.dataset.markdownToolbar = settings.showMarkdownToolbar === false ? 'hidden' : 'visible';
     listeners.forEach((l) => l());
   };
 

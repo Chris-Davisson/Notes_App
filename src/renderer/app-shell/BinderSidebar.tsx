@@ -1,8 +1,9 @@
+import { TreeMenu, type MenuItem } from '../file-tree/TreeMenu';
 import { FileIcon } from '../styles/Icon';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { TREE_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
-import { isSafeFileName, wsBasename } from '../../shared/workspace-path';
+import { isSafeFileName, wsDirname, wsBasename } from '../../shared/workspace-path';
 import type { FileTreeHandle } from '../file-tree';
 import { buildBinderSections, buildSectionContents, sectionOfPath, type BinderPageItem, type BinderSection } from './binder-model';
 import './binder-sidebar.css';
@@ -15,7 +16,8 @@ export interface BinderSidebarProps {
   onOpen(path: WsPath): void;
   onSection(section: WsPath): void;
   onNewPage(section: WsPath): Promise<void>;
-  onNewKanban(section: WsPath): Promise<void>;
+  creationItems(dir: WsPath): MenuItem[];
+  locationItems(dir: WsPath): MenuItem[];
   onOpenSettings(): void;
 }
 
@@ -26,14 +28,15 @@ type InlineEdit =
 interface MenuState {
   x: number;
   y: number;
-  items: { label: string; run(): void; danger?: boolean }[];
+  items: MenuItem[];
+  dir: WsPath;
 }
 
 /**
  * Block: app-shell (renderer). OneNote-style 2-column Binder sidebar
  * (Sections -> Pages) backed directly by plain folders and files on disk.
  */
-export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSection, onNewPage, onNewKanban, onOpenSettings }: BinderSidebarProps) {
+export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSection, onNewPage, creationItems, locationItems, onOpenSettings }: BinderSidebarProps) {
   const [rev, setRev] = useState(0);
   useEffect(() => tree.subscribe(() => setRev((n) => n + 1)), [tree]);
 
@@ -133,34 +136,15 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
     }
   };
 
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenu(null);
-    window.addEventListener('pointerdown', close);
-    window.addEventListener('blur', close);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('pointerdown', close);
-      window.removeEventListener('blur', close);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [menu]);
-
-  const showMenu = (clientX: number, clientY: number, items: MenuState['items']) => {
-    const x = Math.min(clientX, Math.max(8, window.innerWidth - 200));
-    const y = Math.min(clientY, Math.max(8, window.innerHeight - items.length * 32 - 16));
-    setMenu({ x, y, items });
+  const showMenu = (x: number, y: number, dir: WsPath, items: MenuItem[]) => {
+    setMenu({ x, y, dir, items: [...items, ...locationItems(dir)] });
   };
 
   const openSectionMenu = (e: ReactMouseEvent, sec: BinderSection) => {
     e.preventDefault();
     e.stopPropagation();
     setSelectedSection(sec.id);
-    const items: MenuState['items'] = [
-      { label: 'New Page', run: () => void onNewPage(sec.id) },
-      { label: 'New Kanban Board', run: () => void onNewKanban(sec.id) },
-    ];
+    const items: MenuItem[] = [];
     if (sec.id !== '') {
       items.push(
         { label: 'Rename Section', run: () => startRename(sec.id) },
@@ -172,7 +156,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
       );
     }
     items.push({ label: 'Settings', run: onOpenSettings });
-    showMenu(e.clientX, e.clientY, items);
+    showMenu(e.clientX, e.clientY, sec.id, items);
   };
 
   const openPageMenu = (e: ReactMouseEvent, item: BinderPageItem) => {
@@ -182,7 +166,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
     const dot = base.lastIndexOf('.');
     const ext = dot > 0 ? base.slice(dot) : '';
     const keepExt = ext === '.page' || ext === '.md' || ext === '.canvas' || ext === '.kanban' ? ext : '';
-    showMenu(e.clientX, e.clientY, [
+    showMenu(e.clientX, e.clientY, wsDirname(item.path), [
       { label: 'Rename', run: () => startRename(item.path, keepExt) },
       {
         label: 'Duplicate',
@@ -197,24 +181,10 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
     ]);
   };
 
-  const openBlankSectionsMenu = (e: ReactMouseEvent) => {
+  const openBlankMenu = (e: ReactMouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    showMenu(e.clientX, e.clientY, [
-      { label: 'New Section', run: startNewSection },
-      { label: 'New Page', run: () => void onNewPage(activeSection) },
-      { label: 'New Kanban Board', run: () => void onNewKanban(activeSection) },
-      { label: 'Settings', run: onOpenSettings },
-    ]);
-  };
-
-  const openBlankPagesMenu = (e: ReactMouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    showMenu(e.clientX, e.clientY, [
-      { label: 'New Page', run: () => void onNewPage(activeSection) },
-      { label: 'New Kanban Board', run: () => void onNewKanban(activeSection) },
-      { label: 'New Section', run: startNewSection },
+    showMenu(e.clientX, e.clientY, activeSection, [
       { label: 'Settings', run: onOpenSettings },
     ]);
   };
@@ -228,7 +198,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
     <div className="binder" data-testid="binder-sidebar" onClick={() => menu && setMenu(null)}>
       <div className="binder__columns">
         {/* Left column: Sections (colored tabs mapped to top-level folders) */}
-        <nav className="binder__sections" aria-label="Sections" onContextMenu={openBlankSectionsMenu}>
+        <nav className="binder__sections" aria-label="Sections" onContextMenu={openBlankMenu}>
           <div className="binder__col-title">Sections</div>
           <ul className="binder__list">
             {sections.map((sec) => {
@@ -287,7 +257,7 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
         </nav>
 
         {/* Right column: Pages inside the selected section */}
-        <nav className="binder__pages" aria-label="Pages" onContextMenu={openBlankPagesMenu}>
+        <nav className="binder__pages" aria-label="Pages" onContextMenu={openBlankMenu}>
           <div className="binder__col-header">
             <span className="binder__col-title" title={sectionObj.name}><span className="binder__current">{sectionObj.name}</span><span className="binder__short">Pages</span></span>
             {contents.assetCount > 0 && (
@@ -367,31 +337,8 @@ export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSecti
         </div>
       )}
 
-      {menu && (
-        <div
-          className="binder__menu"
-          role="menu"
-          data-testid="binder-context-menu"
-          style={{ left: menu.x, top: menu.y }}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {menu.items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              className={item.danger ? 'is-danger' : undefined}
-              onClick={() => {
-                setMenu(null);
-                item.run();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
+      {menu && <TreeMenu {...menu} testId="binder-context-menu" close={() => setMenu(null)}
+        create={[...creationItems(menu.dir), { label: 'New Section', run: startNewSection }]} />}
     </div>
   );
 }

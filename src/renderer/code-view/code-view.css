@@ -2,3 +2,27 @@
   flex: 1;
   min-height: 0;
 }
+
+.code-writing {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.code-fallback .cm-editor {
+  height: 100%;
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+}
+
+.code-fallback .cm-scroller { font-family: var(--font-mono); }
+
+.code-fallback .cm-gutters {
+  background: var(--color-bg);
+  color: var(--color-text-faint);
+  border-color: var(--color-border);
+}
+
+.code-fallback .cm-content { caret-color: var(--color-accent); }

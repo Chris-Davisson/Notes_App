@@ -1,4 +1,5 @@
 /** Smoke-test a local Mac build, including its unpacked native dependencies. */
+import { checkCodeEditors, codeSamples } from './code-editors.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -25,6 +26,7 @@ const launch = async () => electron.launch({
 let app;
 try {
   await Promise.all([mkdir(profile), mkdir(workspace)]);
+  for (const [file, sample] of Object.entries(codeSamples)) await writeFile(join(workspace, file), sample);
   await writeFile(join(workspace, 'Sample.md'), 'Sample');
   app = await launch();
   const checkProfile = async () => {
@@ -47,6 +49,7 @@ try {
     await by('terminal-view').waitFor({ state: 'detached' });
     console.log('OK  Packaged terminal helper starts and exits');
   }
+  await checkCodeEditors(page, workspace);
   await by('shell-mode-toggle').click();
   await by('binder-add-page').click();
   await by('notebook-page-title-input').fill('Meeting');

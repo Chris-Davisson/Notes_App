@@ -31,6 +31,19 @@ afterEach(async () => {
 });
 
 describe('workspace wiring', () => {
+  it('limits desktop folder actions to directories in the active workspace', async () => {
+    ws = await tempWorkspace({ 'local/With spaces/file.md': '', 'other/file.md': '' });
+    const access = await Access.create({ registryFile: ws.abs('registry.json'), caseInsensitive: false });
+    host = createWorkspaceHost(access, false, { historyRoot: ws.abs('history') });
+    const { sessionId } = await host.open(ws.abs('local'));
+    const open = (dir: string, target = 'files') => invoke('access:openFolder', dir, target, sessionId);
+    await expect(open('With spaces/file.md')).rejects.toThrow(/folder/);
+    await expect(open('../other', 'terminal')).rejects.toThrow(/escapes/);
+    await expect(open('', 'invalid')).rejects.toThrow(/Unknown/);
+    await host.open(ws.abs('other'));
+    await expect(open('')).rejects.toThrow(/session has ended/);
+  });
+
   it('keeps a linked task attached to the same Page column on rename and undo', async () => {
     const source = 'Planning #1.page';
     const renamed = 'Renamed %.page';

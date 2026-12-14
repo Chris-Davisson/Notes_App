@@ -26,12 +26,27 @@ describe('app settings', () => {
     expect((await store.set({ sidebarWidth: 0 })).sidebarWidth).toBe(narrowest);
     expect((await store.set({ sidebarWidth: null })).sidebarWidth).toBeNull();
     expect((await store.set({ typography: { uiFont: 'x; } body { color: red', monoFont: null, scale: 1 } })).typography.uiFont).toBeNull();
+    expect((await store.set({ showTokenCount: false })).showTokenCount).toBe(false);
+    expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).showTokenCount).toBe(false);
+    expect((await store.set({ showTokenCount: true })).showTokenCount).toBeUndefined();
     expect((await store.set({ autoSave: false })).autoSave).toBe(false);
     expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).autoSave).toBe(false);
     expect((await store.set({ autoSave: true })).autoSave).toBeUndefined();
     expect((await store.set({ shellMode: 'notebook' })).shellMode).toBe('notebook');
     expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).shellMode).toBe('notebook');
     expect((await store.set({ shellMode: 'workspace' })).shellMode).toBeUndefined();
+  });
+
+  it('persists compact layout options and validates size overrides', async () => {
+    const fresh = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    const prefs = { headerSize: 'large' as const, headingScale: 0.85, canvasBorder: 0, showMarkdownToolbar: false };
+    await fresh().set(prefs);
+    expect(await fresh().get()).toMatchObject(prefs);
+    const next = await fresh().set({ headerSize: 'compact', headingScale: 9, canvasBorder: -1, showMarkdownToolbar: true });
+    expect(next.headingScale).toBe(getConfig().behavior.fontScaleRange[1]);
+    expect(next.canvasBorder).toBeUndefined();
+    expect(next.headerSize).toBeUndefined();
+    expect(next.showMarkdownToolbar).toBeUndefined();
   });
 
   it('lists custom themes, keeping only overrides of existing tokens with plain values', async () => {

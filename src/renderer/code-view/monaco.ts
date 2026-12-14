@@ -12,6 +12,7 @@ import 'monaco-editor/editor/contrib/multicursor/browser/multicursor';
 import 'monaco-editor/editor/contrib/wordOperations/browser/wordOperations';
 import 'monaco-editor/editor/browser/widget/diffEditor/diffEditor.contribution';
 import 'monaco-editor/basic-languages/monaco.contribution';
+import { createTokenizationSupport } from 'monaco-editor/languages/features/json/tokenization';
 import 'monaco-codicon.css';
 import EditorWorker from 'monaco-editor/editor/editor.worker?worker';
 import { getConfig } from '../../shared/config';
@@ -22,13 +23,20 @@ import { baseToken, lengthToken, themeToken } from '../tokens';
  * editor. No language services: Monaco edits files, it is not an IDE (VISION §1
  * Non-Goals). Workers are bundled, nothing loads from a CDN (APP_CSP).
  */
+// Use Monaco's offline tokenizer without starting the JSON language server.
+monaco.languages.register({ id: 'json', extensions: ['.json', '.jsonc', '.har', '.webmanifest', '.page', '.canvas', '.ipynb', '.geojson', '.excalidraw'] });
+monaco.languages.setTokensProvider('json', createTokenizationSupport(true));
 self.MonacoEnvironment = { getWorker: () => new EditorWorker() };
 
 export const THEME = 'notes-app';
 
 /** A token's current value on the root element: the theme engine's choice, or the compiled default. */
 const live = (group: string, key: string, fallback: () => string) => getComputedStyle(document.documentElement).getPropertyValue(`--${group}-${key}`).trim() || fallback();
-const color = (key: string) => live('color', key, () => themeToken('color', key));
+const color = (key: string) => {
+  const value = live('color', key, () => themeToken('color', key));
+  // Custom themes accept CSS colors, but Monaco interprets theme colors as hex only.
+  return /^#(?:[a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})$/i.test(value) ? value : themeToken('color', key);
+};
 
 /** Dark or light Monaco base by the background's luminance, so a custom theme on either preset reads right. */
 function isLight(hex: string): boolean {
@@ -92,6 +100,8 @@ new MutationObserver(() => {
 export function languageFor(path: string): string {
   const name = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')) : '';
+  if (['.js', '.mjs', '.cjs', '.jsx'].includes(ext)) return 'javascript';
+  if (['.ts', '.mts', '.cts', '.tsx'].includes(ext)) return 'typescript';
   const match = monaco.languages.getLanguages().find((l) => l.extensions?.includes(ext) || l.filenames?.some((f) => f.toLowerCase() === name));
   return match?.id ?? 'plaintext';
 }

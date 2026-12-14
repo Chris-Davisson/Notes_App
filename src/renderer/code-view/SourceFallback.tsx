@@ -1,0 +1,90 @@
+import { useEffect, useRef } from 'react';
+import { css } from '@codemirror/lang-css';
+import { javascript } from '@codemirror/lang-javascript';
+import { json } from '@codemirror/lang-json';
+import { tags } from '@lezer/highlight';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
+import { EditorState, Transaction } from '@codemirror/state';
+import { EditorView, keymap, lineNumbers } from '@codemirror/view';
+import type { CodeViewProps } from '../../contracts/views';
+import { onReveal } from '../view-renderers/reveal';
+import { registerUndoRedo } from '../view-renderers/undo-redo';
+import { sourceFormatter } from './formatter';
+import { parserFor } from './source';
+import './code-view.css';
+
+const highlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.bool, tags.null], color: 'var(--color-canvas-6)' },
+  { tag: [tags.propertyName, tags.typeName, tags.tagName], color: 'var(--color-accent)' },
+  { tag: [tags.string, tags.regexp], color: 'var(--color-success)' },
+  { tag: [tags.number, tags.unit], color: 'var(--color-warning)' },
+  { tag: tags.comment, color: 'var(--color-text-muted)', fontStyle: 'italic' },
+]);
+
+function language(path: string) {
+  switch (parserFor(path)) {
+    case 'json': return json();
+    case 'css': case 'scss': case 'less': return css();
+    case 'babel': case 'typescript': return javascript({ typescript: parserFor(path) === 'typescript', jsx: /[jt]sx$/i.test(path) });
+    default: return [];
+  }
+}
+
+/** Independent of Monaco and its lazy chunk. Use the same live buffer even if the primary editor cannot mount. */
+export default function SourceFallback({ path, buffers, viewKey, autoFocus }: CodeViewProps & { viewKey: string; autoFocus: boolean }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const buffer = buffers.get(path);
+    if (!buffer || !host.current) return;
+    const readOnly = buffer.state === 'readOnly';
+    const listeners = new Set<() => void>();
+    let previewSource: string | null = null;
+    const view: EditorView = new EditorView({
+      parent: host.current,
+      doc: buffer.text,
+      extensions: [
+        EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
+        EditorState.lineSeparator.of(buffer.eol === 'crlf' ? '\r\n' : '\n'),
+        history(), lineNumbers(), EditorView.lineWrapping, language(path), syntaxHighlighting(highlight),
+        keymap.of([...historyKeymap, ...defaultKeymap, indentWithTab, {
+          key: 'Shift-Alt-f', run: () => { formatter.run(false); return true; },
+        }]),
+        EditorView.updateListener.of((update) => {
+          if (!update.docChanged) return;
+          formatter.cancel();
+          if (!update.transactions.some((tr) => tr.isUserEvent('external'))) {
+            previewSource = null;
+            buffers.edit(path, update.state.sliceDoc(), 'user');
+          }
+          listeners.forEach((listener) => listener());
+        }),
+      ],
+    });
+    const formatter = sourceFormatter(path, () => view.state.sliceDoc(), (text, preview) => {
+      if (readOnly) return;
+      previewSource = preview ? buffer.text : null;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: preview ? 'external' : 'format' });
+    });
+    if (buffer.state === 'clean') formatter.run(true);
+    const unsubscribe = buffers.subscribe(path, (event) => {
+      const text = event.type === 'reloaded' ? event.newContent : event.type === 'changed' ? event.buffer.text : null;
+      if (text === null || text === previewSource || text === view.state.sliceDoc()) return;
+      previewSource = null;
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: 'external', annotations: Transaction.addToHistory.of(false) });
+    });
+    const stopUndo = registerUndoRedo(viewKey, {
+      undo: () => undo(view), redo: () => redo(view),
+      canUndo: () => undoDepth(view.state) > 0, canRedo: () => redoDepth(view.state) > 0,
+      subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
+    });
+    const stopReveal = onReveal(path, (line) => {
+      formatter.cancel();
+      const anchor = view.state.doc.line(Math.min(view.state.doc.lines, Math.max(1, line))).from;
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+    });
+    if (autoFocus) view.focus();
+    return () => { formatter.cancel(); unsubscribe(); stopUndo(); stopReveal(); view.destroy(); };
+  }, [path, buffers, viewKey, autoFocus]);
+  return <div ref={host} className="code-view code-fallback" data-testid="code-fallback" />;
+}

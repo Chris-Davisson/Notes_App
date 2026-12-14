@@ -46,7 +46,7 @@ Daily-drive the packaged build on a **backed-up copy** of real notes alongside a
 - **Windows pass (when targeting Windows):** Build via `npm run package:win` and verify ConPTY terminals, atomic-rename retries, case-only renames, and menu behavior.
 
 ### Tester Packaging
-- Generate platform app icons from `public/icon.svg` and configure them in `package.json`'s `build` section so packaged builds no longer fall back to the default Electron icon.
+- After editing `public/icon.svg`, run `npm run icon` and include the refreshed `public/icon.png`. Electron Builder converts this 1024px artwork to platform icons during packaging.
 - Add a shareable archive target (`.zip` or `.dmg` on macOS) alongside `dir` in `package.json`, and include brief tester instructions (test on a backed-up folder, how to open an unsigned alpha build, and how to attach logs and app version to bug reports).
 
 ---

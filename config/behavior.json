@@ -1,5 +1,6 @@
 {
   "autosaveDebounceMs": 500,
+  "tokenCountDebounceMs": 250,
   "richSaveDebounceMs": 250,
   "closeFlushTimeoutMs": 2000,
   "textSizeLimitBytes": 2097152,

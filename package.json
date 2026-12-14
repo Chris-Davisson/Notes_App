@@ -10,6 +10,7 @@
     "node": ">=22.22.2"
   },
   "scripts": {
+    "icon": "electron scripts/build-icon.mjs",
     "tokens": "tsx scripts/build-tokens.ts",
     "build:electron": "node scripts/build-electron.mjs",
     "build:renderer": "vite build",
@@ -23,6 +24,7 @@
     "test:layout": "npm run build && node scripts/desktop/layout.mjs",
     "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs",
     "test:packaged:mac": "npm run package:mac && node scripts/desktop/packaged-mac.mjs",
+    "demo:gif": "npm run build && node scripts/desktop/record-demo.mjs",
     "corpus:report": "tsx scripts/md-corpus/report.ts",
     "bench:generate": "tsx scripts/generate-bench.ts",
     "bench": "npm run build && tsx scripts/bench/run.ts",
@@ -33,6 +35,9 @@
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
     "@codemirror/lang-markdown": "^6.5.3",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
@@ -43,9 +48,12 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "@tanstack/react-virtual": "^3.14.28",
+    "gpt-tokenizer": "^4.1.2",
+    "jsonc-parser": "^3.3.1",
     "mdast-util-to-markdown": "^2.2.4",
     "monaco-editor": "^0.58.0",
     "node-pty": "^1.1.0",
+    "prettier": "^3.10.3",
     "prosemirror-model": "^1.25.13",
     "prosemirror-commands": "^1.7.2",
     "prosemirror-dropcursor": "^1.8.4",
@@ -93,6 +101,7 @@
   "build": {
     "appId": "dev.davisson.notesapp",
     "productName": "Notes App",
+    "icon": "public/icon.png",
     "directories": { "output": "release" },
     "files": ["dist/**", "dist-electron/**", "package.json"],
     "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs"],

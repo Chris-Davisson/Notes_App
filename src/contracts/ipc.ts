@@ -41,6 +41,7 @@ export const INVOKE_CHANNELS = {
   'app:reloadRenderer': true,
   'access:openWorkspaceDialog': true,
   'access:openLastWorkspace': true,
+  'access:openFolder': true,
   'access:getWorkspace': true,
   'access:listReattachCandidates': true,
   'access:reattach': true,

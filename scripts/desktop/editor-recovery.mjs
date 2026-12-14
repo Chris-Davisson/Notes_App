@@ -19,6 +19,7 @@ let app;
 try {
   await Promise.all([mkdir(profile), mkdir(workspace)]);
   await writeFile(join(workspace, path), original);
+  await writeFile(join(workspace, 'fallback.js'), 'function hello(){return 42;}');
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
     env: { ...process.env, NODE_ENV: 'production', NOTES_TEST_PROFILE: profile },
@@ -34,6 +35,18 @@ try {
       done({ cancel: /\/CodeView-[^/]+\.js$/.test(request.url) });
     });
   });
+  await page.locator('.file-tree__row[data-path="fallback.js"]').click();
+  const source = by('code-fallback').locator('.cm-content');
+  await source.locator('.cm-line').nth(2).waitFor();
+  assert.match(await source.innerText(), /return 42/);
+  await source.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
+  await page.keyboard.type('const answer = 42;');
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
+  await page.waitForFunction(async () => {
+    const result = await window.notesApi.invoke('fs:readText', 'fallback.js');
+    return result.ok && result.content.text === 'const answer = 42;';
+  });
+  console.log('OK  Failed Monaco import still opens editable JavaScript with formatting');
   await page.locator('.file-tree__row[data-path="' + path + '"]').click();
   await by('notebook-page-title').waitFor();
   await page.evaluate(() => window.notesApi.invoke('settings:set', { autoSave: false }));

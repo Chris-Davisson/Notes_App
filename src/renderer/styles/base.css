@@ -68,6 +68,27 @@ body {
   --ui-rule: var(--size-hairline) solid var(--color-border);
 }
 
+:root[data-header-size="compact"] {
+  --ui-header: max(var(--size-section-row), calc(var(--ui-control) + var(--space-2)));
+}
+
+:root[data-header-size="large"] {
+  --ui-header: calc(max(var(--size-header-height), var(--ui-control) + var(--space-4)) + var(--space-2));
+}
+
+/* Keep the two sidebar action rows aligned with the pane and formatting bars. */
+:root[data-header-size] .workspace-actions {
+  padding-block: calc(var(--ui-header) - var(--ui-control) - var(--space-1));
+}
+
+:root[data-header-size="compact"] :is(.app-shell__header, .format-bar) {
+  padding-block: 0;
+}
+
+:root[data-markdown-toolbar="hidden"] .app-shell:not(.is-zen) .md-view .format-bar {
+  display: none;
+}
+
 .ui-icon {
   width: max(var(--size-ui-icon), 1em);
   height: max(var(--size-ui-icon), 1em);

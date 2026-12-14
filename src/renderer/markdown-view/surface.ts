@@ -1,3 +1,4 @@
+import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
@@ -27,7 +28,7 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
-  writing?: boolean;
+  writing?: ThemeEngine | null;
   readOnly: boolean;
   autoFocus: boolean;
   ctx: RichContext;
@@ -35,17 +36,6 @@ export interface MarkdownSurfaceOptions {
   onFocus?(): void;
   onUpdate?(): void;
 }
-
-const LIST_LINE = /^\s*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
-
-/** Tab and Shift+Tab nest list items; elsewhere they do nothing, rather than turn prose into an indented code block. */
-const onListLine =
-  (command: (view: EditorView) => boolean) =>
-  (view: EditorView): boolean => {
-    const { state } = view;
-    if (state.selection.ranges.every((r) => LIST_LINE.test(state.doc.lineAt(r.from).text))) return command(view);
-    return true;
-  };
 
 /** Marks a transaction that applies outside text, so it is not echoed back to the buffer. */
 const External = Transaction.userEvent.of('external');
@@ -92,7 +82,7 @@ export class MarkdownSurface {
       }),
       EditorView.domEventHandlers({ mousedown: (e, view) => this.clickLink(e, view) }),
     ];
-    if (opts.writing) extensions.push(wordCount, writingPanel, placeholder('Start writing…'));
+    if (opts.writing) extensions.push(wordCount, writingPanel(opts.writing), placeholder('Start writing…'));
     if (opts.eol === 'crlf') extensions.push(EditorState.lineSeparator.of('\r\n'));
     if (opts.kind === 'md') {
       extensions.push(
@@ -107,7 +97,7 @@ export class MarkdownSurface {
           ...[0, 1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-Alt-${level}`, run: setHeading(level) })),
           { key: 'Tab', run: acceptCompletion },
           { key: 'Tab', run: moveCell(true), shift: moveCell(false) },
-          { key: 'Tab', run: onListLine(indentMore), shift: onListLine(indentLess) },
+          { key: 'Tab', run: indentMore, shift: indentLess },
         ]),
         markdownSyntax(),
         livePreview(links),

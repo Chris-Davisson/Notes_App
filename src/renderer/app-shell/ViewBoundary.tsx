@@ -3,6 +3,7 @@ import { api } from '../ipc';
 
 interface Props {
   children: ReactNode;
+  fallback?: ReactNode;
   label: string;
   alternate?: { label: string; open(): void };
   onFailure?(): void;
@@ -24,6 +25,7 @@ export class ViewBoundary extends Component<Props, { failed: boolean; reloadFail
 
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     const { label, alternate } = this.props;
     return (
       <section className="view-failure" role="alert" data-testid="view-failure">

@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { ThemeContext } from '../theme-engine/context';
+import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import { openExternal, type RichContext } from '../rich-editor/context';
@@ -34,6 +35,7 @@ export interface MarkdownViewProps {
  * buffer (over the text size limit) shows Code/Raw, as before.
  */
 export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card = false }: MarkdownViewProps) {
+  const engine = useContext(ThemeContext);
   const { buffers } = services;
   const host = useRef<HTMLDivElement>(null);
   const readOnly = buffers.get(path)?.state === 'readOnly';
@@ -61,7 +63,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       text: buffer.text,
       eol: buffer.eol,
       kind: /\.txt$/i.test(path) ? 'txt' : 'md',
-      writing: showBar && /\.(md|mdx|markdown)$/i.test(path),
+      writing: showBar && /\.(md|mdx|markdown)$/i.test(path) ? engine : null,
       readOnly: false,
       autoFocus: false,
       ctx,

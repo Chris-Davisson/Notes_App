@@ -100,6 +100,22 @@ try {
   await by('md-content').waitFor();
   await by('links-panel').getByText('Interview guide.md', { exact: true }).waitFor();
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
+  const preferences = async (patch) => {
+    await page.evaluate((values) => window.notesApi.invoke('settings:set', values), patch);
+    await frame();
+  };
+  const headerHeight = () => page.locator('.pane__tabs').evaluate((el) => el.clientHeight);
+  const headingSize = () => page.locator('.md-h1').evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowUp' : 'Control+Home');
+  const compact = await headerHeight();
+  const originalHeading = await headingSize();
+  await preferences({ headerSize: 'large', headingScale: 0.75, showMarkdownToolbar: false });
+  assert.ok(await headerHeight() > compact);
+  assert.equal(await headingSize(), originalHeading * 0.75);
+  assert.ok(await by('format-bar').isHidden());
+  await preferences({ headerSize: 'compact', headingScale: 1, showMarkdownToolbar: true });
+  await by('format-bar').waitFor();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
   await snapshot('writing');
   await checkLayout();
   assert.match(await by('writing-status').innerText(), /101 words/);
@@ -170,6 +186,10 @@ try {
   // Link navigation opens a second tab. A single tree click replaces the current one.
   await by('links-panel').getByText('Route.canvas', { exact: true }).click();
   await by('whiteboard').waitFor();
+  await preferences({ canvasBorder: 5 });
+  assert.equal(await page.locator('.wb-card').first().evaluate((el) => getComputedStyle(el).borderLeftWidth), '5px');
+  await preferences({ canvasBorder: 0 });
+  assert.equal(await page.locator('.wb-card').first().evaluate((el) => getComputedStyle(el).borderLeftWidth), '0px');
   await checkMenu('More board tools', '.wb-toolbar__extra', 'Bundle');
   const tabs = page.getByRole('tab');
   assert.equal(await tabs.count(), 2);

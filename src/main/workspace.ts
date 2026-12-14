@@ -1,4 +1,6 @@
 import { BrowserWindow, clipboard, dialog, shell } from 'electron';
+import { openFolder } from './open-folder';
+import { toWsPath } from '../shared/workspace-path';
 import { join } from 'node:path';
 import type { WorkspaceInfo } from '../contracts/access';
 import type { WsPath } from '../contracts/paths';
@@ -240,6 +242,12 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return session;
   };
 
+  handle('access:openFolder', async (path, target, sessionId) => {
+    current(sessionId ?? '');
+    const folder = await access.resolve(toWsPath(path));
+    current(sessionId ?? '');
+    await openFolder(folder, target);
+  });
   handle('scanner:getEntries', async () => {
     const s = current();
     await s.scanner.listed;

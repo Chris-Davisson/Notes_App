@@ -1,204 +1,67 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024" fill="none">
+  <title>Daybreak — an open notebook at sunrise</title>
   <defs>
-    <!-- Base tile gradient (matches Notes App dark slate palette) -->
-    <linearGradient id="tileBg" x1="64" y1="32" x2="448" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#192847"/>
-      <stop offset="52%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#070b14"/>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#394897"/>
+      <stop offset=".52" stop-color="#202c70"/>
+      <stop offset="1" stop-color="#101739"/>
     </linearGradient>
-
-    <!-- Subtle top-lit tile rim -->
-    <linearGradient id="tileRim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7dd3fc" stop-opacity="0.42"/>
-      <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#020617" stop-opacity="0.5"/>
-    </linearGradient>
-
-    <!-- Ambient canvas glows -->
-    <radialGradient id="cyanGlow" cx="348" cy="348" r="215" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
-      <stop offset="55%" stop-color="#0ea5e9" stop-opacity="0.1"/>
-      <stop offset="100%" stop-color="#0ea5e9" stop-opacity="0"/>
+    <radialGradient id="dawn" cx=".5" cy=".43" r=".53">
+      <stop stop-color="#ff9365"/>
+      <stop offset=".37" stop-color="#c46c99" stop-opacity=".62"/>
+      <stop offset=".76" stop-color="#6551a5" stop-opacity=".33"/>
+      <stop offset="1" stop-color="#423990" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="indigoGlow" cx="136" cy="112" r="210" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#6366f1" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#6366f1" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Note sheet gradients -->
-    <linearGradient id="paperFill" x1="120" y1="80" x2="310" y2="372" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="68%" stop-color="#f1f5f9"/>
-      <stop offset="100%" stop-color="#dde6f0"/>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#b6c7ff" stop-opacity=".65"/>
+      <stop offset=".55" stop-color="#8494e1" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#000620" stop-opacity=".55"/>
     </linearGradient>
-    <linearGradient id="foldFill" x1="270" y1="80" x2="328" y2="138" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#e2e8f0"/>
-      <stop offset="100%" stop-color="#94a3b8"/>
+    <linearGradient id="sun" x2="0" y2="1">
+      <stop stop-color="#fff6b1"/>
+      <stop offset=".52" stop-color="#ffbd46"/>
+      <stop offset="1" stop-color="#ff6a34"/>
     </linearGradient>
-    <linearGradient id="accentBar" x1="130" y1="138" x2="248" y2="156" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0284c7"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
+    <linearGradient id="paper">
+      <stop stop-color="#f0e8d9"/>
+      <stop offset=".09" stop-color="#fffef7"/>
+      <stop offset=".55" stop-color="#fff9eb"/>
+      <stop offset=".86" stop-color="#f9ebd6"/>
+      <stop offset="1" stop-color="#c6adc1"/>
     </linearGradient>
-    <linearGradient id="checkFill" x1="130" y1="248" x2="156" y2="274" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="100%" stop-color="#06b6d4"/>
+    <linearGradient id="leaf" x2=".2" y2="1">
+      <stop stop-color="#fffbe7"/>
+      <stop offset="1" stop-color="#a4abd5"/>
     </linearGradient>
-
-    <!-- Spatial glass card gradients -->
-    <linearGradient id="cardBg" x1="252" y1="264" x2="420" y2="424" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1b2d4f"/>
-      <stop offset="100%" stop-color="#0c1528"/>
+    <linearGradient id="silk" x2="0" y2="1">
+      <stop stop-color="#a93832"/>
+      <stop offset=".38" stop-color="#ff693f"/>
+      <stop offset="1" stop-color="#ff993f"/>
     </linearGradient>
-    <linearGradient id="cardBorder" x1="252" y1="264" x2="420" y2="424" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7dd3fc"/>
-      <stop offset="55%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#0ea5e9"/>
-    </linearGradient>
-    <linearGradient id="connectorStroke" x1="164" y1="358" x2="254" y2="394" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#7dd3fc"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-    <linearGradient id="sparkWave" x1="276" y1="382" x2="396" y2="316" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38bdf8"/>
-      <stop offset="55%" stop-color="#22d3ee"/>
-      <stop offset="100%" stop-color="#a855f7"/>
-    </linearGradient>
-    <linearGradient id="waveArea" x1="336" y1="316" x2="336" y2="396" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
-    </linearGradient>
-
-    <!-- Infinite canvas dot grid -->
-    <pattern id="dotGrid" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="translate(10 10)">
-      <circle cx="14" cy="14" r="2" fill="#94a3b8" fill-opacity="0.22"/>
-    </pattern>
-
-    <!-- Tile clip -->
-    <clipPath id="tileClip">
-      <rect x="24" y="24" width="464" height="464" rx="108"/>
-    </clipPath>
-
-    <!-- Card inner clip -->
-    <clipPath id="cardClip">
-      <rect x="252" y="266" width="166" height="154" rx="26"/>
-    </clipPath>
-
-    <!-- Crisp elevation shadows -->
-    <filter id="tileShadow" x="0" y="0" width="512" height="512" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#020617" flood-opacity="0.38"/>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%" color-interpolation-filters="sRGB">
+      <feDropShadow dy="9" stdDeviation="8" flood-color="#030724" flood-opacity=".45"/>
     </filter>
-    <filter id="noteShadow" x="64" y="60" width="300" height="348" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020617" flood-opacity="0.52"/>
+    <filter id="shine" x="-75%" y="-75%" width="250%" height="250%" color-interpolation-filters="sRGB">
+      <feDropShadow stdDeviation="16" flood-color="#ff9246" flood-opacity=".74"/>
     </filter>
-    <filter id="cardShadow" x="216" y="240" width="242" height="230" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="14" stdDeviation="15" flood-color="#020617" flood-opacity="0.62"/>
-    </filter>
+    <rect id="tile" x="50" y="50" width="412" height="412" rx="94"/>
+    <!-- Mirrored leaves share a single vertical binding. -->
+    <g id="spread">
+      <path d="M256 249Q215 218 104 216Q94 216 94 227V351Q94 365 108 365C161 365 216 368 246 384L256 384Z" fill="#6090f9"/>
+      <path d="M256 246Q194 213 107 207V341Q107 354 118 354C173 353 225 364 256 380Z" fill="#98a3d2"/>
+      <path d="M256 240Q205 203 115 198V337Q115 344 124 345C177 346 221 350 256 375Z" fill="url(#leaf)"/>
+      <path d="M256 237C218 204 171 192 132 187Q126 186 126 193V324Q126 334 135 335C184 340 223 349 256 371Z" fill="#d7d5dd"/>
+      <path d="M256 234C228 201 195 181 151 167Q141 164 141 174V309Q141 317 150 320C196 332 230 348 256 371Z" fill="url(#paper)"/>
+      <path d="M142 309V174Q142 165 151 168C195 182 228 202 255 234" stroke="#fffdf2" stroke-width="2"/>
+      <path d="M166 229Q201 240 228 261M166 260Q199 271 221 288" stroke="#867e9e" stroke-opacity=".57" stroke-linecap="round" stroke-width="9"/>
+    </g>
   </defs>
-
-  <!-- Base App Tile -->
-  <g filter="url(#tileShadow)">
-    <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#tileBg)"/>
+  <use href="#tile" fill="url(#sky)" filter="url(#shadow)"/>
+  <use href="#tile" fill="url(#dawn)" stroke="url(#rim)" stroke-width="3"/>
+  <circle cx="256" cy="189" r="57" fill="url(#sun)" filter="url(#shine)"/>
+  <g filter="url(#shadow)">
+    <use href="#spread"/>
+    <use href="#spread" transform="translate(512 0) scale(-1 1)"/>
+    <path d="M241 360L256 368L271 360V414L256 402L241 414Z" fill="url(#silk)"/>
   </g>
-
-  <!-- Clipped Tile Surface: glows + spatial dot grid -->
-  <g clip-path="url(#tileClip)">
-    <rect x="24" y="24" width="464" height="464" fill="url(#indigoGlow)"/>
-    <rect x="24" y="24" width="464" height="464" fill="url(#cyanGlow)"/>
-    <rect x="24" y="24" width="464" height="464" fill="url(#dotGrid)"/>
-  </g>
-
-  <!-- Tile Rim Highlight -->
-  <rect x="25.5" y="25.5" width="461" height="461" rx="106.5" stroke="url(#tileRim)" stroke-width="3"/>
-
-  <!-- Curved Spatial Connector (Note bottom port -> Glass Card left port) -->
-  <path
-    d="M 164 358 C 164 400, 194 396, 252 396"
-    stroke="#38bdf8"
-    stroke-opacity="0.28"
-    stroke-width="16"
-    stroke-linecap="round"
-  />
-  <path
-    d="M 164 358 C 164 400, 194 396, 252 396"
-    stroke="url(#connectorStroke)"
-    stroke-width="6.5"
-    stroke-linecap="round"
-  />
-
-  <!-- Primary Note Page (folded top-right corner) -->
-  <g filter="url(#noteShadow)">
-    <path
-      d="M 122 82 H 268 L 328 142 V 334 C 328 347.255 317.255 358 304 358 H 122 C 108.745 358 98 347.255 98 334 V 106 C 98 92.745 108.745 82 122 82 Z"
-      fill="url(#paperFill)"
-    />
-    <!-- Subtle shadow under folded corner -->
-    <path
-      d="M 268 134 C 268 144 276 150 286 150 H 328 V 142 L 268 82 V 134 Z"
-      fill="#0f172a"
-      fill-opacity="0.1"
-    />
-    <!-- Folded dog-ear flap -->
-    <path
-      d="M 268 82 L 328 142 H 286 C 276.059 142 268 133.941 268 124 V 82 Z"
-      fill="url(#foldFill)"
-    />
-  </g>
-
-  <!-- Structured Note Content -->
-  <!-- Heading bar -->
-  <rect x="130" y="138" width="116" height="18" rx="9" fill="url(#accentBar)"/>
-  <!-- Prose lines -->
-  <rect x="130" y="182" width="164" height="12" rx="6" fill="#94a3b8" fill-opacity="0.72"/>
-  <rect x="130" y="210" width="138" height="12" rx="6" fill="#94a3b8" fill-opacity="0.52"/>
-  <!-- Interactive checklist row -->
-  <rect x="130" y="248" width="26" height="26" rx="8" fill="url(#checkFill)"/>
-  <path
-    d="M 137.5 261.2 L 141.6 265.4 L 149.2 256.8"
-    stroke="#ffffff"
-    stroke-width="3.4"
-    stroke-linecap="round"
-    stroke-linejoin="round"
-  />
-  <rect x="168" y="255" width="76" height="12" rx="6" fill="#64748b" fill-opacity="0.65"/>
-  <!-- Lower line -->
-  <rect x="130" y="298" width="96" height="12" rx="6" fill="#94a3b8" fill-opacity="0.44"/>
-
-  <!-- Note Bottom Connector Port -->
-  <circle cx="164" cy="358" r="10.5" fill="#0f172a" stroke="#38bdf8" stroke-width="5"/>
-
-  <!-- Floating Interactive Spatial Card -->
-  <g filter="url(#cardShadow)">
-    <rect x="252" y="266" width="166" height="154" rx="26" fill="url(#cardBg)"/>
-  </g>
-
-  <g clip-path="url(#cardClip)">
-    <!-- Card header strip -->
-    <rect x="252" y="266" width="166" height="36" fill="#38bdf8" fill-opacity="0.1"/>
-    <line x1="252" y1="302" x2="418" y2="302" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="2"/>
-    <!-- Window / node accent dots -->
-    <circle cx="276" cy="284" r="5" fill="#38bdf8"/>
-    <circle cx="294" cy="284" r="5" fill="#a855f7"/>
-    <circle cx="312" cy="284" r="5" fill="#10b981"/>
-
-    <!-- Live interactive curve / graph inside card -->
-    <path
-      d="M 276 382 C 298 382, 304 336, 330 344 C 354 351, 362 320, 392 324 L 392 400 L 276 400 Z"
-      fill="url(#waveArea)"
-    />
-    <path
-      d="M 276 382 C 298 382, 304 336, 330 344 C 354 351, 362 320, 392 324"
-      stroke="url(#sparkWave)"
-      stroke-width="6"
-      stroke-linecap="round"
-    />
-    <!-- Highlight data points on curve -->
-    <circle cx="330" cy="344" r="6.5" fill="#0f172a" stroke="#22d3ee" stroke-width="3.5"/>
-    <circle cx="392" cy="324" r="7" fill="#a855f7" stroke="#f8fafc" stroke-width="2.5"/>
-  </g>
-
-  <!-- Spatial Card Crisp Border -->
-  <rect x="254" y="268" width="162" height="150" rx="24" stroke="url(#cardBorder)" stroke-width="4"/>
-
-  <!-- Spatial Card Left Connector Port -->
-  <circle cx="252" cy="396" r="10.5" fill="#0f172a" stroke="#38bdf8" stroke-width="5"/>
 </svg>

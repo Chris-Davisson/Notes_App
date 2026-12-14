@@ -1,6 +1,7 @@
 import { EditorState } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
-import { countWords, wordCount } from './writing';
+import { countWords } from '../view-renderers/count-words';
+import { wordCount } from './writing';
 
 describe('writing status', () => {
   it('counts prose, links and tasks without their destinations or markers', () => {

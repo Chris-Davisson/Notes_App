@@ -66,13 +66,13 @@
   pointer-events: auto;
   color: var(--color-text);
   background-color: var(--color-card-bg);
-  border: var(--size-hairline) solid var(--color-card-border);
+  border: var(--canvas-border, var(--size-hairline)) solid var(--color-card-border);
   border-radius: var(--radius-lg);
 }
 
 .wb-card.has-color {
   border-color: var(--node-color);
-  border-top: var(--size-card-border) solid var(--node-color);
+  border-top: var(--canvas-border, var(--size-card-border)) solid var(--node-color);
 }
 
 .wb-card.is-selected {
@@ -270,7 +270,7 @@
   left: 0;
   box-sizing: border-box;
   background-color: var(--color-group-bg);
-  border: var(--size-card-border) solid var(--color-group-border);
+  border: var(--canvas-border, var(--size-card-border)) solid var(--color-group-border);
   border-radius: var(--radius-xl);
 }
 
@@ -1084,7 +1084,7 @@
 }
 
 .wb-card.wb-card--shape.has-color {
-  border-top-width: var(--size-hairline);
+  border-top-width: var(--canvas-border, var(--size-hairline));
 }
 
 .wb-card.wb-shape--sticky {
@@ -1145,7 +1145,7 @@
 
 .wb-shape__line {
   stroke: var(--shape-color);
-  stroke-width: var(--size-card-border);
+  stroke-width: var(--canvas-border, var(--size-card-border));
 }
 
 .wb-shape__hit {

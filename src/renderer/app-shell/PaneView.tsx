@@ -26,6 +26,7 @@ const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform
 const UNDO_HINT = IS_MAC ? 'Undo (⌘Z)' : 'Undo (Ctrl+Z)';
 const REDO_HINT = IS_MAC ? 'Redo (⌘⇧Z)' : 'Redo (Ctrl+Shift+Z / Ctrl+Y)';
 
+const SourceFallback = lazy(() => import('../code-view/SourceFallback'));
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
 const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
@@ -128,7 +129,7 @@ export function PaneView(props: PaneViewProps) {
     conflict && <ConflictBar path={path} disk={conflict.disk} collapsed={isCollapsed} onResolve={(choice) => void buffers.resolveConflict(path, choice)} onExpand={() => fatigue.expand(path)} />;
 
   const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
-  const visibleViews = notebookMode ? allowedViews.filter((v) => v !== 'code') : allowedViews;
+  const visibleViews = notebookMode && path && viewRuleFor(path).default !== 'code' ? allowedViews.filter((v) => v !== 'code') : allowedViews;
   const view = content?.type === 'file' ? content.view : undefined;
   const alternate = visibleViews.find((v) => v !== view);
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
@@ -316,6 +317,11 @@ export function PaneView(props: PaneViewProps) {
           key={JSON.stringify([tab?.id, path, view])}
           label={path && view ? viewLabelFor(path, view) + ' view' : 'this tab'}
           alternate={path && alternate ? { label: viewLabelFor(path, alternate), open: () => switchView(alternate) } : undefined}
+          fallback={tab && path && view === 'code' && viewRuleFor(path).default === 'code' && buffer && buffer.readOnlyReason !== 'binary' ? (
+            <Suspense fallback={null}>
+              <SourceFallback path={path} viewKey={tab.id} buffers={buffers} autoFocus={props.focusTab === tab.id} />
+            </Suspense>
+          ) : undefined}
           onFailure={onReady}
         >
           {!tab && props.empty}

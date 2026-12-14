@@ -1,3 +1,4 @@
+import { NewFilePrompt } from './NewFilePrompt';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { WorkspaceInfo } from '../../contracts/access';
 import { AUTO_UPDATE_LINKS_KEY, type AppInfo } from '../../contracts/app';
@@ -580,10 +581,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const parentDir = notebookMode ? section : activePath ? wsDirname(activePath) : ('' as WsPath);
   const destination = parentDir || workspace.label;
 
-  const createDocument = useCallback(async (parent: WsPath, kind: 'md' | 'page' | 'canvas' | 'kanban') => {
+  const [naming, setNaming] = useState<{ parent: WsPath; note: boolean } | null>(null);
+  const createDocument = useCallback(async (parent: WsPath, kind: 'file' | 'md' | 'page' | 'canvas' | 'kanban') => {
+    if (kind === 'file' || kind === 'md') {
+      setNaming({ parent, note: kind === 'md' });
+      return;
+    }
     const wanted = wsJoin(parent, 'Untitled.' + kind);
     const path = tree.has(wanted) ? wsDuplicateName(wanted, (c) => tree.has(c)) : wanted;
-    const initial = kind === 'kanban' ? EMPTY_KANBAN : kind === 'md' ? '' : EMPTY_BOARD;
+    const initial = kind === 'kanban' ? EMPTY_KANBAN : EMPTY_BOARD;
     try {
       const result = await api.invoke('fs:createFile', path, initial);
       if (!result.ok) {
@@ -596,13 +602,29 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         openContent(fileTab(path), undefined, false);
         setRenameRequest((cur) => ({ path, token: (cur?.token ?? 0) + 1 }));
       } else {
-        if (kind !== 'md') requestTitleFocus(path);
+        requestTitleFocus(path);
         openInPlace(path);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
   }, [tree, openContent, openInPlace]);
+  const creationItems = (dir: WsPath) => [
+    { label: 'New Note', run: () => void createDocument(dir, 'md') },
+    { label: 'New Page', run: () => void createDocument(dir, 'page') },
+    { label: 'New Board', run: () => void createDocument(dir, 'canvas') },
+    { label: 'New Kanban Board', run: () => void createDocument(dir, 'kanban') },
+    { label: 'New File', run: () => void createDocument(dir, 'file') },
+  ];
+  const locationItems = (dir: WsPath) => {
+    const launch = (target: 'terminal' | 'files') => {
+      void api.invoke('access:openFolder', dir, target, workspace.sessionId).catch((error: unknown) => setNotice(String(error)));
+    };
+    return [
+      { label: 'Open in Terminal', run: () => launch('terminal') },
+      { label: info.platform === 'darwin' ? 'Open in Finder' : info.platform === 'win32' ? 'Open in File Explorer' : 'Open in File Manager', run: () => launch('files') },
+    ];
+  };
   const newBoard = useCallback((dir: WsPath) => createDocument(dir, 'canvas'), [createDocument]);
   const newPage = useCallback((dir: WsPath) => createDocument(dir, 'page'), [createDocument]);
   const newKanban = useCallback((dir: WsPath) => createDocument(dir, 'kanban'), [createDocument]);
@@ -864,6 +886,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         },
       },
       { id: 'capture', title: notebookMode ? 'Quick Capture Page' : 'Quick Capture Note', run: () => void createDocument(parentDir, notebookMode ? 'page' : 'md') },
+      { id: 'newFile', title: 'New File', run: () => void createDocument(parentDir, 'file') },
       { id: 'newNote', title: 'New Markdown Note', run: () => void createDocument(parentDir, 'md') },
       { id: 'newPage', title: 'New Notebook Page', run: () => void newPage(parentDir) },
       { id: 'newBoard', title: 'New Canvas Board', run: () => void newBoard(parentDir) },
@@ -990,7 +1013,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               onOpen={openInPlace}
               onSection={setSection}
               onNewPage={newPage}
-              onNewKanban={newKanban}
+              creationItems={creationItems}
+              locationItems={locationItems}
               onOpenSettings={() => openContent({ type: 'settings' })}
             />
           ) : (
@@ -1003,6 +1027,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               onOpenInNewTab={openInNewTab}
               onUndoOperation={() => void undoLatestOperation()}
               onRedoOperation={() => void redoLatestOperation()}
+              creationItems={creationItems}
+              onNewFile={(dir) => void createDocument(dir, 'file')}
               extraItems={(row, selectedPaths) => {
                 const filesInSelection = selectedPaths.filter((p) => tree.kindOf(p) === 'file');
                 const bundleLabel = filesInSelection.length > 1 ? `Copy Context Bundle (${filesInSelection.length} files)` : 'Copy Context Bundle';
@@ -1020,9 +1046,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
                             : { kind: 'folder', path: row ? row.path : ('' as WsPath) },
                       ),
                   },
-                  { label: 'New Page', run: () => void newPage(targetDir) },
-                  { label: 'New Board', run: () => void newBoard(targetDir) },
-                  { label: 'New Kanban Board', run: () => void newKanban(targetDir) },
+                  ...locationItems(targetDir),
                   { label: 'Deleted Files', run: () => openContent({ type: 'deletedFiles' }) },
                   { label: 'Broken References', run: () => openContent({ type: 'brokenReferences' }) },
                   { label: 'Settings', run: () => openContent({ type: 'settings' }) },
@@ -1051,6 +1075,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             <button type="button" className="app-shell__link" onClick={exit.dismiss}>Dismiss</button>
           </div>
         )}
+        {naming && <NewFilePrompt {...naming} exists={(path) => tree.has(path)} close={() => setNaming(null)}
+          create={async (path) => {
+            const initial = /\.(page|canvas)$/i.test(path) ? EMPTY_BOARD : /\.kanban$/i.test(path) ? EMPTY_KANBAN : '';
+            const result = await api.invoke('fs:createFile', path, initial);
+            if (!result.ok) throw new Error(result.reason === 'conflict' ? 'That file already exists.' : result.message ?? result.reason);
+            setNaming(null);
+            openInPlace(path);
+            void tree.refresh().then(() => tree.reveal(path)).catch((error: unknown) => setNotice(String(error)));
+          }}
+        />}
         <RecoveryNotices
           workspaceId={workspace.id}
           buffers={buffers}

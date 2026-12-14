@@ -1,9 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { ThemeContext } from '../theme-engine/context';
+import { writingStatus } from '../view-renderers/writing-status';
+import { countWords } from '../view-renderers/count-words';
+import { useContext, useEffect, useRef } from 'react';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { CodeViewProps } from '../../contracts/views';
 import { languageFor, monaco, editorOptions } from './monaco';
 import { onReveal } from '../view-renderers/reveal';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
+import { sourceFormatter } from './formatter';
+import { parserFor } from './source';
 import { applyReload } from './reload';
 import './code-view.css';
 
@@ -12,6 +17,8 @@ const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 
 /** Block: code-view (renderer). Monaco bound to one buffer. */
 export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: CodeViewProps & { onReady?: () => void; autoFocus?: boolean; viewKey?: string }) {
+  const engine = useContext(ThemeContext);
+  const footer = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -27,7 +34,38 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const undoListeners = new Set<() => void>();
     const notifyUndo = () => undoListeners.forEach((fn) => fn());
 
+    // Formatting on open is a view-only undo step until the user edits or explicitly formats.
+    let applyingPreview = false;
+    let previewSource: string | null = null;
+    const formatter = sourceFormatter(path, () => model.getValue(), (text, preview) => {
+      if (isReadOnly) return;
+      if (text === model.getValue()) {
+        if (!preview && previewSource !== null) {
+          previewSource = null;
+          buffers.edit(path, text, 'user');
+        }
+        return;
+      }
+      if (preview) previewSource = buffer.text;
+      editor.pushUndoStop();
+      applyingPreview = preview;
+      try {
+        editor.executeEdits(preview ? 'preview' : 'format', [{ range: model.getFullModelRange(), text }], editor.getSelections() ?? undefined);
+      } finally {
+        applyingPreview = false;
+      }
+      editor.pushUndoStop();
+    });
+    const supportsFormatting = !!viewKey && !!parserFor(path);
+    if (supportsFormatting) {
+      editor.addAction({
+        id: 'notes.format', label: 'Format Document', contextMenuGroupId: '1_modification',
+        keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
+        run: () => formatter.run(false),
+      });
+    }
     const changes = model.onDidChangeContent((e) => {
+      formatter.cancel();
       const alt = model.getAlternativeVersionId();
       if (guard.applying) {
         minAltVersion = alt;
@@ -43,7 +81,10 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
         maxAltVersion = alt;
         if (alt < minAltVersion) minAltVersion = alt;
       }
-      buffers.edit(path, model.getValue(), 'user');
+      if (!applyingPreview) {
+        previewSource = null;
+        buffers.edit(path, model.getValue(), 'user');
+      }
       notifyUndo();
     });
     const target = {
@@ -54,12 +95,17 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     };
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') {
+        previewSource = null;
+        formatter.cancel();
         applyReload(target, event.newContent, guard);
       } else if (event.type === 'changed') {
         isReadOnly = (event.buffer as FileBuffer).state === 'readOnly';
         editor.updateOptions({ readOnly: isReadOnly });
         // Another view of the same buffer edited it (a second pane, a board): this editor follows, keeping its place.
-        if (event.buffer.text !== model.getValue()) applyReload(target, event.buffer.text, guard);
+        if (event.buffer.text !== previewSource && event.buffer.text !== model.getValue()) {
+          previewSource = null;
+          applyReload(target, event.buffer.text, guard);
+        }
         notifyUndo();
       }
     });
@@ -86,13 +132,35 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const saved = viewKey ? viewStates.get(viewKey) : undefined;
     if (saved) editor.restoreViewState(saved);
     if (autoFocus) editor.focus();
+    if (supportsFormatting && buffer.state === 'clean') formatter.run(true);
     const stopReveal = onReveal(path, (line) => {
+      formatter.cancel();
       editor.setPosition({ lineNumber: line, column: 1 });
       editor.revealLineInCenter(line);
       editor.focus();
     });
+    const selected = () => (editor.getSelections() ?? []).filter((range) => !range.isEmpty()).map((range) => model.getValueInRange(range));
+    const status = footer.current && writingStatus(footer.current, engine, () => {
+      const parts = selected();
+      return parts.length ? parts : [model.getValue()];
+    });
+    let total = 0;
+    const render = (changed: boolean) => {
+      if (!status) return;
+      if (changed) total = countWords(model.getValue());
+      const parts = selected();
+      const pos = editor.getPosition()!;
+      status.render(total, parts.length ? parts.reduce((n, text) => n + countWords(text), 0) : null, pos.lineNumber, pos.column, changed);
+    };
+    render(true);
+    const cursor = status && editor.onDidChangeCursorSelection(() => render(false));
+    const content = status && model.onDidChangeContent(() => render(true));
     onReady?.();
     return () => {
+      formatter.cancel();
+      cursor?.dispose();
+      content?.dispose();
+      status?.destroy();
       releaseUndoRedo();
       stopReveal();
       const state = editor.saveViewState();
@@ -104,5 +172,8 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     };
   }, [path, buffers, onReady, autoFocus, viewKey]);
 
-  return <div ref={host} className="code-view" data-testid="code-view" />;
+  const editor = <div ref={host} className="code-view" data-testid="code-view" />;
+  return viewKey && /\.(txt|md|markdown|mdx)$/i.test(path)
+    ? <div className="code-writing">{editor}<div ref={footer} /></div>
+    : editor;
 }

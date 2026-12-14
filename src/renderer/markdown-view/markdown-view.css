@@ -74,22 +74,23 @@
 .md-view .md-h {
   font-weight: var(--font-weight-bold);
   line-height: 1.25;
+  font-size: calc(1em * var(--md-heading-scale, 1));
   padding-top: 0.6em;
   padding-bottom: 0.15em;
 }
 
 .md-view .md-h1 {
-  font-size: 2em;
+  font-size: calc(2em * var(--md-heading-scale, 1));
   letter-spacing: -0.025em;
 }
 
 .md-view .md-h2 {
-  font-size: 1.375em;
+  font-size: calc(1.375em * var(--md-heading-scale, 1));
   letter-spacing: -0.015em;
 }
 
 .md-view .md-h3 {
-  font-size: 1.2em;
+  font-size: calc(1.2em * var(--md-heading-scale, 1));
 }
 
 .md-view .md-h6 {
@@ -341,31 +342,4 @@
   border-top: var(--ui-rule);
   background: var(--color-bg);
   color: var(--color-text-faint);
-}
-
-.writing-status {
-  container: writing-status / inline-size;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ui-gap);
-  padding: var(--space-1) var(--ui-gutter);
-  min-height: calc(var(--ui-strip) - var(--size-hairline));
-  font: var(--font-size-xs) var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  user-select: none;
-}
-
-.writing-status span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-@container writing-status (width < 15em) {
-  .writing-status span:last-child { display: none; }
-}
-
-.app-shell.is-zen .md-view:not(.md-view--card) .cm-panels-bottom {
-  display: none;
 }

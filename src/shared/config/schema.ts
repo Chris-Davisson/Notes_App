@@ -10,6 +10,7 @@ const cardSize = z.object({ width: z.number().positive(), height: z.number().pos
 export const behaviorSchema = z
   .object({
     autosaveDebounceMs: ms,
+    tokenCountDebounceMs: ms,
     richSaveDebounceMs: ms,
     closeFlushTimeoutMs: ms,
     textSizeLimitBytes: bytes,

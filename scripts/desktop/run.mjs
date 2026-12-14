@@ -1,3 +1,4 @@
+import { checkCodeEditors, codeSamples } from './code-editors.mjs';
 /** Exercise the shipping renderer and IPC against disposable workspaces only. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
@@ -71,6 +72,11 @@ async function regression(app) {
     await ready();
     await by('start-pane').waitFor();
     if (process.env.NOTES_TEST_SCREENSHOTS) await page.screenshot({ path: join(process.env.NOTES_TEST_SCREENSHOTS, 'start.png') });
+    await by('start-new-file').click();
+    await by('new-file-name').fill('Agenda.md');
+    await page.getByRole('alert').filter({ hasText: 'already in use' }).waitFor();
+    await page.keyboard.press('Escape');
+    await by('new-file-name').waitFor({ state: 'hidden' });
     const picker = page.getByRole('button', { name: 'Choose what to create' });
     await picker.click();
     await page.getByRole('button', { name: 'Markdown note', exact: true }).waitFor();
@@ -83,10 +89,38 @@ async function regression(app) {
     await page.keyboard.press('Enter');
     await page.locator('[data-testid="pane-ready"][data-path="Agenda.md"] .cm-content').waitFor();
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+n' : 'Control+Alt+n');
-    await page.locator('[data-testid="pane-ready"][data-path="Untitled.md"] .cm-content').waitFor();
+    const name = by('new-file-name');
+    await name.waitFor();
+    assert.ok(await name.evaluate((el) => document.activeElement === el));
     await page.keyboard.type('Quick capture');
-    await eventually(async () => assert.equal(await disk('Untitled.md'), 'Quick capture'));
-    console.log('OK  Start pane, keyboard menu, exact phrase search and quick capture');
+    await page.keyboard.press('Enter');
+    await page.locator('[data-testid="pane-ready"][data-path="Quick capture.md"] .cm-content').waitFor();
+    await page.keyboard.type('Hello world');
+    await page.keyboard.press('Tab');
+    await eventually(async () => assert.equal(await disk('Quick capture.md'), '  Hello world'));
+    await page.keyboard.press('Shift+Tab');
+    await eventually(async () => assert.equal(await disk('Quick capture.md'), 'Hello world'));
+    const status = by('writing-status');
+    await eventually(async () => assert.match(await status.innerText(), /2 words · 2 tokens/));
+    await page.evaluate(() => window.notesApi.invoke('settings:set', { showTokenCount: false }));
+    await eventually(async () => assert.doesNotMatch(await status.innerText(), /tokens/));
+    await page.evaluate(() => window.notesApi.invoke('settings:set', { showTokenCount: true }));
+    await page.locator('.file-tree__row[data-path="Agenda.md"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open in Terminal' }).waitFor();
+    await page.getByRole('menuitem', { name: 'New', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'New File', exact: true }).click();
+    await name.fill('Plain');
+    await name.press('Enter');
+    await page.locator('[data-testid="pane-ready"][data-path="Plain.txt"] .monaco-editor').waitFor();
+    await page.keyboard.type('Hello world');
+    await eventually(async () => assert.match(await status.innerText(), /2 words · 2 tokens/));
+    await picker.click();
+    await page.locator('.workspace-picker').getByRole('button', { name: 'New file', exact: true }).click();
+    await name.fill('custom.example');
+    await name.press('Enter');
+    await eventually(async () => assert.equal(await disk('custom.example'), ''));
+    console.log('OK  Start pane, search, naming, Markdown Tab, creation menus and token counts');
+    await checkCodeEditors(page, alpha);
     const jump = async (word, selector) => {
       await by('workspace-search').click();
       await by('search-input').fill(word);
@@ -303,6 +337,7 @@ async function regression(app) {
 let app;
 try {
   await Promise.all([alpha, bravo, profile].map((path) => mkdir(path)));
+  for (const [file, sample] of Object.entries(codeSamples)) await writeFile(join(alpha, file), sample);
   await writeFile(join(alpha, 'Plan.md'), 'Alpha data');
   await writeFile(join(alpha, 'Failure.md'), '');
   await writeFile(join(alpha, 'Agenda.md'), 'project\nplan\nproject\nA project plan for the team');

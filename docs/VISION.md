@@ -91,6 +91,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | Key | Value | Meaning |
 | :--- | :--- | :--- |
 | `autosaveDebounceMs` | 500 ms | Quiet time after the last edit before autosave |
+| `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
 | `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |

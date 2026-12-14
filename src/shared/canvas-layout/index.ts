@@ -524,6 +524,7 @@ export interface SvgExportPalette {
   bg: string;
   cardBg: string;
   cardBorder: string;
+  borderWidth?: number;
   groupBg: string;
   groupBorder: string;
   text: string;
@@ -571,7 +572,7 @@ export function canvasToSvg(data: CanvasData, palette: SvgExportPalette): string
   for (const g of data.nodes) {
     if (g.type !== 'group') continue;
     const stroke = resolveColor(g.color, palette.groupBorder);
-    parts.push(`  <rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="12" fill="${escXml(palette.groupBg)}" stroke="${escXml(stroke)}" stroke-width="2" />`);
+    parts.push(`  <rect x="${g.x}" y="${g.y}" width="${g.width}" height="${g.height}" rx="12" fill="${escXml(palette.groupBg)}" stroke="${escXml(stroke)}" stroke-width="${palette.borderWidth ?? 2}" />`);
     if (g.label) {
       parts.push(`  <text x="${g.x + 14}" y="${g.y + 24}" fill="${escXml(stroke)}" font-family="system-ui, sans-serif" font-size="14" font-weight="600">${escXml(g.label)}</text>`);
     }
@@ -602,7 +603,7 @@ export function canvasToSvg(data: CanvasData, palette: SvgExportPalette): string
   for (const n of data.nodes) {
     if (n.type === 'group') continue;
     const border = resolveColor(n.color, palette.cardBorder);
-    parts.push(`  <rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="8" fill="${escXml(palette.cardBg)}" stroke="${escXml(border)}" stroke-width="1.5" />`);
+    parts.push(`  <rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="8" fill="${escXml(palette.cardBg)}" stroke="${escXml(border)}" stroke-width="${palette.borderWidth ?? 1.5}" />`);
     const lines =
       n.type === 'text'
         ? n.text

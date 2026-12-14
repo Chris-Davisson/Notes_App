@@ -242,39 +242,6 @@
   cursor: pointer;
 }
 
-.binder__menu {
-  position: fixed;
-  z-index: var(--z-overlay);
-  display: flex;
-  flex-direction: column;
-  min-width: var(--size-tab-width);
-  padding: var(--space-1);
-  background-color: var(--color-surface-raised);
-  border: var(--size-hairline) solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-}
-
-.binder__menu button {
-  padding: var(--space-1) var(--space-2);
-  font: inherit;
-  font-size: var(--font-size-xs);
-  text-align: left;
-  color: var(--color-text);
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-}
-
-.binder__menu button:hover {
-  background-color: var(--color-surface-hover);
-}
-
-.binder__menu button.is-danger {
-  color: var(--color-danger);
-}
-
 @container binder (width < 22em) {
   .binder__columns {
     grid-template-columns: minmax(0, 1fr);

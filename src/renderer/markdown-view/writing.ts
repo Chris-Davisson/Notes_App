@@ -1,15 +1,9 @@
 import { StateField, type Text } from '@codemirror/state';
 import { showPanel, type EditorView } from '@codemirror/view';
 
-/** Approximate prose words. Ignore task/list markers, Markdown link destinations
- * and punctuation. Treat a hyphenated word or contraction as a single word. */
-export function countWords(text: string): number {
-  const prose = text
-    .replace(/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, '')
-    .replace(/\]\([^)\n]*\)/g, ']')
-    .replace(/\[\[[^|\]\n]+\|/g, '[[');
-  return prose.match(/[\p{L}\p{N}][\p{L}\p{N}\p{M}'’_-]*/gu)?.length ?? 0;
-}
+import { countWords } from '../view-renderers/count-words';
+import { writingStatus } from '../view-renderers/writing-status';
+import type { ThemeEngine } from '../theme-engine';
 
 function lines(doc: Text, start: number, end: number) {
   let total = 0;
@@ -39,38 +33,27 @@ export const wordCount = StateField.define<number>({
   },
 });
 
-const number = new Intl.NumberFormat();
-const words = (n: number) => number.format(n) + (n === 1 ? ' word' : ' words');
-
-export const writingPanel = showPanel.of((view: EditorView) => {
+export const writingPanel = (engine: ThemeEngine | null) => showPanel.of((view: EditorView) => {
   const dom = document.createElement('div');
-  dom.className = 'writing-status';
-  dom.dataset.testid = 'writing-status';
-  const size = document.createElement('span');
-  const cursor = document.createElement('span');
-  dom.append(size, cursor);
-  const render = () => {
+  const status = writingStatus(dom, engine, () => {
+    const { state } = view;
+    const selected = state.selection.ranges.filter((r) => !r.empty);
+    return selected.length ? selected.map((r) => state.sliceDoc(r.from, r.to)) : [state.sliceDoc()];
+  });
+  const render = (changed: boolean) => {
     const { state } = view;
     const { head } = state.selection.main;
-    const total = state.field(wordCount);
     const selected = state.selection.ranges.filter((r) => !r.empty);
-    if (selected.length) {
-      const count = selected.reduce((n, r) => n + countWords(state.doc.sliceString(r.from, r.to)), 0);
-      size.textContent = words(count) + ' selected';
-      size.title = words(total) + ' in this note';
-    } else {
-      size.textContent = words(total);
-      size.title = 'Estimated word count';
-    }
+    const count = selected.length ? selected.reduce((n, r) => n + countWords(state.doc.sliceString(r.from, r.to)), 0) : null;
     const line = state.doc.lineAt(head);
-    cursor.textContent = 'Ln ' + number.format(line.number) + ', Col ' + number.format(head - line.from + 1);
-    dom.title = cursor.textContent;
+    status.render(state.field(wordCount), count, line.number, head - line.from + 1, changed);
   };
-  render();
+  render(true);
   return {
     dom,
+    destroy: status.destroy,
     update(update) {
-      if (update.docChanged || update.selectionSet) render();
+      if (update.docChanged || update.selectionSet) render(update.docChanged);
     },
   };
 });

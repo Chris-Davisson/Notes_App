@@ -7,8 +7,8 @@ import { isNotebookPageFile } from './binder-model';
 import { FileIcon, Icon } from '../styles/Icon';
 import './workspace-actions.css';
 
-const icons = { newNote: 'note', newPage: 'page', newKanban: 'kanban', newBoard: 'board' } as const;
-const kinds = { newNote: 'Markdown note', newPage: 'Notebook page', newBoard: 'Canvas board', newKanban: 'Kanban board' };
+const icons = { newNote: 'note', newPage: 'page', newKanban: 'kanban', newBoard: 'board', newFile: 'code' } as const;
+const kinds = { newNote: 'Markdown note', newPage: 'Notebook page', newBoard: 'Canvas board', newKanban: 'Kanban board', newFile: 'New file' };
 type Kind = keyof typeof kinds;
 
 interface Actions {
@@ -92,6 +92,9 @@ export function StartPane({ tree, notebook, registry, destination, onOpen }: Act
             <span>{id === 'newNote' ? 'Write in Markdown' : 'Arrange text and media'}</span>
           </button>)}
         </div>
+        <button className="start-pane__row" data-testid="start-new-file" onClick={() => registry.run('newFile')}>
+          <Icon name="code" />New file
+        </button>
         <button className="start-pane__row start-pane__search" onClick={() => registry.run('searchWorkspace')}>
           <Icon name="search" />Search workspace<kbd>{registry.bindingOf('searchWorkspace')}</kbd>
         </button>

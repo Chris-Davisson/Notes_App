@@ -1,3 +1,4 @@
+import { TreeMenu, type MenuItem } from './TreeMenu';
 import { FileIcon, Icon } from '../styles/Icon';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -7,7 +8,6 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -41,7 +41,7 @@ import './file-tree.css';
 
 const ROOT = '' as WsPath;
 
-type Editing = { mode: 'rename'; path: WsPath; name: string } | { mode: 'createFile' | 'createFolder'; parent: WsPath } | null;
+type Editing = { mode: 'rename'; path: WsPath; name: string } | { mode: 'createFolder'; parent: WsPath } | null;
 
 interface TreeClipboard {
   mode: 'cut' | 'copy';
@@ -49,7 +49,8 @@ interface TreeClipboard {
 }
 
 interface Props extends FileTreeViewProps {
-  /** Extra context-menu entries for a row or multi-selection (History, Copy Context Bundle, New Board). */
+  creationItems(parent: WsPath): MenuItem[];
+  onNewFile(parent: WsPath): void;
   extraItems?: (row: TreeRow | null, selectedPaths: readonly WsPath[]) => { label: string; run(): void }[];
   /** Optional one-shot request to start inline renaming a newly created item (e.g. New Board). */
   renameRequest?: { path: WsPath; token: number } | null;
@@ -61,7 +62,7 @@ interface Props extends FileTreeViewProps {
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = lengthToken('size', 'nav-row');
@@ -97,25 +98,6 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
     setSelection(selectSingle(row.path));
     setEditing({ mode: 'rename', path: row.path, name: row.name });
   }, [renameRequest, rows, virtualizer]);
-
-  // Position context menu inside viewport before paint.
-  const menuRef = useRef<HTMLUListElement>(null);
-  useLayoutEffect(() => {
-    const el = menuRef.current;
-    if (!menu || !el) return;
-    const { width, height } = el.getBoundingClientRect();
-    const left = menu.x + width > window.innerWidth ? menu.x - width : menu.x;
-    const top = menu.y + height > window.innerHeight ? menu.y - height : menu.y;
-    el.style.left = `${Math.max(0, Math.min(left, window.innerWidth - width))}px`;
-    el.style.top = `${Math.max(0, Math.min(top, window.innerHeight - height))}px`;
-  }, [menu]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const close = () => setMenu(null);
-    window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
-  }, [menu]);
 
   const scrollToPath = useCallback(
     (path: WsPath) => {
@@ -362,7 +344,8 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
     if (mod && !event.altKey && lower === 'n') {
       const parent = folderFor(row ?? null);
       if (parent && rowMap.get(parent)?.expanded === false) tree.toggle(parent);
-      setEditing({ mode: event.shiftKey ? 'createFolder' : 'createFile', parent });
+      if (event.shiftKey) setEditing({ mode: 'createFolder', parent });
+      else onNewFile(parent);
       event.preventDefault();
       return;
     }
@@ -515,8 +498,6 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
     const selectedFiles = [...selection.selected].filter((p) => rowMap.get(p)?.kind === 'file');
 
     return [
-      { label: 'New File', hint: '⌘N', run: () => setEditing({ mode: 'createFile', parent: folderFor(row) }) },
-      { label: 'New Folder', hint: '⇧⌘N', run: () => setEditing({ mode: 'createFolder', parent: folderFor(row) }) },
       ...(multiCount > 1 && selectedFiles.length > 1
         ? [{ label: `Open ${selectedFiles.length} Files in Tabs`, hint: '⌘↩', run: () => selectedFiles.forEach((p) => onOpenInNewTab(p)) }]
         : row?.kind === 'file'
@@ -557,7 +538,7 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
       {editing && editing.mode !== 'rename' && (
         <div className="file-tree__create">
           <span className="file-tree__create-label">
-            {editing.mode === 'createFile' ? 'New file' : 'New folder'} in {editing.parent || 'workspace'}
+            New folder in {editing.parent || 'workspace'}
           </span>
           <NameInput initial="" onDone={submit} />
         </div>
@@ -692,23 +673,11 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, extraIt
           })}
         </div>
       </div>
-      {menu && (
-        <ul ref={menuRef} className="file-tree__menu" style={{ left: menu.x, top: menu.y }} role="menu" onPointerDown={(e) => e.stopPropagation()}>
-          {menuItems(menu.row).map((item) => (
-            <li
-              key={item.label}
-              role="menuitem"
-              onClick={() => {
-                setMenu(null);
-                item.run();
-              }}
-            >
-              <span>{item.label}</span>
-              {item.hint && <span className="file-tree__menu-hint">{item.hint}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
+      {menu && <TreeMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems(menu.row)}
+        create={[
+          ...creationItems(folderFor(menu.row)),
+          { label: 'New Folder', hint: '⇧⌘N', run: () => setEditing({ mode: 'createFolder', parent: folderFor(menu.row) }) },
+        ]} />}
     </div>
   );
 }

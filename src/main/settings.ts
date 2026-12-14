@@ -117,6 +117,13 @@ export class SettingsStore {
       theme,
       typography: { uiFont: font(t.uiFont), monoFont: font(t.monoFont), scale },
       sidebarWidth,
+      ...(v.headerSize === 'standard' || v.headerSize === 'large' ? { headerSize: v.headerSize } : {}),
+      ...(typeof v.headingScale === 'number' && Number.isFinite(v.headingScale) && v.headingScale !== 1
+        ? { headingScale: Math.min(max, Math.max(min, v.headingScale)) } : {}),
+      ...(v.showMarkdownToolbar === false ? { showMarkdownToolbar: false } : {}),
+      ...(typeof v.canvasBorder === 'number' && Number.isInteger(v.canvasBorder) && v.canvasBorder >= 0 && v.canvasBorder <= 6
+        ? { canvasBorder: v.canvasBorder } : {}),
+      ...(v.showTokenCount === false ? { showTokenCount: false } : {}),
       ...(autoSave === false ? { autoSave: false } : {}),
       ...(shellMode ? { shellMode } : {}),
       ...(Object.keys(keymap).length > 0 ? { keymap } : {}),
