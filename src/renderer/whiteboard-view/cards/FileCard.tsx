@@ -14,6 +14,7 @@ import { fileKindOf } from '../../../shared/file-kind';
 import { extractCardMeta, isObsidianKanbanMarkdown, parseKanban } from '../../../shared/kanban-format';
 import { extensionOf } from '../../../shared/mime';
 import { toWsPath, wsBasename } from '../../../shared/workspace-path';
+import { isSticker } from '../sticker';
 import { colorOf } from '../CanvasNode';
 import { useBoard, type Preview } from '../context';
 import { renderMarkdown } from '../markdown';
@@ -50,7 +51,7 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
   const locked = node['x-locked'] === true;
 
   return (
-    <div className="wb-file">
+    <div className={!missing && isSticker(node.file, node['x-sticker']) ? 'wb-file wb-file--sticker' : 'wb-file'}>
       <div className="wb-file__header" title={node.file}>
         {locked && <span className="wb-file__lock" title="Card position locked">🔒</span>}
         <span className="wb-file__name">{name}</span>

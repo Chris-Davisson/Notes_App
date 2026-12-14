@@ -123,6 +123,11 @@ export class SettingsStore {
       ...(v.showMarkdownToolbar === false ? { showMarkdownToolbar: false } : {}),
       ...(typeof v.canvasBorder === 'number' && Number.isInteger(v.canvasBorder) && v.canvasBorder >= 0 && v.canvasBorder <= 6
         ? { canvasBorder: v.canvasBorder } : {}),
+      ...(v.showHiddenFiles === true ? { showHiddenFiles: true } : {}),
+      ...(v.fileIconTheme === 'color' || v.fileIconTheme === 'minimal' || v.fileIconTheme === 'none'
+        ? { fileIconTheme: v.fileIconTheme } : {}),
+      ...(v.fileExtensions === 'hidden' || v.fileExtensions === 'tag' ? { fileExtensions: v.fileExtensions } : {}),
+      ...(v.vimKeybindings === true ? { vimKeybindings: true } : {}),
       ...(v.showTokenCount === false ? { showTokenCount: false } : {}),
       ...(autoSave === false ? { autoSave: false } : {}),
       ...(shellMode ? { shellMode } : {}),

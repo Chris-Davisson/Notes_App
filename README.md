@@ -53,7 +53,7 @@ Node 22.22.2 or later. Windows PowerShell 5.1 has no `&&`; run commands one at a
 | `npm run docs:check` | Mechanically verify config keys, budget rows, blocks, and doc paths |
 | `npm run bench:generate` | Generate deterministic `bench/workspace/` |
 | `npm run bench` | Build and run performance budget probes on a fresh temporary workspace and profile |
-| `npm run package:win` | Build unpacked Windows app in `release/win-unpacked/` (when cross-packaging from macOS using bundled prebuilds: `npx electron-builder --win dir --x64 -c.npmRebuild=false`) |
+| `npm run package:win` | Build a Windows x64 installer and ZIP in `release/windows-x64/` from macOS or Windows |
 | `npm run package:mac` | Build unpacked macOS arm64 app in `release/mac-arm64/` |
 | `npm run test:packaged:mac` | Build `release/mac-arm64/` via `npm run package:mac`, then verify the Mac package signature, file watcher, first-line save and draft recovery in a disposable profile. With the default terminal setting it also checks the terminal helper. Run `node scripts/desktop/packaged-mac.mjs "/path/to/Notes App.app"` directly to check an existing local build without rebuilding. |
 | `npm run demo:gif` | Build and record the repository demo GIF (`docs/assets/demo.gif`) in a disposable workspace and Electron profile |

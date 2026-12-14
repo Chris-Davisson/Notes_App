@@ -16,6 +16,7 @@ import {
 } from 'react';
 import { EXTERNAL_SCHEMES } from '../../contracts/app';
 import type { CanvasDocument, CanvasDocumentSnapshot, CanvasFileNode, CanvasGroupNode, CanvasLinkNode, CanvasNode, CanvasRect, CanvasTextNode } from '../../contracts/canvas';
+import { hasImageDrop, mayHaveImage } from '../view-renderers/image-drop';
 import { TREE_DRAG_TYPE, TREE_MULTI_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
 import type { WhiteboardViewProps } from '../../contracts/views';
@@ -33,6 +34,7 @@ import { onReveal, takeTitleFocus } from '../view-renderers/reveal';
 import { registerTaskSource } from '../view-renderers/task-source';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { colorOf } from './CanvasNode';
+import { stickerAction } from './sticker';
 import { FileCard } from './cards/FileCard';
 import { InlineWebFrame } from './cards/InlineWebFrame';
 import { LinkCard } from './cards/LinkCard';
@@ -978,11 +980,13 @@ function NotebookPaper(props: NotebookPaperProps) {
     spawnTextColumn(at.x, at.y);
   };
 
+  const menuNode = menu?.nodeId ? nodes.find((n) => n.id === menu.nodeId) : undefined;
+  const imageAction = stickerAction(menuNode, doc);
   const onSheetContextMenu = (e: ReactMouseEvent) => {
     if (readOnly) return;
     if ((e.target as Element).closest('.wb-dialog, input, textarea, [contenteditable="true"]')) return;
     // Let the native OS Copy menu handle selected text.
-    if (window.getSelection()?.toString().trim()) return;
+    if (window.getSelection()?.toString().trim() && !(e.target as Element).closest('.wb-file__media img')) return;
     e.preventDefault();
     const itemEl = (e.target as Element).closest('.nb-item') as HTMLElement | null;
     const nodeId = itemEl?.dataset.nodeId;
@@ -994,22 +998,24 @@ function NotebookPaper(props: NotebookPaperProps) {
   };
 
   const onDragOver = (e: DragEvent) => {
-    if (readOnly || (!e.dataTransfer.types.includes(TREE_DRAG_TYPE) && !e.dataTransfer.types.includes(TREE_MULTI_DRAG_TYPE))) return;
+    if (readOnly || e.defaultPrevented || !mayHaveImage(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = 'link';
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(TREE_DRAG_TYPE) ? 'link' : 'copy';
   };
 
-  const onDrop = (e: DragEvent) => {
-    if (readOnly) return;
+  const onDrop = async (e: DragEvent) => {
+    if (readOnly || e.defaultPrevented || !hasImageDrop(e.dataTransfer)) return;
     const rawMulti = e.dataTransfer.getData(TREE_MULTI_DRAG_TYPE);
     const single = e.dataTransfer.getData(TREE_DRAG_TYPE) as WsPath;
     const candidates = rawMulti ? (rawMulti.split('\n').filter(Boolean) as WsPath[]) : single ? [single] : [];
-    const validFiles = candidates.filter((f) => files.stat(f)?.kind === 'file');
-    if (validFiles.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
     const at = toPaper(e.clientX, e.clientY);
+    const validFiles = candidates.length
+      ? candidates.filter((f) => files.stat(f)?.kind === 'file')
+      : await files.importImages?.(e.dataTransfer, wsDirname(path));
+    if (!validFiles?.length) return;
     if (validFiles.length === 1) {
       addFileAt(validFiles[0]!, at.x, at.y);
       return;
@@ -1531,6 +1537,10 @@ function NotebookPaper(props: NotebookPaperProps) {
                   ...(color ? ({ '--node-color': color } as CSSProperties) : {}),
                 }}
                 onPointerDown={(e) => {
+                  if (!readOnly && e.button === 0 && (e.target as Element).closest('.wb-file--sticker .wb-file__media')) {
+                    startDrag(e, node);
+                    return;
+                  }
                   setSelectedId(node.id);
                   if (activeTextId) {
                     const prev = activeTextId;
@@ -1597,7 +1607,12 @@ function NotebookPaper(props: NotebookPaperProps) {
           >
             {menu.nodeId ? (
               <>
-                {nodes.find((n) => n.id === menu.nodeId)?.type === 'text' && (
+                {imageAction && (
+                  <button type="button" role="menuitem" onClick={() => { setMenu(null); imageAction.run(); }}>
+                    {imageAction.label}
+                  </button>
+                )}
+                {menuNode?.type === 'text' && (
                   <button
                     type="button"
                     role="menuitem"

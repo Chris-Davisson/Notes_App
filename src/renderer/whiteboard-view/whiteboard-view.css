@@ -1153,3 +1153,36 @@
   stroke-width: calc(var(--size-card-border) * 6);
   pointer-events: stroke;
 }
+
+/* Sticker artwork keeps the same bounds while its controls appear and disappear. */
+.wb-card:has(> .wb-file--sticker),
+.nb-item--embed:has(> .nb-embed__frame > .wb-file--sticker) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.wb-file--sticker {
+  position: relative;
+}
+
+.wb-file--sticker .wb-file__media {
+  background: transparent;
+  cursor: grab;
+}
+
+.wb-file--sticker img {
+  width: 100%;
+  height: 100%;
+}
+
+.wb-file--sticker .wb-file__header {
+  display: none;
+  position: absolute;
+  inset: 0 0 auto;
+}
+
+:is(.wb-card, .nb-item--embed).is-selected .wb-file--sticker .wb-file__header {
+  display: flex;
+}

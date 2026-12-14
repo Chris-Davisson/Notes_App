@@ -1,3 +1,5 @@
+import { createDropHandler } from './drops';
+import { fileKindOf } from '../../shared/file-kind';
 import { NewFilePrompt } from './NewFilePrompt';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { WorkspaceInfo } from '../../contracts/access';
@@ -22,7 +24,7 @@ import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { ExternalChanges } from '../history-view/ExternalChanges';
-import { Icon } from '../styles/Icon';
+import { FileIconTheme, Icon } from '../styles/Icon';
 import { LinksPanel } from '../links-panel/LinksPanel';
 import { api } from '../ipc';
 import { activeTab, applyLayout, emptyLayout, findPane, panesOf, restoreLayout, sameContent } from '../pane-layout/model';
@@ -222,6 +224,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   /** The width while the sidebar's edge is dragged; settings get it when it is let go. */
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebar = useRef<HTMLElement>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const toggleLabel = collapsed ? 'Show sidebar' : 'Hide sidebar';
   const sidebarWidth = dragWidth ?? settings?.sidebarWidth ?? null;
   const startSidebarDrag = useCallback(
     (e: ReactPointerEvent) => {
@@ -257,9 +261,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         caseInsensitive: info.caseInsensitivePaths,
         // VISION Clarification 7: show what a move rewrites before it runs, unless the workspace says always.
         async confirmMove(from, to) {
+          const image = fileKindOf(from) === 'image';
+          if (image && buffers.isAutoSave()) await buffers.flushAll();
           const skip = buffers.unsavedPaths();
           const plan = await api.invoke('refs:planMove', from, to, skip);
           const update: MoveOptions = { rewriteReferences: true, skip };
+          if (image && !plan.listedOnly.length && plan.skipped.every((s) =>
+            s.reason === 'unsavedEdits' && buffers.get(s.path)?.state === 'dirty')) return update;
           if (!plan.rewrites.length && !plan.listedOnly.length && !plan.skipped.length) return update;
           if ((await api.invoke('appState:get', workspace.id, AUTO_UPDATE_LINKS_KEY)) === true) return update;
           return new Promise<MoveOptions | null>((resolve) => setMovePrompt({ from, to, plan, skip, resolve }));
@@ -268,6 +276,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         afterMove: (from, to, rewritten) => {
           commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to }, newId) : l));
           rewritten.forEach((path) => void buffers.refresh(path));
+          if (fileKindOf(from) === 'image' && buffers.unsavedPaths().length) {
+            void import('./image-drafts').then(({ updateImageDrafts }) =>
+              updateImageDrafts(buffers, from, to, info.caseInsensitivePaths));
+          }
         },
         onMoveRefreshError: (to) => setNotice(`Moved to ${to}. Could not refresh the file list.`),
       }),
@@ -472,8 +484,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     [tree, openContent, setLayout],
   );
 
+  const importDrop = useMemo(() => createDropHandler(tree, workspace.sessionId, setNotice), [tree, workspace.sessionId]);
+
   /** What a board knows about files comes from the tree, which the watcher keeps live. */
-  const boardFiles = useMemo<WhiteboardFiles>(() => ({ stat: (p) => tree.stat(p), subscribe: (l) => tree.subscribe(l), files: () => tree.files() }), [tree]);
+  const boardFiles = useMemo<WhiteboardFiles>(() => ({ importImages: importDrop, stat: (p) => tree.stat(p), subscribe: (l) => tree.subscribe(l), files: () => tree.files() }), [tree, importDrop]);
 
   /** Extract to Note File: the note is written, then the tree learns of it before the card points at it. */
   const createNote = useCallback(
@@ -976,8 +990,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   );
 
   return (
+    <FileIconTheme.Provider value={settings?.fileIconTheme ?? 'default'}>
     <div
-      className={`app-shell${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
+      className={`app-shell${collapsed ? ' is-collapsed' : ''}${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
       style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
     >
       <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
@@ -991,6 +1006,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           onDoubleClick={() => void engine.set({ sidebarWidth: null })}
         />
         <div className="app-shell__header workspace-heading">
+          <button type="button" className="app-shell__icon sidebar-toggle" aria-label={toggleLabel} title={toggleLabel}
+            aria-expanded={!collapsed} onClick={() => setCollapsed((value) => !value)}>
+            <Icon name="sidebar" />
+          </button>
           <button type="button" className="workspace-heading__open" aria-label="Open…" title={`${workspace.label} · Open another workspace`}
             onClick={() => void api.invoke('access:openWorkspaceDialog')}>
             <img src="./icon.svg" alt="" draggable={false} />
@@ -1007,6 +1026,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
           {notebookMode ? (
             <BinderSidebar
+              showHiddenFiles={settings?.showHiddenFiles === true}
               tree={tree}
               activePath={activePath}
               renameRequest={renameRequest}
@@ -1019,6 +1039,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             />
           ) : (
             <FileTreeView
+              importDrop={importDrop}
+              showHiddenFiles={settings?.showHiddenFiles === true}
+              fileExtensions={settings?.fileExtensions ?? 'inline'}
               tree={tree}
               activePath={activePath}
               renameRequest={renameRequest}
@@ -1226,5 +1249,6 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         </div>
       )}
     </div>
+    </FileIconTheme.Provider>
   );
 }

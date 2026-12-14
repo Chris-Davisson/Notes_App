@@ -64,6 +64,7 @@ export interface HistoryViewProps {
 
 /** What a board knows about the workspace's files: existence, kind and mtime, live. */
 export interface WhiteboardFiles {
+  importImages?(data: DataTransfer, dir: WsPath): Promise<WsPath[]>;
   stat(path: WsPath): FileStat | undefined;
   /** Fires on any file change; read `stat` again. */
   subscribe(listener: () => void): Unsubscribe;

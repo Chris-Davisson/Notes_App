@@ -14,6 +14,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { CanvasData, CanvasDocument, CanvasEdge, CanvasFileNode, CanvasGroupNode, CanvasNode as Node, CanvasRect, CanvasSide, CanvasTextNode } from '../../contracts/canvas';
+import { hasImageDrop, mayHaveImage } from '../view-renderers/image-drop';
 import { TREE_DRAG_TYPE, TREE_MULTI_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
@@ -36,6 +37,8 @@ import {
   type SnapGuide,
 } from '../../shared/canvas-layout';
 import { behavior } from '../../shared/config';
+import { TreeMenu } from '../file-tree/TreeMenu';
+import { isSticker, stickerAction } from './sticker';
 import { fileKindOf } from '../../shared/file-kind';
 import { youtubeEmbedUrl } from '../../shared/youtube';
 import { toWsPath, wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
@@ -119,9 +122,9 @@ const LIVE_KINDS = new Set(['html', 'pdf', 'video']);
 const INLINE_WEB_WIDTH = 480;
 const INLINE_WEB_HEIGHT = 340;
 
-/** Cards whose content stays live down to `liveCardZoom`: pages, inline HTML widgets, PDFs, video files, YouTube links (Phase 5 decision 27). */
+/** Cards whose content stays live down to `liveCardZoom`: pages, inline HTML widgets, PDFs, stickers, video files, YouTube links (Phase 5 decision 27). */
 export function isLiveCard(n: Node): boolean {
-  if (n.type === 'file') return LIVE_KINDS.has(fileKindOf(n.file));
+  if (n.type === 'file') return LIVE_KINDS.has(fileKindOf(n.file)) || isSticker(n.file, n['x-sticker']);
   if (n.type === 'link') return youtubeEmbedUrl(n.url) !== null;
   return n.type === 'text' && extractInlineWebPage(n.text) !== null;
 }
@@ -271,6 +274,8 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   const [draft, setDraft] = useState<DraftEdge | null>(null);
   const [marquee, setMarquee] = useState<CanvasRect | null>(null);
   const [locate, setLocate] = useState<string | null>(null);
+  const [imageMenu, setImageMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const imageAction = imageMenu && stickerAction(data.nodes.find((n) => n.id === imageMenu.id), doc);
   const [notice, setNotice] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
@@ -558,7 +563,7 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         setQuickSpawn(null);
         setOpenMenu(null);
         const target = e.target as Element;
-        if (enteredRef.current === id && target.closest('[data-card-body]')) return;
+        if (enteredRef.current === id && target.closest('[data-card-body]') && !target.closest('.wb-file--sticker')) return;
         if (enteredRef.current && enteredRef.current !== id) exit();
         const current = selectedRef.current;
         if (e.shiftKey) {
@@ -1107,21 +1112,23 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
   };
 
   const onDragOver = (e: DragEvent) => {
-    if (readOnly || (!e.dataTransfer.types.includes(TREE_DRAG_TYPE) && !e.dataTransfer.types.includes(TREE_MULTI_DRAG_TYPE))) return;
+    if (readOnly || e.defaultPrevented || !mayHaveImage(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = 'link';
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(TREE_DRAG_TYPE) ? 'link' : 'copy';
   };
-  const onDrop = (e: DragEvent) => {
-    if (readOnly) return;
+  const onDrop = async (e: DragEvent) => {
+    if (readOnly || e.defaultPrevented || !hasImageDrop(e.dataTransfer)) return;
     const rawMulti = e.dataTransfer.getData(TREE_MULTI_DRAG_TYPE);
     const single = e.dataTransfer.getData(TREE_DRAG_TYPE) as WsPath;
     const candidates = rawMulti ? (rawMulti.split('\n').filter(Boolean) as WsPath[]) : single ? [single] : [];
-    const validFiles = candidates.filter((f) => files.stat(f)?.kind === 'file');
-    if (validFiles.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
     const dropAt = toWorld(e.clientX, e.clientY);
+    const validFiles = candidates.length
+      ? candidates.filter((f) => files.stat(f)?.kind === 'file')
+      : await files.importImages?.(e.dataTransfer, wsDirname(props.path));
+    if (!validFiles?.length) return;
     if (validFiles.length === 1) {
       const id = addCardAt(dropAt, { type: 'file', file: validFiles[0]! });
       if (id) select(new Set([id]));
@@ -1223,9 +1230,18 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
         onDoubleClick={onDoubleClick}
         onKeyDown={onKeyDown}
         onPaste={onPaste}
+        onContextMenu={(e) => {
+          if (readOnly) return;
+          const id = (e.target as Element).closest<HTMLElement>('.wb-card--file')?.dataset.nodeId;
+          if (!id || !stickerAction(data.nodes.find((n) => n.id === id), doc)) return;
+          e.preventDefault();
+          select(new Set([id]));
+          setImageMenu({ id, x: e.clientX, y: e.clientY });
+        }}
         onDragOver={onDragOver}
         onDrop={onDrop}
       >
+        {imageMenu && imageAction && <TreeMenu x={imageMenu.x} y={imageMenu.y} create={[]} items={[imageAction]} close={() => setImageMenu(null)} />}
         <div className="wb-world" style={{ transform: `translate(${vp.x}px, ${vp.y}px) scale(${vp.zoom})` }}>
           <div className="wb-groups">{groupElements}</div>
           {view && (

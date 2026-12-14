@@ -1,4 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { ThemeContext } from '../theme-engine/context';
+import { vimPreference } from '../view-renderers/vim';
+import { useContext, useEffect, useRef } from 'react';
 import { css } from '@codemirror/lang-css';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
@@ -33,6 +35,7 @@ function language(path: string) {
 
 /** Independent of Monaco and its lazy chunk. Use the same live buffer even if the primary editor cannot mount. */
 export default function SourceFallback({ path, buffers, viewKey, autoFocus }: CodeViewProps & { viewKey: string; autoFocus: boolean }) {
+  const engine = useContext(ThemeContext);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const buffer = buffers.get(path);
@@ -40,10 +43,12 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus }: Co
     const readOnly = buffer.state === 'readOnly';
     const listeners = new Set<() => void>();
     let previewSource: string | null = null;
+    const vim = vimPreference(engine);
     const view: EditorView = new EditorView({
       parent: host.current,
       doc: buffer.text,
       extensions: [
+        vim.extension,
         EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
         EditorState.lineSeparator.of(buffer.eol === 'crlf' ? '\r\n' : '\n'),
         history(), lineNumbers(), EditorView.lineWrapping, language(path), syntaxHighlighting(highlight),
@@ -61,6 +66,7 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus }: Co
         }),
       ],
     });
+    const stopVim = vim.watch(view);
     const formatter = sourceFormatter(path, () => view.state.sliceDoc(), (text, preview) => {
       if (readOnly) return;
       previewSource = preview ? buffer.text : null;
@@ -84,7 +90,7 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus }: Co
       view.dispatch({ selection: { anchor }, scrollIntoView: true });
     });
     if (autoFocus) view.focus();
-    return () => { formatter.cancel(); unsubscribe(); stopUndo(); stopReveal(); view.destroy(); };
-  }, [path, buffers, viewKey, autoFocus]);
+    return () => { formatter.cancel(); unsubscribe(); stopUndo(); stopReveal(); stopVim?.(); view.destroy(); };
+  }, [path, buffers, viewKey, autoFocus, engine]);
   return <div ref={host} className="code-view code-fallback" data-testid="code-fallback" />;
 }

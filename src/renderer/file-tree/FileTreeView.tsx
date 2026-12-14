@@ -1,5 +1,5 @@
 import { TreeMenu, type MenuItem } from './TreeMenu';
-import { FileIcon, Icon } from '../styles/Icon';
+import { FileIcon, FolderIcon, Icon } from '../styles/Icon';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   type ClipboardEvent,
@@ -22,6 +22,8 @@ import {
 } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
 import { behavior } from '../../shared/config';
+import type { AppSettings } from '../../contracts/theme-engine';
+import { fileLabel, isHiddenPath } from './display';
 import { wsDirname, wsIsWithin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
 import {
@@ -49,6 +51,9 @@ interface TreeClipboard {
 }
 
 interface Props extends FileTreeViewProps {
+  importDrop(data: DataTransfer, dir: WsPath, intoTree: boolean): Promise<WsPath[]>;
+  showHiddenFiles: boolean;
+  fileExtensions: AppSettings['fileExtensions'];
   creationItems(parent: WsPath): MenuItem[];
   onNewFile(parent: WsPath): void;
   extraItems?: (row: TreeRow | null, selectedPaths: readonly WsPath[]) => { label: string; run(): void }[];
@@ -62,8 +67,9 @@ interface Props extends FileTreeViewProps {
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
-  const rows = useSyncExternalStore(tree.subscribe, tree.rows);
+export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+  const allRows = useSyncExternalStore(tree.subscribe, tree.rows);
+  const rows = useMemo(() => showHiddenFiles ? allRows : allRows.filter(({ path }) => !isHiddenPath(path)), [allRows, showHiddenFiles]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const rowHeight = lengthToken('size', 'nav-row');
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: () => rowHeight, overscan: 12 });
@@ -468,8 +474,11 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creatio
   const drop = (event: DragEvent, target: WsPath) => {
     setDropTarget(null);
     const paths = topLevelPaths(draggedPathsFrom(event), rows, caseInsensitive);
-    if (paths.length === 0) return;
     event.preventDefault();
+    if (paths.length === 0) {
+      void importDrop(event.dataTransfer, target, true).catch((err: unknown) => setError(String(err)));
+      return;
+    }
     const moves: TreeCommand[] = [];
     for (const from of paths) {
       if (from && from !== target && wsDirname(from) !== target && !wsIsWithin(target, from, caseInsensitive)) {
@@ -577,6 +586,7 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creatio
         }}
         onDragOver={(e) => {
           e.preventDefault();
+          if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
           setDropTarget(ROOT);
         }}
         onDragLeave={(e) => {
@@ -587,6 +597,7 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creatio
         <div className="file-tree__rows" style={{ height: virtualizer.getTotalSize() }}>
           {virtualizer.getVirtualItems().map((item) => {
             const row = rows[item.index]!;
+            const { label, tag } = fileLabel(row.name, row.kind === 'file' ? fileExtensions : 'inline');
             const isEditing = editing?.mode === 'rename' && editing.path === row.path;
             const isSelected = selection.selected.has(row.path);
             const isFocused = selection.focused === row.path;
@@ -620,15 +631,16 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creatio
                   e.dataTransfer.setData(MULTI_DRAG_TYPE, bundle.join('\n'));
                 }}
                 onDragOver={(e) => {
-                  if (row.kind !== 'dir') return;
+                  if (row.kind !== 'dir' && !e.dataTransfer.types.includes('Files')) return;
+                  if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
                   e.preventDefault();
                   e.stopPropagation();
-                  setDropTarget(row.path);
+                  setDropTarget(folderFor(row));
                 }}
                 onDrop={(e) => {
-                  if (row.kind !== 'dir') return;
+                  if (row.kind !== 'dir' && !e.dataTransfer.types.includes('Files')) return;
                   e.stopPropagation();
-                  drop(e, row.path);
+                  drop(e, folderFor(row));
                 }}
                 onClick={(e) => onRowClick(e, row)}
                 onDoubleClick={(e) => {
@@ -666,8 +678,11 @@ export function FileTreeView({ tree, activePath, onOpen, onOpenInNewTab, creatio
                 >
                   {row.kind === 'dir' ? <Icon name="down" /> : <FileIcon path={row.path} />}
                 </span>
-                {row.kind === 'dir' && <Icon name={row.expanded ? 'open' : 'folder'} />}
-                {isEditing ? <NameInput initial={editing.name} onDone={submit} /> : <span className="file-tree__name">{row.name}</span>}
+                {row.kind === 'dir' && <FolderIcon expanded={row.expanded === true} />}
+                {isEditing ? <NameInput initial={editing.name} onDone={submit} /> : <>
+                  <span className="file-tree__name">{label}</span>
+                  {tag && <span className="file-tree__tag">{tag}</span>}
+                </>}
               </div>
             );
           })}

@@ -83,7 +83,7 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. Read a block's `BLOCK.m
 - `npm run test:layout` checks the two shells and split panes in Electron using a temporary profile and generated notes. It writes screenshots only when `NOTES_TEST_SCREENSHOTS` is set.
 - `npm run test:packaged:mac` builds the Mac package (`npm run package:mac`) and checks the signed Mac bundle before and after two launches. It verifies the isolated profile, native file watcher, Page rename, quit and recovery. The default terminal configuration runs a short-lived test process instead of loading a login shell.
 - **Verification gates:** `npm run typecheck`, `npm run lint`, `npm run docs:check`, `npm test` (Vitest), and `npm run smoke` (launches Electron with `--smoke-test` to verify page load, `window.notesApi`, and `@parcel/watcher`).
-- **Packaging:** `npm run package:win` / `npm run package:mac` build unpacked bundles under `release/`. Cross-packaging Windows from macOS uses the bundled `win32-x64` prebuilds via `npx electron-builder --win dir --x64 -c.npmRebuild=false`.
+- **Packaging:** `npm run package:mac` builds an unpacked Mac app under `release/mac-arm64/`. `npm run package:win` stages the two external native dependencies from the lockfile for Windows x64, checks their prebuilt binaries and packages an NSIS installer and ZIP in `release/windows-x64/`. This leaves the host dependency tree intact.
 
 ---
 

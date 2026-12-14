@@ -606,6 +606,24 @@ export function createWritePath(options: WritePathOptions) {
       );
     },
 
+    /** Publish dropped bytes or a native file exclusively, without converting binary content to text. */
+    importFile(path: WsPath, source: string | Uint8Array): Promise<MutationResult> {
+      return locked([path], () => guard(async () => {
+        const target = await options.access.resolve(path, 'new');
+        if (await stat(target)) return { ok: false, reason: 'exists' };
+        const tmp = tempBeside(target);
+        try {
+          if (typeof source === 'string') await fs.copyFile(source, tmp, nodeFs.constants.COPYFILE_EXCL);
+          else await fs.writeFile(tmp, source, { flag: 'wx' });
+          const result = await publishNew(path, tmp, target);
+          changed([{ type: 'create', stat: result }]);
+          return { ok: true, stat: result };
+        } finally {
+          await fs.unlink(tmp).catch(() => {});
+        }
+      }));
+    },
+
     createFile(path: WsPath, text: string): Promise<MutationResult> {
       return locked([path], () =>
         guard(async () => {

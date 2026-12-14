@@ -114,3 +114,17 @@ button, input, textarea, select { accent-color: var(--color-accent); }
 ::selection {
   background: color-mix(in srgb, var(--color-accent) 28%, transparent);
 }
+
+.ui-icon.ui-icon--colored {
+  fill: currentColor;
+  fill-opacity: 0.18;
+}
+
+.ui-icon--colored:is(.ui-icon--folder, .ui-icon--open) { color: var(--color-warning); }
+.ui-icon--colored:is(.ui-icon--note, .ui-icon--board) { color: var(--color-accent); }
+.ui-icon--colored:is(.ui-icon--image, .ui-icon--page) { color: var(--color-canvas-6); }
+.ui-icon--colored:is(.ui-icon--sheet, .ui-icon--kanban) { color: var(--color-success); }
+.ui-icon--colored.ui-icon--code {
+  fill: none;
+  color: var(--color-canvas-2);
+}

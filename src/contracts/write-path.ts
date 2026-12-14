@@ -124,7 +124,23 @@ export type QuerySqliteResult =
   | { ok: true; columns: string[]; rows: string[][]; durationMs: number; truncated: boolean }
   | { ok: false; reason: 'notFound' | 'denied' | 'error'; message?: string };
 
+export const DROP_IMAGE_LIMIT = 32 * 1024 * 1024;
+
+/** The preload derives the native path from a File. Renderer strings are never accepted as native paths. */
+export type DropSource =
+  | { kind: 'native'; file: File | string; move: boolean }
+  | { kind: 'bytes'; name: string; bytes: Uint8Array }
+  | { kind: 'url'; url: string };
+
+export interface DropResult {
+  path: WsPath;
+  /** Already in this workspace. Use the regular reference-aware move command. */
+  existing?: boolean;
+  warning?: string;
+}
+
 export interface WritePathInvoke {
+  'fs:importDrop': { args: [dir: WsPath, source: DropSource, sessionId: string]; result: DropResult };
   'fs:readText': { args: [path: WsPath, sessionId?: string]; result: ReadTextResult };
   /** Up to `maxBytes` of a text file, decoded. Unlike `fs:readText` it is not a buffer read, so history is not told. */
   'fs:readPreview': { args: [path: WsPath, maxBytes: number]; result: ReadPreviewResult };

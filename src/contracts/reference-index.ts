@@ -48,7 +48,7 @@ export interface MovePlanFile {
 /** What an in-app move would rewrite (VISION Clarification 7, "Renames and Moves Inside the App"). */
 export interface MovePlan {
   rewrites: MovePlanFile[];
-  /** Links in `.html` files: listed, never rewritten. */
+  /** HTML links other than supported image references. */
   listedOnly: MovePlanFile[];
   /** Files left alone: unsaved edits in a buffer, or a link whose text could not be located exactly. */
   skipped: (MovePlanFile & { reason: 'unsavedEdits' | 'unlocatable' })[];

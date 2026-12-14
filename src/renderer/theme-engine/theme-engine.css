@@ -295,3 +295,48 @@
   border-radius: var(--radius-sm);
   outline: none;
 }
+
+.settings__icons {
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.settings__icons legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+}
+
+.settings__icon-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(13em, 40%)), 1fr));
+  gap: var(--space-2);
+}
+
+.settings__icon-options label,
+.settings__icon-options span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.settings__icon-options label {
+  padding: var(--space-2);
+  border: var(--ui-rule);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.settings__icon-options span {
+  margin-left: auto;
+  color: var(--color-text-muted);
+}
+
+.settings__icon-options label:hover { background: var(--color-surface-hover); }
+
+.settings__icon-options label:has(:checked) {
+  border-color: var(--color-accent);
+  background: var(--ui-active);
+}

@@ -105,6 +105,15 @@ async function regression(app) {
     await page.evaluate(() => window.notesApi.invoke('settings:set', { showTokenCount: false }));
     await eventually(async () => assert.doesNotMatch(await status.innerText(), /tokens/));
     await page.evaluate(() => window.notesApi.invoke('settings:set', { showTokenCount: true }));
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('1. Parent');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('Child');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.type('Next');
+    await eventually(async () => assert.equal(await disk('Quick capture.md'), 'Hello world\n1. Parent\n   1. Child\n2. Next'));
     await page.locator('.file-tree__row[data-path="Agenda.md"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Open in Terminal' }).waitFor();
     await page.getByRole('menuitem', { name: 'New', exact: true }).click();

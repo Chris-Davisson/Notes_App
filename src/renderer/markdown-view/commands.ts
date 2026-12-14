@@ -1,3 +1,4 @@
+import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, type EditorState, type StateCommand, type TransactionSpec } from '@codemirror/state';
 
 /**
@@ -107,6 +108,53 @@ export const toggleChecked: StateCommand = run((state) => {
   return { changes };
 });
 
+
+/** Align a numbered child with its parent's content, including wide markers like "10. ". */
+export function changeListDepth(outdent: boolean): StateCommand {
+  return run((state) => {
+    const { main, ranges } = state.selection;
+    if (!main.empty || ranges.length !== 1 || state.readOnly) return null;
+    const line = state.doc.lineAt(main.head);
+    const prefix = /^[ >\t]*(?=\d{1,9}[.)][ \t])/.exec(line.text)?.[0];
+    if (prefix === undefined) return null;
+    const mark = syntaxTree(state).resolveInner(line.from + prefix.length + 1);
+    const item = mark.parent;
+    if (mark.name !== 'ListMark' || item?.parent?.name !== 'OrderedList' || item.to > line.to) return null;
+
+    let parent = outdent ? item.parent.parent : item.prevSibling;
+    while (!outdent && parent?.name === 'QuoteMark') parent = parent.prevSibling;
+    if (parent?.name !== 'ListItem' || parent.parent?.name !== 'OrderedList') return null;
+    const parentLine = state.doc.lineAt(parent.from);
+    const match = /^([ >\t]*)(\d{1,9})([.)])([ \t]+)/.exec(parentLine.text);
+    if (!match) return null;
+    let indent = match[1]!;
+    let number = Number(match[2]) + 1;
+    let delimiter = match[3]!;
+    if (!outdent) {
+      indent += ' '.repeat(match[2]!.length + 1) + match[4]!;
+      number = 1;
+      delimiter = state.sliceDoc(mark.to - 1, mark.to);
+      const last = parent.lastChild;
+      const child = last?.name === 'OrderedList' ? last.lastChild?.getChild('ListMark') : null;
+      if (child) {
+        number = parseInt(state.sliceDoc(child.from, child.to), 10) + 1;
+        delimiter = state.sliceDoc(child.to - 1, child.to);
+      }
+    }
+
+    const changes = [{ from: line.from, to: mark.to, insert: indent + number + delimiter }];
+    // Keep consecutive outer items in sequence, leaving custom numbering alone.
+    let expected = outdent ? number : parseInt(state.sliceDoc(mark.from, mark.to), 10) + 1;
+    for (let next = (outdent ? parent : item).nextSibling; next; next = next.nextSibling) {
+      if (next.name === 'QuoteMark') continue;
+      const sibling = next.getChild('ListMark');
+      if (!sibling || Number(state.sliceDoc(sibling.from, sibling.to - 1)) !== expected) break;
+      changes.push({ from: sibling.from, to: sibling.to - 1, insert: String(expected + (outdent ? 1 : -1)) });
+      expected++;
+    }
+    return { changes };
+  });
+}
 
 const LIST_MARK = /^(\s*)(?:([-*+])|(\d{1,9})[.)])[ \t]+(\[[ xX]\][ \t]+)?/;
 

@@ -225,3 +225,30 @@ describe('workspace wiring', () => {
     ]);
   });
 });
+
+describe('dropped files', () => {
+  it('imports images beside the note, preserves collisions, and confines transfers to the active session', async () => {
+    ws = await tempWorkspace({ 'local/Sub/image.svg': 'original', 'transfer.txt': 'sample', 'local/Sub/transfer.txt': 'keep', 'other/test.md': '' });
+    const access = await Access.create({ registryFile: ws.abs('registry.json'), caseInsensitive: false });
+    host = createWorkspaceHost(access, false, { historyRoot: ws.abs('history') });
+    const { sessionId } = await host.open(ws.abs('local'));
+    const drop = (source: unknown, dir = 'Sub') => invoke('fs:importDrop', dir, source, sessionId);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"></svg>';
+    const source = { kind: 'url', url: 'data:image/svg+xml,' + encodeURIComponent(svg) };
+    expect(await drop(source)).toEqual({ path: 'Sub/image 2.svg' });
+    expect(await readFile(ws.abs('local/Sub/image.svg'), 'utf8')).toBe('original');
+    expect(await readFile(ws.abs('local/Sub/image 2.svg'), 'utf8')).toBe(svg);
+    const file = ws.abs('transfer.txt');
+    const move = { kind: 'native', file, move: true };
+    await expect(drop(move, '../other')).rejects.toThrow();
+    await expect(drop(move, 'missing')).rejects.toThrow();
+    expect(await readFile(file, 'utf8')).toBe('sample');
+    expect(await drop(move)).toEqual({ path: 'Sub/transfer 2.txt' });
+    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readFile(ws.abs('local/Sub/transfer 2.txt'), 'utf8')).toBe('sample');
+    expect(await drop({ ...move, file: ws.abs('local/Sub/transfer.txt') }, '')).toEqual({ existing: true, path: 'Sub/transfer.txt' });
+    expect(await readFile(ws.abs('local/Sub/transfer.txt'), 'utf8')).toBe('keep');
+    await host.open(ws.abs('other'));
+    expect(() => drop(source)).toThrow(/session has ended/);
+  });
+});

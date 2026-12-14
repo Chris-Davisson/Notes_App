@@ -1,4 +1,5 @@
 import { BrowserWindow, clipboard, dialog, shell } from 'electron';
+import { importDrop } from './import-drop';
 import { openFolder } from './open-folder';
 import { toWsPath } from '../shared/workspace-path';
 import { join } from 'node:path';
@@ -280,6 +281,13 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   });
   handle('fs:writeText', (request, sessionId) => current(sessionId ?? '').writePath.writeText(request));
   handle('fs:backUpDocument', (path, backup, mtime, sessionId) => current(sessionId ?? '').writePath.backUpDocument(path, backup, mtime));
+  handle('fs:importDrop', (dir, source, sessionId) => {
+    const s = current(sessionId ?? '');
+    return importDrop(dir, source, access.root!, caseInsensitive, s.writePath, async (path) => {
+      current(sessionId);
+      await shell.trashItem(path);
+    });
+  });
   handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
   handle('fs:createFolder', (path) => current().writePath.createFolder(path));
   handle('fs:copy', (from, to) => current().writePath.copy(from, to));

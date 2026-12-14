@@ -1,12 +1,43 @@
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AUTO_UPDATE_LINKS_KEY, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
 import type { AppSettings, CustomTheme } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
+import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
 import { ThemeContext } from './context';
 import './theme-engine.css';
+
+const FILE_ICON_THEMES = [
+  ['default', 'Default'], ['color', 'Color'], ['minimal', 'Minimal'], ['none', 'None'],
+] as const;
+
+function FileIconPicker({ value, onChange }: {
+  value: NonNullable<AppSettings['fileIconTheme']>;
+  onChange(theme: NonNullable<AppSettings['fileIconTheme']>): void;
+}) {
+  const group = useId();
+  return (
+    <fieldset className="settings__icons">
+      <legend>File icon theme</legend>
+      <div className="settings__icon-options">
+        {FILE_ICON_THEMES.map(([theme, label]) => (
+          <label key={theme}>
+            <input type="radio" name={group} value={theme} checked={value === theme}
+              onChange={() => onChange(theme)} />
+            {label}
+            <span aria-hidden="true">
+              <FileIconTheme.Provider value={theme}>
+                <FolderIcon /><FileIcon path="Notes.md" /><FileIcon path="Photo.png" /><FileIcon path="App.ts" />
+              </FileIconTheme.Provider>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
 
 const SCALE_STEP = 0.05;
 const noSubscribe = () => () => {};
@@ -346,6 +377,25 @@ export function SettingsView({
         </div>
       </section>
 
+      <section className="settings__section">
+        <h2 className="settings__heading">File tree</h2>
+        <FileIconPicker value={settings.fileIconTheme ?? 'default'} onChange={(fileIconTheme) => void engine.set({ fileIconTheme })} />
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-hidden-files" checked={settings.showHiddenFiles === true}
+            onChange={(e) => void engine.set({ showHiddenFiles: e.target.checked })} />
+          <span>Show hidden files and folders (names starting with a dot)</span>
+        </label>
+        <label className="settings__row">
+          <span>File extensions</span>
+          <select data-testid="settings-file-extensions" value={settings.fileExtensions ?? 'inline'}
+            onChange={(e) => void engine.set({ fileExtensions: e.target.value as AppSettings['fileExtensions'] })}>
+            <option value="inline">In filename (filename.txt)</option>
+            <option value="hidden">Hidden (filename)</option>
+            <option value="tag">Right-aligned tag (filename [txt])</option>
+          </select>
+        </label>
+      </section>
+
       {/* 3. Typography */}
       <section className="settings__section">
         <h2 className="settings__heading">Typography &amp; layout</h2>
@@ -397,6 +447,11 @@ export function SettingsView({
       {/* 4. Saving & Editing + Workspace Preferences */}
       <section className="settings__section">
         <h2 className="settings__heading">Saving & Editing</h2>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-vim" checked={settings.vimKeybindings === true}
+            onChange={(e) => void engine.set({ vimKeybindings: e.target.checked })} />
+          <span>Use Vim keybindings in Markdown, plain text and code editors</span>
+        </label>
         <label className="settings__row">
           <span>Save mode</span>
           <select

@@ -1,8 +1,11 @@
+import { parser as htmlParser } from '@lezer/html';
+import { fileKindOf } from '../file-kind';
+import { isRelativeTarget } from './scan';
 import type { SourceRange } from '../../contracts/md-bridge';
 import type { WsPath } from '../../contracts/paths';
 import { parseCanvas } from '../canvas-format';
 import { extractLinks } from '../md-bridge/links';
-import { linkText, resolveCanvasTarget, resolveLinkTarget, wikiText } from './resolve';
+import { linkText, resolveCanvasTarget, resolveLinkTarget, targetSuffix, wikiText } from './resolve';
 
 /**
  * Rewrites one source file's references after a move (VISION Clarification 7).
@@ -71,6 +74,33 @@ export function rewriteMarkdown(text: string, ctx: MarkdownContext): RewriteResu
     else unlocatable++;
   }
   return { text: applyEdits(text, edits), changed: edits.length, unlocatable };
+}
+
+/** Only change real HTML attributes, never matching strings in scripts or comments. */
+export function rewriteHtmlImages(text: string, oldPath: WsPath, newPath: WsPath, relocate: Relocate): RewriteResult {
+  const edits: Edit[] = [];
+  htmlParser.parse(text).iterate({
+    enter({ name, node }) {
+      if (name !== 'Attribute') return;
+      const attr = node.getChild('AttributeName');
+      if (!attr || !/^(src|href)$/i.test(text.slice(attr.from, attr.to))) return;
+      const quoted = node.getChild('AttributeValue');
+      const value = quoted ?? node.getChild('UnquotedAttributeValue');
+      if (!value) return;
+      const start = value.from + (quoted ? 1 : 0);
+      const end = value.to - (quoted ? 1 : 0);
+      const raw = text.slice(start, end);
+      if (!isRelativeTarget(raw)) return;
+      const target = resolveLinkTarget(oldPath, raw);
+      if (!target || fileKindOf(target) !== 'image') return;
+      const moved = relocate(target);
+      if (!moved) return;
+      const next = linkText(newPath, moved, raw.replace(/[#?].*$/s, ''), false)
+        .replace(/['"&=`]/g, (c) => '%' + c.charCodeAt(0).toString(16)) + targetSuffix(raw);
+      if (raw !== next) edits.push({ range: { start, end }, text: next });
+    },
+  });
+  return { text: applyEdits(text, edits), changed: edits.length, unlocatable: 0 };
 }
 
 export function rewriteCanvas(text: string, relocate: Relocate): RewriteResult {

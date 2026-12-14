@@ -181,7 +181,7 @@ function codeSpans(line: string): [number, number][] {
 const ATTRIBUTE = /<[a-z][^>]*?\s(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 const NOT_A_FILE = /^(?:data|javascript|mailto|tel|blob):/i;
 
-/** Relative `href` and `src` values in HTML. Listed by the index, never rewritten. */
+/** Relative `href` and `src` values in HTML. Image moves are confirmed with an HTML parser before rewriting. */
 export function scanHtml(text: string): ScannedRef[] {
   const out: ScannedRef[] = [];
   const comments = [...text.matchAll(/<!--[\s\S]*?-->/g)].map((m) => [m.index, m.index + m[0].length] as const);

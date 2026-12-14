@@ -326,3 +326,28 @@ describe('moves made outside the app', () => {
     expect(moved).toEqual([]);
   });
 });
+
+it('moves one image across notes, boards, pages and HTML and undoes all rewrites together', async () => {
+  const board = JSON.stringify({ nodes: [{ id: 'pic', type: 'file', x: 0, y: 0, width: 100, height: 100, file: 'art/a.png', 'x-sticker': false }], edges: [] });
+  const html = '<img src="../art/a.png?v=1&amp;x=2"><script>const s = "<img src=../art/a.png>"</script>';
+  const original = {
+    'art/a.md': '![pic](a.png)',
+    'other.md': '![second](art/a.png)',
+    'board.canvas': board,
+    'board.page': board,
+    'site/index.html': html,
+  };
+  const { refs, ops, read, text } = await setup({ ...original, 'art/a.png': 'image' });
+  const from = p('art/a.png');
+  const to = p('New folder/a.png');
+  const plan = await refs.planMove(from, to, [], read);
+  expect(plan.rewrites).toHaveLength(5);
+  const result = await ops.move(from, to, { rewriteReferences: true });
+  if (!result.ok) throw new Error(result.reason);
+  expect(await text('art/a.md')).toBe('![pic](../New%20folder/a.png)');
+  expect(await text('other.md')).toBe('![second](New%20folder/a.png)');
+  expect(await text('site/index.html')).toBe(html.replace('../art/', '../New%20folder/'));
+  for (const file of ['board.canvas', 'board.page']) expect(await text(file)).toBe(board.replace('art/a.png', to));
+  expect(await ops.undo(result.operation.id, false)).toEqual({ ok: true });
+  for (const [file, contents] of Object.entries(original)) expect(await text(file)).toBe(contents);
+});

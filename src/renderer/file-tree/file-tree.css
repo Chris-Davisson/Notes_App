@@ -103,6 +103,10 @@
   color: var(--color-text-faint);
 }
 
+.file-tree__twisty:empty {
+  display: none;
+}
+
 .file-tree__twisty.is-closed .ui-icon {
   transform: rotate(-90deg);
 }
@@ -118,6 +122,19 @@
 .file-tree__name {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.file-tree__tag {
+  margin-left: auto;
+  flex: none;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline: var(--space-1);
+  border: var(--ui-rule);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
 }
 
 .file-tree__input {

@@ -4,12 +4,14 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 import { TREE_DRAG_TYPE } from '../../contracts/file-tree';
 import type { WsPath } from '../../contracts/paths';
 import { isSafeFileName, wsDirname, wsBasename } from '../../shared/workspace-path';
+import { isHiddenPath } from '../file-tree/display';
 import type { FileTreeHandle } from '../file-tree';
 import { buildBinderSections, buildSectionContents, sectionOfPath, type BinderPageItem, type BinderSection } from './binder-model';
 import './binder-sidebar.css';
 
 export interface BinderSidebarProps {
   tree: FileTreeHandle;
+  showHiddenFiles: boolean;
   activePath: WsPath | null;
   /** Optional one-shot request to start inline renaming a newly created item (e.g. New Board). */
   renameRequest?: { path: WsPath; token: number } | null;
@@ -36,14 +38,15 @@ interface MenuState {
  * Block: app-shell (renderer). OneNote-style 2-column Binder sidebar
  * (Sections -> Pages) backed directly by plain folders and files on disk.
  */
-export function BinderSidebar({ tree, activePath, renameRequest, onOpen, onSection, onNewPage, creationItems, locationItems, onOpenSettings }: BinderSidebarProps) {
+export function BinderSidebar({ tree, showHiddenFiles, activePath, renameRequest, onOpen, onSection, onNewPage, creationItems, locationItems, onOpenSettings }: BinderSidebarProps) {
   const [rev, setRev] = useState(0);
   useEffect(() => tree.subscribe(() => setRev((n) => n + 1)), [tree]);
 
   const entries = useMemo(() => {
     void rev;
-    return tree.entries();
-  }, [tree, rev]);
+    const files = tree.entries();
+    return showHiddenFiles ? files : files.filter(({ path }) => !isHiddenPath(path));
+  }, [tree, rev, showHiddenFiles]);
 
   const sections = useMemo(() => buildBinderSections(entries), [entries]);
   const [selectedSection, setSelectedSection] = useState<WsPath>(() => sectionOfPath(activePath));

@@ -32,7 +32,7 @@ export function TreeMenu({ x, y, items, create, close, testId }: Props) {
 
   useLayoutEffect(() => {
     place(root.current!, x, y, x);
-    trigger.current?.focus({ preventScroll: true });
+    (trigger.current ?? root.current?.querySelector('button'))?.focus({ preventScroll: true });
     setExpanded(false);
   }, [x, y]);
   useLayoutEffect(() => {
@@ -74,13 +74,13 @@ export function TreeMenu({ x, y, items, create, close, testId }: Props) {
   return createPortal(
     <div onPointerDown={(e) => e.stopPropagation()} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.preventDefault()}>
       <div ref={root} role="menu" className="file-tree__menu" data-testid={testId} onKeyDown={keys}>
-        <button ref={trigger} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={expanded}
+        {create.length > 0 && <button ref={trigger} type="button" role="menuitem" aria-haspopup="menu" aria-expanded={expanded}
           onPointerEnter={() => setExpanded(true)} onClick={() => {
             setExpanded(true);
             requestAnimationFrame(() => sub.current?.querySelector('button')?.focus());
           }}>
           New <span aria-hidden="true">›</span>
-        </button>
+        </button>}
         {buttons(items)}
       </div>
       {expanded && <div ref={sub} role="menu" aria-label="New" className="file-tree__menu" onKeyDown={keys}>{buttons(create)}</div>}

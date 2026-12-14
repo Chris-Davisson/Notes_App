@@ -371,6 +371,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
 
   /** The rewrite of one source's text, for planning and for the operation itself. */
   function rewrite(rw: RewriteModule, text: string, src: RewriteSource, relocate: Relocate, wikiBefore: (raw: string) => WsPath | null): RewriteResult {
+    if (src.type === 'html') return rw.rewriteHtmlImages(text, src.oldPath, src.newPath, relocate);
     if (src.type === 'canvas') return rw.rewriteCanvas(text, relocate);
     return rw.rewriteMarkdown(text, {
       oldPath: src.oldPath,
@@ -383,7 +384,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
     });
   }
 
-  /** HTML links a move would change: listed, never rewritten. */
+  /** Count affected HTML links so the preview can also list those left alone. */
   function htmlChanges(src: RewriteSource, relocate: Relocate): number {
     const refs = sources.get(key(src.oldPath))?.refs ?? [];
     let n = 0;
@@ -522,14 +523,13 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
       const skipped = new Set(skip.map(key));
       const plan: MovePlan = { rewrites: [], listedOnly: [], skipped: [] };
       for (const src of affectedSources(relocate, isMoved, wikiBefore)) {
-        if (src.type === 'html') {
-          const links = htmlChanges(src, relocate);
-          if (links) plan.listedOnly.push({ path: src.oldPath, links });
-          continue;
-        }
         const text = await read(src.oldPath);
         if (text === null) continue;
         const r = rewrite(rw, text, src, relocate, wikiBefore);
+        if (src.type === 'html') {
+          const links = htmlChanges(src, relocate) - r.changed;
+          if (links > 0) plan.listedOnly.push({ path: src.oldPath, links });
+        }
         const entry: MovePlanFile = { path: src.oldPath, links: r.changed + r.unlocatable };
         if (entry.links === 0) continue;
         if (skipped.has(key(src.oldPath))) plan.skipped.push({ ...entry, reason: 'unsavedEdits' });
@@ -562,7 +562,7 @@ export function createReferenceIndex(options: ReferenceIndexOptions) {
         }
       }
       return {
-        sources: targets.filter((t) => t.type !== 'html'),
+        sources: targets,
         rewrite: (text: string, src: RewriteSource) => rewrite(rw, text, src, relocate, wikiBefore),
       };
     },

@@ -22,6 +22,20 @@
   border-right: var(--size-hairline) solid var(--color-border);
 }
 
+.app-shell.is-collapsed {
+  grid-template-columns: calc(var(--ui-control) + 2 * var(--space-1)) minmax(0, 1fr);
+}
+
+.is-collapsed .app-shell__sidebar > :not(.workspace-heading),
+.is-collapsed .workspace-heading > :not(.sidebar-toggle) {
+  display: none;
+}
+
+.is-collapsed .workspace-heading {
+  padding-inline: 0;
+  justify-content: center;
+}
+
 .app-shell.is-zen {
   grid-template-columns: 1fr;
 }

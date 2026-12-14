@@ -1,8 +1,9 @@
+import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type StateCommand } from '@codemirror/state';
 import { describe, expect, it } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
-import { insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
+import { changeListDepth, insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
 import { markdownFormat } from './format';
 import type { EditorView } from '@codemirror/view';
 import { frontmatterSpecs, type PreviewLinks, type PreviewSpec, previewSpecs } from './preview';
@@ -316,5 +317,31 @@ describe('formatting bar commands', () => {
     expect(at('> quo|te').quote).toBe(true);
     expect(at('```\nco|de\n```').block).toBe('code');
     expect(at('[li|nk](u)').link).toBe(true);
+  });
+});
+
+describe('numbered list depth', () => {
+  it('nests the item created by Enter, continues it and returns to the outer sequence', () => {
+    const second = exec(stateOf('1. Parent|'), insertNewlineContinueMarkup);
+    expect(caretOf(second)).toBe('1. Parent\n2. |');
+    const child = exec(second, changeListDepth(false));
+    expect(caretOf(child)).toBe('1. Parent\n   1. |');
+    const typed = child.update(child.replaceSelection('Child')).state;
+    const next = exec(typed, insertNewlineContinueMarkup);
+    expect(caretOf(next)).toBe('1. Parent\n   1. Child\n   2. |');
+    expect(caretOf(exec(next, changeListDepth(true)))).toBe('1. Parent\n   1. Child\n2. |');
+  });
+
+  it('keeps surrounding numbers in sequence and respects wide markers', () => {
+    const original = '10) Parent\n11) |\n12) Next';
+    const child = exec(stateOf(original), changeListDepth(false));
+    expect(caretOf(child)).toBe('10) Parent\n    1) |\n11) Next');
+    expect(caretOf(exec(child, changeListDepth(true)))).toBe(original);
+  });
+
+  it('joins an existing nested list and ignores code fences', () => {
+    expect(caretOf(exec(stateOf('1. A\n   1. B\n2. |'), changeListDepth(false)))).toBe('1. A\n   1. B\n   2. |');
+    const code = stateOf('~~~\n1. A\n2. |\n~~~');
+    expect(exec(code, changeListDepth(false))).toBe(code);
   });
 });

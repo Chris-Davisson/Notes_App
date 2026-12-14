@@ -1,3 +1,7 @@
+import { linkText } from '../../shared/references/resolve';
+import { wsBasename, wsDirname } from '../../shared/workspace-path';
+import { hasImageDrop, mayHaveImage } from '../view-renderers/image-drop';
+import { vimPreference } from '../view-renderers/vim';
 import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
@@ -7,7 +11,7 @@ import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view
 import type { LineEnding } from '../../contracts/paths';
 import type { RichContext } from '../rich-editor/context';
 import { imageUrl, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
-import { setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
+import { changeListDepth, setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
 import { livePreview, refreshLinks } from './live-preview';
 import type { PreviewLinks } from './preview';
 import { textDiff } from './reload';
@@ -28,6 +32,7 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
+  engine?: ThemeEngine | null;
   writing?: ThemeEngine | null;
   readOnly: boolean;
   autoFocus: boolean;
@@ -50,6 +55,8 @@ const markFocused = (surface: MarkdownSurface | null) => {
 export class MarkdownSurface {
   readonly view: EditorView;
   destroyed = false;
+  private readonly pendingDrops = new Set<{ pos: number }>();
+  private readonly stopVim: (() => void) | undefined;
   private readonly unsubscribeFiles: () => void;
 
   constructor(private readonly opts: MarkdownSurfaceOptions) {
@@ -64,7 +71,9 @@ export class MarkdownSurface {
       wiki: (value) => resolveWiki(ctx.files, value).status,
       image: (src) => imageUrl(ctx, src),
     };
+    const vim = vimPreference(opts.engine ?? null);
     const extensions: Extension[] = [
+      vim.extension,
       history(),
       drawSelection(),
       EditorView.lineWrapping,
@@ -73,6 +82,9 @@ export class MarkdownSurface {
       EditorState.readOnly.of(opts.readOnly),
       EditorView.editable.of(!opts.readOnly),
       EditorView.updateListener.of((u) => {
+        if (u.docChanged) {
+          for (const drop of this.pendingDrops) drop.pos = u.changes.mapPos(drop.pos, 1);
+        }
         if (u.focusChanged && u.view.hasFocus) {
           markFocused(this);
           opts.onFocus?.();
@@ -86,6 +98,31 @@ export class MarkdownSurface {
     if (opts.eol === 'crlf') extensions.push(EditorState.lineSeparator.of('\r\n'));
     if (opts.kind === 'md') {
       extensions.push(
+        EditorView.domEventHandlers({
+          dragover: (event) => {
+            if (opts.readOnly || !event.dataTransfer || !mayHaveImage(event.dataTransfer)) return false;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'copy';
+            return true;
+          },
+          drop: (event, view) => {
+            const data = event.dataTransfer;
+            if (opts.readOnly || !ctx.files.importImages || !data || !hasImageDrop(data)) return false;
+            event.preventDefault();
+            event.stopPropagation();
+            const drop = { pos: view.posAtCoords({ x: event.clientX, y: event.clientY }, false) };
+            this.pendingDrops.add(drop);
+            void ctx.files.importImages(data, wsDirname(ctx.basePath)).then((paths) => {
+              if (this.destroyed || !paths.length) return;
+              const insert = paths.map((path) => {
+                const alt = wsBasename(path).replace(/[\\[\]]/g, '\\$&');
+                return '![' + alt + '](' + linkText(ctx.basePath, path, '', false) + ')';
+              }).join(view.state.lineBreak);
+              view.dispatch({ changes: { from: drop.pos, insert }, userEvent: 'input.drop' });
+            }).finally(() => this.pendingDrops.delete(drop));
+            return true;
+          },
+        }),
         keymap.of([
           { key: 'Mod-b', run: toggleWrap('**') },
           { key: 'Mod-i', run: toggleWrap('*') },
@@ -97,6 +134,7 @@ export class MarkdownSurface {
           ...[0, 1, 2, 3, 4, 5, 6].map((level) => ({ key: `Mod-Alt-${level}`, run: setHeading(level) })),
           { key: 'Tab', run: acceptCompletion },
           { key: 'Tab', run: moveCell(true), shift: moveCell(false) },
+          { key: 'Tab', run: changeListDepth(false), shift: changeListDepth(true) },
           { key: 'Tab', run: indentMore, shift: indentLess },
         ]),
         markdownSyntax(),
@@ -110,6 +148,7 @@ export class MarkdownSurface {
     const fm = opts.kind === 'md' ? frontmatterEnd(state.doc) : -1;
     const start = fm >= 0 ? Math.min(state.doc.length, fm + 1) : 0;
     this.view = new EditorView({ parent: opts.parent, state: start ? state.update({ selection: EditorSelection.cursor(start) }).state : state });
+    this.stopVim = vim.watch(this.view);
     // A file that appears or goes changes how links show.
     this.unsubscribeFiles = ctx.files.subscribe(() => {
       if (!this.destroyed) this.view.dispatch({ effects: refreshLinks.of(null) });
@@ -186,6 +225,7 @@ export class MarkdownSurface {
 
   destroy() {
     this.destroyed = true;
+    this.stopVim?.();
     this.unsubscribeFiles();
     this.view.destroy();
     if (last === this) markFocused(null);

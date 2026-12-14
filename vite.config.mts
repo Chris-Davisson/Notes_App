@@ -34,6 +34,10 @@ export default defineConfig({
   base: './',
   resolve: {
     alias: {
+      // Monaco 0.58 imports its own copy of DOMPurify. Use the patched package in the renderer too.
+      './dompurify/dompurify.js': 'dompurify',
+      // monaco-vim imports the legacy paths. Monaco now maps subpaths into esm/vs itself.
+      'monaco-editor/esm/vs': 'monaco-editor',
       // Monaco's icon font CSS; the package's exports map only exposes .js files.
       'monaco-codicon.css': fileURLToPath(new URL('./node_modules/monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css', import.meta.url)),
     },

@@ -464,3 +464,11 @@
 .nb-menu button.is-danger {
   color: var(--color-danger);
 }
+
+.nb-item--embed.is-selected:has(.wb-file--sticker) {
+  outline: var(--size-hairline) solid var(--color-accent);
+}
+
+.nb-item--embed:not(.is-selected):has(.wb-file--sticker) > .nb-item__bar {
+  display: none;
+}

@@ -1,3 +1,4 @@
+import { initVimMode, type VimAdapterInstance } from 'monaco-vim';
 import { ThemeContext } from '../theme-engine/context';
 import { writingStatus } from '../view-renderers/writing-status';
 import { countWords } from '../view-renderers/count-words';
@@ -18,6 +19,7 @@ const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 /** Block: code-view (renderer). Monaco bound to one buffer. */
 export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: CodeViewProps & { onReady?: () => void; autoFocus?: boolean; viewKey?: string }) {
   const engine = useContext(ThemeContext);
+  const vimStatus = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
 
@@ -28,6 +30,18 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     model.setEOL(buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
     let isReadOnly = buffer.state === 'readOnly';
     const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: isReadOnly });
+    let vim: VimAdapterInstance | undefined;
+    const updateVim = () => {
+      const enabled = engine?.settings()?.vimKeybindings === true;
+      if (enabled === !!vim) return;
+      if (enabled) vim = initVimMode(editor, vimStatus.current);
+      else {
+        vim?.dispose();
+        vim = undefined;
+      }
+    };
+    updateVim();
+    const stopVim = engine?.subscribe(updateVim);
     const guard = { applying: false };
     let minAltVersion = model.getAlternativeVersionId();
     let maxAltVersion = minAltVersion;
@@ -158,6 +172,8 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     onReady?.();
     return () => {
       formatter.cancel();
+      stopVim?.();
+      vim?.dispose();
       cursor?.dispose();
       content?.dispose();
       status?.destroy();
@@ -170,10 +186,13 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       editor.dispose();
       model.dispose();
     };
-  }, [path, buffers, onReady, autoFocus, viewKey]);
+  }, [path, buffers, onReady, autoFocus, viewKey, engine]);
 
-  const editor = <div ref={host} className="code-view" data-testid="code-view" />;
-  return viewKey && /\.(txt|md|markdown|mdx)$/i.test(path)
-    ? <div className="code-writing">{editor}<div ref={footer} /></div>
-    : editor;
+  return (
+    <div className="code-writing">
+      <div ref={host} className="code-view" data-testid="code-view" />
+      <div className="code-vim-status" ref={vimStatus} />
+      {viewKey && /\.(txt|md|markdown|mdx)$/i.test(path) && <div ref={footer} />}
+    </div>
+  );
 }

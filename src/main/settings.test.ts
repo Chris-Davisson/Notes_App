@@ -13,6 +13,29 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe('app settings', () => {
+  it('remembers file icon themes and falls back for unknown themes', async () => {
+    const file = join(dir, 'settings.json');
+    const open = () => new SettingsStore(file, join(dir, 'themes'));
+    for (const fileIconTheme of ['color', 'minimal', 'none', 'default'] as const) {
+      await open().set({ fileIconTheme });
+      expect((await open().get()).fileIconTheme ?? 'default').toBe(fileIconTheme);
+    }
+    await writeFile(file, JSON.stringify({ fileIconTheme: 'unknown' }));
+    expect((await open().get()).fileIconTheme).toBeUndefined();
+  });
+
+  it('persists tree and Vim preferences and resets them to defaults', async () => {
+    const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    const prefs = { showHiddenFiles: true, fileExtensions: 'tag', vimKeybindings: true } as const;
+    await open().set(prefs);
+    expect(await open().get()).toMatchObject(prefs);
+    await open().set({ fileExtensions: 'hidden' });
+    expect(await open().get()).toMatchObject({ ...prefs, fileExtensions: 'hidden' });
+    await open().set({ showHiddenFiles: false, fileExtensions: 'inline', vimKeybindings: false });
+    const defaults = await open().get();
+    for (const key of Object.keys(prefs)) expect(defaults).not.toHaveProperty(key);
+  });
+
   it('defaults, merges, clamps and persists', async () => {
     const store = new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
     expect(await store.get()).toEqual({ theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null });

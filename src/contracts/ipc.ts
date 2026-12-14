@@ -57,6 +57,7 @@ export const INVOKE_CHANNELS = {
   'fs:querySqlite': true,
   'fs:writeText': true,
   'fs:backUpDocument': true,
+  'fs:importDrop': true,
   'fs:createFile': true,
   'fs:createFolder': true,
   'fs:copy': true,

@@ -43,7 +43,7 @@ Daily-drive the packaged build on a **backed-up copy** of real notes alongside a
 - **External batch churn:** Run `git checkout`, `git pull`, or bulk agent edits while tabs are open and dirty; verify External Changes review, ConflictBar, and History restore.
 - **Edge-case files:** Test paths with spaces/Unicode/emoji, symlinks, read-only files, files larger than `textSizeLimitBytes`, real `.docx`/`.pdf`/`.canvas` files, and cloud-synced folders.
 - **Long-session memory:** Repeatedly open and close large boards, PDFs, and HTML cards; watch `boardMemory` headroom against `config/budgets.json` and the `docs/VISION.md` optimization target so memory does not climb over time.
-- **Windows pass (when targeting Windows):** Build via `npm run package:win` and verify ConPTY terminals, atomic-rename retries, case-only renames, and menu behavior.
+- **Windows pass (when targeting Windows):** Run `npm run package:win` from the project root on Mac or Windows. In `release/windows-x64/`, use the Setup EXE for installation or extract the entire ZIP before launching `Notes App.exe`. Test on Windows x64 and verify the file watcher, ConPTY terminals, atomic-rename retries, case-only renames, and menu behavior.
 
 ### Tester Packaging
 - After editing `public/icon.svg`, run `npm run icon` and include the refreshed `public/icon.png`. Electron Builder converts this 1024px artwork to platform icons during packaging.

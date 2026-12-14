@@ -1,5 +1,11 @@
+import { createContext, useContext } from 'react';
+import type { AppSettings } from '../../contracts/theme-engine';
+
+export const FileIconTheme = createContext<NonNullable<AppSettings['fileIconTheme']>>('default');
+
 /** One stroke weight and optical box for navigation, panes and the writing toolbar. */
 const paths = {
+  file: 'M6 3h8l5 5v13H6z M14 3v5h5',
   note: 'M6 3h8l5 5v13H5V3z M14 3v6h5 M9 13h6 M9 17h4',
   page: 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5V3z M9 3v18 M3 7h4 M3 12h4 M3 17h4 M12 8h5',
   board: 'M3 5h7v7H3z M14 12h7v7h-7z M10 8h7v4 M14 16H7v-4',
@@ -15,6 +21,7 @@ const paths = {
   history: 'M4 11a8 8 0 1 1 2.3 6.6 M4 5v6h6 M12 8v5l3 2',
   undo: 'M4 10h10a6 6 0 0 1 6 6v2 M9 5l-5 5 5 5',
   redo: 'M20 10H10a6 6 0 0 0-6 6v2 M15 5l5 5-5 5',
+  sidebar: 'M3 4h18v16H3z M9 4v16',
   rightSplit: 'M3 4h18v16H3z M12 4v16',
   downSplit: 'M3 4h18v16H3z M3 12h18',
   type: 'M3 8V5h12v3 M9 5v14 M6 19h6 M14 12v-2h7v2 M17.5 10v9 M16 19h3',
@@ -41,17 +48,26 @@ const paths = {
 
 export type IconName = keyof typeof paths;
 
-export function Icon({ name }: { name: IconName }) {
-  return <svg className={`ui-icon ui-icon--${name}`} aria-hidden="true" viewBox="0 0 24 24" fill="none"
+export function Icon({ name, color = false }: { name: IconName; color?: boolean }) {
+  return <svg className={`ui-icon ui-icon--${name}${color ? ' ui-icon--colored' : ''}`} aria-hidden="true" viewBox="0 0 24 24" fill="none"
     stroke="currentColor" strokeWidth={name === 'bold' ? 2.8 : name === 'more' ? 3.5 : 1.75} strokeLinecap="round" strokeLinejoin="round">
     <path d={paths[name]} />
   </svg>;
 }
 
+export function FolderIcon({ expanded = false }: { expanded?: boolean }) {
+  const theme = useContext(FileIconTheme);
+  if (theme === 'none') return null;
+  return <Icon name={expanded ? 'open' : 'folder'} color={theme === 'color'} />;
+}
+
 export function FileIcon({ path }: { path: string }) {
+  const theme = useContext(FileIconTheme);
+  if (theme === 'none') return null;
+  if (theme === 'minimal') return <Icon name="file" />;
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   const name = ext === 'page' ? 'page' : ext === 'canvas' ? 'board' : ext === 'kanban' ? 'kanban'
     : /^(csv|tsv|xlsx?)$/.test(ext) ? 'sheet' : /^(png|jpe?g|gif|webp|svg)$/.test(ext) ? 'image'
       : /^(html?|tsx?|jsx?|css|json|py)$/.test(ext) ? 'code' : 'note';
-  return <Icon name={name} />;
+  return <Icon name={name} color={theme === 'color'} />;
 }

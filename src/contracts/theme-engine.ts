@@ -35,6 +35,10 @@ export interface AppSettings {
   sidebarWidth: number | null;
   /** Whether edits save automatically after `autosaveDebounceMs` (`true` by default); `false` enables Manual Save mode. */
   autoSave?: boolean;
+  showHiddenFiles?: boolean;
+  fileIconTheme?: 'default' | 'color' | 'minimal' | 'none';
+  fileExtensions?: 'inline' | 'hidden' | 'tag';
+  vimKeybindings?: boolean;
   showTokenCount?: boolean;
   headerSize?: 'compact' | 'standard' | 'large';
   headingScale?: number;
