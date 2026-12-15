@@ -340,3 +340,18 @@
   border-color: var(--color-accent);
   background: var(--ui-active);
 }
+
+.settings__guide summary {
+  cursor: pointer;
+  color: var(--color-accent);
+}
+
+.settings__guide pre {
+  padding: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-bg);
+  border-radius: var(--radius-md);
+}

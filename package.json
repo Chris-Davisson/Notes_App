@@ -22,10 +22,12 @@
     "lint": "eslint . && stylelint \"src/**/*.css\"",
     "test": "vitest run",
     "test:layout": "npm run build && node scripts/desktop/layout.mjs",
-    "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs",
-    "test:packaged:mac": "npm run package:mac && node scripts/desktop/packaged-mac.mjs",
+    "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs && node scripts/desktop/agents.mjs",
+    "test:packaged:mac": "npm run package:mac && node scripts/desktop/packaged-mac.mjs && node scripts/desktop/agents.mjs \"release/mac-arm64/Notes App.app\"",
     "demo:gif": "npm run build && node scripts/desktop/record-demo.mjs",
     "corpus:report": "tsx scripts/md-corpus/report.ts",
+    "test:rust": "cargo test --release --locked --manifest-path native/term-counts/Cargo.toml && cargo build --release --locked --manifest-path native/term-counts/Cargo.toml && npm run bench:rust",
+    "bench:rust": "node --import tsx scripts/bench/term-counts.ts",
     "bench:generate": "tsx scripts/generate-bench.ts",
     "bench": "npm run build && tsx scripts/bench/run.ts",
     "docs:check": "tsx scripts/docs-check/run.ts",
@@ -81,6 +83,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/mdast": "^4.0.4",
     "@types/node": "^22.20.5",
     "@types/react": "^19.3.1",
@@ -116,7 +119,7 @@
     "icon": "public/icon.png",
     "directories": { "output": "release" },
     "files": ["dist/**", "dist-electron/**", "package.json", "!node_modules/monaco-editor/{esm,min,dev}/**"],
-    "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs"],
+    "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs", "dist-electron/notes-mcp.cjs"],
     "win": { "target": "dir" },
     "mac": { "target": "dir", "category": "public.app-category.productivity", "identity": "-" }
   }

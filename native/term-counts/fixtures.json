@@ -1,0 +1,9 @@
+[
+  ["", [{}, 0]],
+  ["---\r\n🎵…!", [{}, 0]],
+  ["Café CAFÉ café! 42_a 42_A", [{"cafe": 3, "42_a": 2}, 5]],
+  ["東京 • Привет, мир ١٢ ½ Ⅷ", [{"東京": 1, "привет": 1, "мир": 1, "١٢": 1, "½": 1, "ⅷ": 1}, 6]],
+  ["ΟΣ Σος İ naïve Straße", [{"ος": 1, "σος": 1, "i": 1, "naive": 1, "straße": 1}, 5]],
+  ["āb́ किता __proto__ constructor", [{"ab": 1, "कत": 1, "__proto__": 1, "constructor": 1}, 4]],
+  ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", [{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 1}, 1]]
+]

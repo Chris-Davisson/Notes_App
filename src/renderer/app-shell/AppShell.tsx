@@ -594,6 +594,18 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const activePaneNode = layout ? findPane(layout, layout.activePane) : undefined;
   const current = activePaneNode ? activeTab(activePaneNode) : undefined;
   const activePath = current && (current.content.type === 'file' || current.content.type === 'history') ? current.content.path : null;
+  useEffect(() => {
+    api.send('agents:active', workspace.sessionId, activePath);
+  }, [workspace.sessionId, activePath]);
+  useEffect(() => api.on('agents:check', (id, request, paths) => {
+    if (id === workspace.sessionId) api.send('agents:checked', id, request, paths.every((path) => !buffers.hasUnsaved(path)));
+  }), [workspace.sessionId, buffers]);
+  useEffect(() => api.on('agents:saved', (id, path, created) => {
+    if (id !== workspace.sessionId) return;
+    setNotice(`Agent ${created ? 'created' : 'updated'} ${path}`);
+    void Promise.all([buffers.refresh(path), created && tree.refresh()])
+      .catch(() => setNotice(`Saved ${path}. Reopen the workspace to refresh it.`));
+  }), [workspace.sessionId, tree, buffers]);
   const [section, setSection] = useState('' as WsPath);
   const parentDir = notebookMode ? section : activePath ? wsDirname(activePath) : ('' as WsPath);
   const destination = parentDir || workspace.label;
@@ -982,6 +994,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         empty={<StartPane registry={registry} notebook={notebookMode} tree={tree} destination={destination} onOpen={openFile} />}
         draftReview={draftReview}
         workspaceId={workspace.id}
+        sessionId={workspace.sessionId}
         terminals={terminals}
         registry={registry}
         onRefreshTree={() => tree.refresh()}
@@ -990,7 +1003,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         notebookMode={notebookMode}
       />
     ),
-    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, terminals, registry, tree, autoSave, engine, notebookMode],
+    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, workspace.sessionId, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
   return (

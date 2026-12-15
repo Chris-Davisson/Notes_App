@@ -3,6 +3,8 @@ import { importDrop } from './import-drop';
 import { openFolder } from './open-folder';
 import { toWsPath } from '../shared/workspace-path';
 import { join } from 'node:path';
+import { AGENT_GUIDE } from '../shared/agent-guide';
+import { createAgentSupport } from './agent-support';
 import type { WorkspaceInfo } from '../contracts/access';
 import type { WsPath } from '../contracts/paths';
 import type { BoardNeighbour } from '../contracts/reference-index';
@@ -16,7 +18,7 @@ import { linkedTasks, sourceAnchor } from '../shared/kanban-format/tasks';
 import type { Access } from './access';
 import type { AppState } from './app-state';
 import { createHistory, type History } from './history';
-import { emit, handle } from './ipc';
+import { emit, handle, onSend } from './ipc';
 import { createOperationStack, type OperationStack } from './operation-stack';
 import { createReferenceIndex, type ReferenceIndex } from './reference-index';
 import { createTextIndex, type TextIndex, type TextIndexChannel } from './text-index';
@@ -33,6 +35,7 @@ import { createWritePath, type WritePath } from './write-path';
  * blocks through their contracts.
  */
 interface Session {
+  agents: ReturnType<typeof createAgentSupport> | null;
   /** Resolves once the watcher has subscribed; subscribing can take seconds on a large workspace. */
   watcher: Promise<WatcherHandle | null>;
   scanner: Scanner;
@@ -50,6 +53,7 @@ interface Session {
 export interface WorkspaceHost {
   open(folder: string): Promise<WorkspaceInfo>;
   close(): Promise<void>;
+  disconnectAgents(): void;
   /** The open session's history, for tests. */
   readonly history: History | null;
   /** `app:workspaceShown`: the renderer painted this workspace, so the background pass may start. */
@@ -59,6 +63,7 @@ export interface WorkspaceHost {
 export interface WorkspaceHostOptions {
   /** `history/` in app data; each workspace keeps `history/<workspace-id>/` (VISION Clarification 6). */
   historyRoot: string;
+  agents?: { profile: string; bridge: string };
   /**
    * Hold the scanner's content pass and history's index load until
    * `startBackground` (the app). Without it they start once the listing is done
@@ -82,6 +87,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     hostOptions.onClosed?.();
     access.close();
     if (!s) return;
+    await s.agents?.close().catch((error) => console.error('Agent cleanup failed', error));
     await (await s.watcher)?.close();
     s.refs.close();
     await s.text?.close();
@@ -228,7 +234,14 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         return null;
       },
     );
-    session = { watcher, scanner, writePath, history, refs, text, ops, scan, startBackground };
+    const agents = hostOptions.agents ? createAgentSupport({
+      ...hostOptions.agents, root, info, scanner, writePath, text,
+      refs, ops,
+      check: (id, paths) => emit('agents:check', info.sessionId, id, paths),
+      saved: (path, created) => emit('agents:saved', info.sessionId, path, created),
+      changed: (status) => emit('agents:changed', info.sessionId, status),
+    }) : null;
+    session = { agents, watcher, scanner, writePath, history, refs, text, ops, scan, startBackground };
     // The idleCpu probe waits for this: idle starts once the open-time pass is done, the text index included.
     void Promise.all([scan, history.ready, reconcileDone, text?.ready])
       .then(() => refs.settled())
@@ -242,6 +255,22 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     if (sessionId !== undefined && sessionId !== access.workspace?.sessionId) throw new Error('Workspace session has ended');
     return session;
   };
+
+  function agentSession(sessionId: string) {
+    const agents = current(sessionId ?? '').agents;
+    if (!agents) throw new Error('Agent support unavailable.');
+    return agents;
+  }
+  handle('agents:copyConfig', (id, client) => clipboard.writeText(agentSession(id).config(client)));
+  handle('agents:guide', (sessionId) => current(sessionId ?? '').writePath.createFile(toWsPath('AGENTS.md'), AGENT_GUIDE));
+  handle('agents:status', (sessionId) => agentSession(sessionId).status());
+  handle('agents:mode', (sessionId, mode) => agentSession(sessionId).setMode(mode));
+  onSend('agents:checked', (sessionId, id, clean) => {
+    if (sessionId === access.workspace?.sessionId) session?.agents?.checked(id, clean);
+  });
+  onSend('agents:active', (sessionId, path) => {
+    if (sessionId === access.workspace?.sessionId) session?.agents?.setActive(path);
+  });
 
   handle('access:openFolder', async (path, target, sessionId) => {
     current(sessionId ?? '');
@@ -397,6 +426,9 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   return {
     open,
     close,
+    disconnectAgents() {
+      void session?.agents?.setMode('off').catch((error) => console.error('Agent cleanup failed', error));
+    },
     get history() {
       return session?.history ?? null;
     },

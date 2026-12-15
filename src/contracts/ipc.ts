@@ -6,6 +6,7 @@
  * - Events: main → renderer push.
  * - Sends: renderer → main fire-and-forget.
  */
+import type { AgentEvents, AgentInvoke, AgentSends } from './agent-support';
 import type { AppEvents, AppInvoke, AppSends } from './app';
 import type { AccessEvents, AccessInvoke } from './access';
 import type { ScannerEvents, ScannerInvoke } from './workspace-scanner';
@@ -20,9 +21,9 @@ import type { WebSandboxEvents, WebSandboxInvoke, WebSandboxSends } from './web-
 import type { TextIndexEvents, TextIndexInvoke } from './text-index';
 import type { ContextBundlerInvoke } from './context-bundler';
 
-export type InvokeMap = AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke;
-export type EventMap = AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
-export type SendMap = AppSends & WebSandboxSends & TerminalSends;
+export type InvokeMap = AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke;
+export type EventMap = AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
+export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
 export type InvokeChannel = keyof InvokeMap;
 export type EventChannel = keyof EventMap;
@@ -32,6 +33,10 @@ export type InvokeResult<C extends InvokeChannel> = InvokeMap[C]['result'];
 
 /* Runtime allowlists. `satisfies` makes the compiler reject a missing or extra channel. */
 export const INVOKE_CHANNELS = {
+  'agents:copyConfig': true,
+  'agents:guide': true,
+  'agents:status': true,
+  'agents:mode': true,
   'app:getInfo': true,
   'appState:get': true,
   'appState:set': true,
@@ -98,6 +103,9 @@ export const INVOKE_CHANNELS = {
 
 export const EVENT_CHANNELS = {
   'app:flushBeforeClose': true,
+  'agents:changed': true,
+  'agents:saved': true,
+  'agents:check': true,
   'app:resume': true,
   'app:formatAction': true,
   'access:workspaceChanged': true,
@@ -116,6 +124,8 @@ export const EVENT_CHANNELS = {
 } as const satisfies Record<EventChannel, true>;
 
 export const SEND_CHANNELS = {
+  'agents:checked': true,
+  'agents:active': true,
   'app:flushComplete': true,
   'app:workspaceShown': true,
   'web:overlay': true,

@@ -28,6 +28,8 @@ none
 - Scrollbars are styled once in `src/renderer/styles/base.css` using `--color-scrollbar-*` tokens; Monaco and `xterm.js` follow the same tokens.
 - `SettingsView.tsx`: preset & custom theme gallery, live custom-theme builder (`settings:saveTheme`, `settings:deleteTheme`), typography & scale controls, Auto-Save / Manual Save toggle, Notebook / Workspace mode toggle, workspace link-rewrite toggle (`refs.autoUpdateLinks`), live keyboard shortcut recorder (`settings.keymap`), and self-hosting controls (`app:selfStatus`, `access:openSelfSource`, `app:generateSelfCanvas`, `app:selfBuild`, `app:reloadRenderer`).
 
+- `AgentSettings.tsx` previews, creates or copies the workspace guide. It controls session-only MCP access and client configuration through `agent-support`. Enabling sharing starts in read-only mode. Users can extend access to creating Pages or to document edits and linked tasks. These controls are independent of app-wide settings.
+
 ## Tests
 
 `theme-engine.test.ts`: preset `data-theme`, custom theme overrides, typography scaling. `src/main/settings.test.ts`: defaults, merge, clamping, persistence, custom-theme validation.

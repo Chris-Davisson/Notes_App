@@ -164,6 +164,7 @@ async function registerWorkspace(): Promise<void> {
   const historyRoot = join(userData, 'history');
   const host = createWorkspaceHost(access, caseInsensitive, {
     historyRoot,
+    agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
     onFilesChanged: (changes) => sandbox.filesChanged(pathsOf(changes)),
     onClosed: () => {
@@ -287,11 +288,17 @@ function openWindow(): void {
     });
   }
   flushBeforeClose(win);
-  // A reloaded or crashed renderer has lost its terminal tabs' screens: their shells go (Phase 7 decision 4).
-  win.webContents.on('did-start-navigation', (details) => details.isMainFrame && !details.isSameDocument && terminals?.killAll());
-  win.webContents.on('render-process-gone', () => terminals?.killAll());
-  win.on('closed', () => {
+  // Losing the renderer also removes the UI for controlling local clients.
+  const disconnect = () => {
     terminals?.killAll();
+    workspaceHost?.disconnectAgents();
+  };
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) disconnect();
+  });
+  win.webContents.on('render-process-gone', disconnect);
+  win.on('closed', () => {
+    disconnect();
     setIpcWindow(null);
   });
 

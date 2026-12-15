@@ -6,7 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkDocs } from './check';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-const COPIED = ['ARCHITECTURE.md', 'README.md', 'docs', 'src', 'scripts', 'config', 'fixtures', 'eslint-rules', '.github', 'bench/README.md'];
+const COPIED = ['ARCHITECTURE.md', 'FUTURE_FEATURES.md', 'native/term-counts/src', 'README.md', 'docs', 'src', 'scripts', 'config', 'fixtures', 'eslint-rules', '.github', 'bench/README.md'];
 const SKIP = /[\\/](node_modules|dist|dist-electron|release|generated|workspace|scratch)([\\/]|$)/;
 
 const scratch = mkdtempSync(join(tmpdir(), 'docs-check-'));

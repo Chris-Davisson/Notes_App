@@ -37,7 +37,7 @@ function relLink(from: string, to: string): string {
   return rel.startsWith('.') ? rel : `./${rel}`;
 }
 
-function noteBody(r: Rng, path: string, targetBytes: number, links: string[], nonAscii: boolean): string {
+export function noteBody(r: Rng, path: string, targetBytes: number, links: string[], nonAscii: boolean): string {
   const parts: string[] = [];
   let length = 0;
   const push = (...lines: string[]) => {

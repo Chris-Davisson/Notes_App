@@ -27,7 +27,7 @@ const posix = (p: string) => p.split('\\').join('/');
 
 function walk(root: string, dir: string, out: string[]): void {
   for (const name of readdirSync(join(root, dir))) {
-    if (SKIP_DIRS.has(name)) continue;
+    if (SKIP_DIRS.has(name) || (dir === 'native/term-counts' && name === 'target')) continue;
     const rel = dir ? `${dir}/${name}` : name;
     if (statSync(join(root, rel)).isDirectory()) walk(root, rel, out);
     else out.push(rel);

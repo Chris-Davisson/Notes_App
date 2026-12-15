@@ -1,0 +1,33 @@
+# agent-support
+
+> **Process** main and a client-launched stdio helper.
+
+## Purpose
+
+Provide opt-in workspace instructions and a local MCP connection for one open workspace. Plain-file editing stays independent.
+
+## Contract
+
+[Agent IPC](../../contracts/agent-support.ts) controls sharing, reports the active path and saved documents and checks for pending edits. The Node helper and main share the [entry point schemas](tools.ts). Main owns [action schemas and workflows](actions.ts) and validates the tool name, action, arguments, access mode and session independently of the helper.
+
+## Behavior
+
+- Settings creates the root guide from [agent-guide.ts](../../shared/agent-guide.ts) through exclusive `write-path` creation. Copying the guide works without installing it or enabling MCP.
+- Sharing starts off. The MCP client starts the separately bundled Node helper over stdio. Each call reads the workspace-specific connection file in app data and sends one bounded JSON request over a local socket or named pipe. A fresh random token authenticates the connection. Client config contains paths only. Other applications running as the same OS user can read this connection file.
+- Clients see `notes_discover`, `notes_read` and `notes_write`. Discovery serves a compact catalog, a workflow by topic or one action schema with its current availability. Reads and writes use distinct tools for client approvals. The main process enforces this distinction.
+- Read access includes the active path, paginated document lists, saved text and search, link inspection, draft composition and wiki previews. Oversized files return a bounded preview under `textSizeLimitBytes` policy. Outlines use the lazy Markdown parser for heading ranges and the JSON Canvas parser for cards and edges. Chunked reads carry a revision. Wiki items and draft sources must address listed files.
+- The creation grant adds only `create_page`. Edit access also allows new notes, wiki indexes and canvases, literal replacements and appends, batched Page and Canvas edits and linked Kanban tasks. [Document helpers](documents.ts) preserve unknown spatial fields and check IDs and task anchors.
+- New files use exclusive creation. Existing files require the saved revision, and writes guard both hash and modification time. Before writing, check the session grant and ask the renderer for a clean-editor flag. Fail closed on timeout. Unsaved text never crosses this interface. History and indexes observe saves through `write-path`. Linked tasks go through `operation-stack` for undo. The shell refreshes affected editors and the tree.
+- Disabling sharing closes local connections and removes the connection file. Switching workspace, closing the window, reloading, renderer loss or quitting also disconnects clients. An already submitted disk operation can finish in its original workspace.
+
+## Dependencies
+
+access, workspace-scanner, text-index, reference-index, write-path, operation-stack, md-bridge, canvas-format, kanban-format, Zod and the official MCP TypeScript SDK. The SDK is bundled only into the stdio helper.
+
+## Budget rows owned
+
+None.
+
+## Tests
+
+`agent-support.test.ts` checks the guide, discovery, input constraints, outlines, note edits, wiki links, task anchors and spatial edits. `scripts/desktop/agents.mjs` exercises Settings, client configuration, real MCP calls, grants, revisions, draft protection, History, linked task undo and revocation against temporary folders. It also accepts a packaged Mac app path.

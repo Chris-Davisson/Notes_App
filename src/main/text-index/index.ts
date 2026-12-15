@@ -87,6 +87,7 @@ export function createTextIndex(options: TextIndexOptions) {
       if (changes.length) channel.post({ type: 'changes', changes });
     },
     search: (query: string, limit: number, verifyAll = false) => ask<SearchResult>((id) => ({ type: 'search', id, query, limit, verifyAll })),
+    searchDocuments: (query: string, limit: number) => ask<SearchResult>((id) => ({ type: 'search', id, query, limit, documentsOnly: true })),
     snippets: (query: string, paths: WsPath[]) => ask<Record<string, SearchSnippet[]>>((id) => ({ type: 'snippets', id, query, paths })),
     /** Every (term, file, count), sorted, for the drift test. */
     dump: () => ask<string[]>((id) => ({ type: 'dump', id })),

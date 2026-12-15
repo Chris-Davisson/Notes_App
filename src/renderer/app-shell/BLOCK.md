@@ -20,6 +20,8 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 
 ## Notes
 
+- The shell reports the active file path to `agent-support` and answers session-scoped checks with a clean-editor flag. Agent saves refresh the affected buffer, show a notice and refresh the tree for new files. Settings receives the current session ID.
+
 - **Append to Markdown Note** (`appendNote` in the command palette) filters the workspace file list by path. `note-actions.ts` checks for unsaved edits before and after reading, rejects Kanban frontmatter, and sends a session-bound, hash-checked write with source `rewrite` to preserve a separate History version. It refreshes the open buffer after commit. Covered by `note-actions.test.ts` and the desktop regression.
 
 - **Opening:** a tree click replaces the active pane's active tab (never a terminal tab or dirty file in Manual Save) or focuses an existing tab showing that file; a double-click or *Open in New Tab* opens a dedicated tab, undoing the first click's replace within `treeDoubleClickMs`. Dropping a tree row onto a pane opens there or splits at the edge. Tool views (History, Deleted Files, Broken References, Settings, Search) open as tabs.

@@ -6,6 +6,7 @@ import type { AppSettings, CustomTheme } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
+import { AgentSettings } from './AgentSettings';
 import { ThemeContext } from './context';
 import './theme-engine.css';
 
@@ -81,12 +82,14 @@ const isHex6 = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
  * shortcut recorder, and live self-hosting / self-rebuild controls.
  */
 export function SettingsView({
+  sessionId,
   workspaceId,
   registry,
   onOpenFile,
   onRefreshTree,
 }: {
   workspaceId: string;
+  sessionId: string;
   registry?: CommandRegistry;
   onOpenFile?(path: WsPath): void;
   onRefreshTree?(): Promise<void>;
@@ -488,6 +491,8 @@ export function SettingsView({
           <span>Update links when a file is renamed or moved, without asking</span>
         </label>
       </section>
+
+      <AgentSettings sessionId={sessionId} refresh={onRefreshTree} />
 
       {/* 5. Live Keymap & Shortcut Recorder */}
       {allCommands.length > 0 && (

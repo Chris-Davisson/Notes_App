@@ -1,7 +1,8 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FileChange } from '../../contracts/watcher';
 import type { SearchResult, SearchSnippet } from '../../contracts/text-index';
+import { agentDocument } from '../../shared/agent-path';
 import { createIgnoreMatcher, WRITE_TEMP_PREFIX } from '../../shared/ignore';
 import { decode } from '../../shared/text-codec';
 import { SearchIndex } from './engine';
@@ -22,7 +23,7 @@ export type ToWorker =
   /** Files changed on disk: re-read, removed, or (a folder appearing) walked. */
   | { type: 'changes'; changes: FileChange[] }
   | { type: 'ready' }
-  | { type: 'search'; id: number; query: string; limit: number; verifyAll?: boolean }
+  | { type: 'search'; id: number; query: string; limit: number; verifyAll?: boolean; documentsOnly?: boolean }
   | { type: 'snippets'; id: number; query: string; paths: string[] }
   | { type: 'dump'; id: number };
 
@@ -55,10 +56,10 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
 
   const abs = (path: string) => join(root, ...path.split('/'));
 
-  /** A file's searchable text from disk, or null (gone, a folder, binary, over the size limit). */
+  /** Return null for missing files, links, folders, binary or oversized files, as in the scanner. */
   async function read(path: string, locations?: SearchLocation[]): Promise<string | null> {
     try {
-      const s = await stat(abs(path));
+      const s = await lstat(abs(path));
       if (!s.isFile() || s.size > limitBytes) return null;
       const decoded = decode(new Uint8Array(await readFile(abs(path))));
       return decoded.kind === 'text' ? searchableText(path, decoded.text, locations) : null;
@@ -85,7 +86,7 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
     for (const name of names) {
       const path = folder ? `${folder}/${name}` : name;
       if (ignored(path)) continue;
-      const s = await stat(abs(path)).catch(() => null);
+      const s = await lstat(abs(path)).catch(() => null);
       if (s?.isDirectory()) await walk(path);
       else if (s?.isFile()) await reread(path);
     }
@@ -103,15 +104,16 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
     }
   }
 
-  async function search({ id, query, limit, verifyAll }: Extract<ToWorker, { type: 'search' }>): Promise<SearchResult> {
+  async function search({ id, query, limit, verifyAll, documentsOnly }: Extract<ToWorker, { type: 'search' }>): Promise<SearchResult> {
     const q = parseQuery(query);
     if (isEmptyQuery(q)) return { hits: [], total: 0, ready };
     let candidates = index.search(q);
+    if (documentsOnly) candidates = candidates.filter((c) => agentDocument(c.path));
     let partial = false;
     if (q.phrases.length) {
       const checked = [];
       for (const [i, c] of candidates.entries()) {
-        if (id < newest) return { hits: [], total: 0, ready };
+        if (!documentsOnly && id < newest) return { hits: [], total: 0, ready };
         if (!verifyAll && (i >= PHRASE_CHECKS || checked.length >= limit)) {
           partial = true;
           break;
@@ -168,8 +170,8 @@ export function createWorkerCore(post: (message: FromWorker) => void) {
         return;
       case 'search': {
         const { id } = message;
-        newest = Math.max(newest, id);
-        serial(async () => post({ type: 'search', id, result: id < newest ? { hits: [], total: 0, ready } : await search(message) }));
+        if (!message.documentsOnly) newest = Math.max(newest, id);
+        serial(async () => post({ type: 'search', id, result: !message.documentsOnly && id < newest ? { hits: [], total: 0, ready } : await search(message) }));
         return;
       }
       case 'snippets': {

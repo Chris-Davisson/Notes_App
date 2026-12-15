@@ -7,3 +7,4 @@ bench/*
 src/renderer/generated/
 *.log
 .DS_Store
+native/term-counts/target/

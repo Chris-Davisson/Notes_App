@@ -6,7 +6,7 @@
 // put all of remark into main.cjs, which every start reads and compiles.
 import { build } from 'esbuild';
 
-const LAZY_MARKDOWN = /(^|\/)(references\/rewrite|md-bridge\/links|rich-docs\/index)$/;
+const LAZY_MARKDOWN = /(^|\/)(references\/rewrite|md-bridge\/(links|parse)|rich-docs\/index)$/;
 
 const lazyMarkdown = {
   name: 'lazy-markdown',
@@ -39,7 +39,7 @@ await Promise.all([
   build({
     ...common,
     stdin: {
-      contents: "export * from './src/shared/references/rewrite';\nexport * from './src/shared/md-bridge/links';\nexport * from './src/main/rich-docs/index';\n",
+      contents: "export * from './src/shared/references/rewrite';\nexport * from './src/shared/md-bridge/links';\nexport * from './src/shared/md-bridge/parse';\nexport * from './src/main/rich-docs/index';\n",
       resolveDir: process.cwd(),
       sourcefile: 'md-entry.ts',
       loader: 'ts',
@@ -47,6 +47,8 @@ await Promise.all([
     outfile: 'dist-electron/md.cjs',
   }),
   build({ ...common, entryPoints: ['src/preload/index.ts'], outfile: 'dist-electron/preload.cjs' }),
+  // Standalone stdio entry point launched by the user's MCP client.
+  build({ ...common, entryPoints: ['src/main/agent-support/bridge.ts'], outfile: 'dist-electron/notes-mcp.cjs' }),
   // The text index's worker thread (Phase 6 decision 1).
   build({ ...common, entryPoints: ['src/main/text-index/worker.ts'], outfile: 'dist-electron/text-index-worker.cjs' }),
 ]);

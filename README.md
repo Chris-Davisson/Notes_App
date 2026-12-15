@@ -33,6 +33,39 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 - **Live Web & Data/Media studios:** Sandboxed offline `workspace-web://` preview with hot-reload for `.html`/`.css`/`.js`, plus built-in viewers/editors for PDF, images/SVG, video/audio, CSV/TSV/JSONL spreadsheets, JSON/GeoJSON, Jupyter `.ipynb`, Mermaid/Excalidraw diagrams, 3D meshes, archives/Office/EPUB, read-only SQLite, fonts, and WASM/hex.
 - **Safe co-editing with AI agents:** Mtime-checked atomic writes (`Auto-Save` or `Manual Save`), content-addressed local file history with Monaco diff & Restore, conflict-bar fatigue collapse, undoable cross-file moves with link rewriting, worker-thread full-text search, and editable context previews.
 
+## Using Codex or Claude Code in a notes folder
+
+Open **Settings → AI agents** in the workspace you want to share.
+
+1. **Create AGENTS.md** installs a short guide at the workspace root. It explains Notebook sections, Markdown, Pages, Canvas and Kanban, and includes a working Page example. Existing files are preserved. Use **Copy guide** to merge instructions yourself. If you use `CLAUDE.md`, include `@AGENTS.md` there or paste the guide. Start a new agent session in this folder.
+2. **Enable local MCP** if you want the agent to see the active document path or use Notes App search. Use **Copy Codex config** for the [Codex TOML configuration](https://developers.openai.com/codex/mcp/) or **Copy Claude Code config** for [Claude Code MCP JSON](https://code.claude.com/docs/en/mcp). Merge the server entry into your existing client configuration. Keep machine-specific paths local. The client needs `node` on PATH. Restart the client after adding the server.
+3. Choose **Agent access**. Start with **Read only** to search, inspect links and preview drafts. **Read + create Pages** also permits new Notebook Pages. **Read, create and edit** allows immediate saves to Markdown, Pages and canvases, new wiki indexes and linked Kanban tasks.
+
+The guide works with the app closed. MCP sharing starts off and ends on folder switch, window close, reload or quit. Re-enable it when you return. The same client configuration works for the same folder and app location. Other local processes under your account can use enabled access. MCP settings do not limit separate filesystem or terminal permissions.
+
+### Things to try
+
+- “Use notes_app to find the launch notes. Show me a proposed wiki index grouped by topic, cite the source files, and flag broken links. Wait for me to review it before saving.”
+- “Read the Decisions section of our meeting note. Update just the release date and add a linked review task to the To Do list on Tasks.kanban.”
+- “Inspect Roadmap.canvas. Place a file card for the launch plan beside Milestones and connect them. Keep the existing layout.”
+
+### How discovery works
+
+The client initially sees only `notes_discover`, `notes_read` and `notes_write`. Call `notes_discover({})` for the catalog, `notes_discover({"topic":"wiki"})` for the workflow or `notes_discover({"action":"preview_wiki"})` for one schema, required permission and current availability. A client can go straight to a known action. Restart clients that cached the earlier five tools and update scripts to use the new wrappers.
+
+For example, after finding `Plan.md`, preview and save an index with the same input.
+
+```text
+notes_read({"action":"outline","input":{"path":"Plan.md"}})
+notes_read({"action":"preview_wiki","input":{"path":"Index.md","title":"Project","items":[{"path":"Plan.md","section":"Launch"}]}})
+notes_write({"action":"create_wiki","input":{"path":"Index.md","title":"Project","items":[{"path":"Plan.md","section":"Launch"}]}})
+notes_read({"action":"links","input":{"path":"Index.md"}})
+```
+
+Use `draft_note` to assemble sections and source links. Review its result and pass the returned `path` and `text` to `create_note`. The app checks that the listed source files exist. The agent still needs to read them and check the claims. For an existing note or index, `edit_note` appends or replaces one unique literal passage.
+
+MCP reads saved Markdown, Pages, canvases and Kanban boards, skipping hidden paths. Use `outline` for heading ranges, card positions and edge IDs. For a section, pass its `offset`, `endOffset` and the outline’s `revision` to `read_document`. Continue long reads with `nextOffset` as the new offset and the same revision. Files over the edit limit return a read-only preview. Edits require current revisions and clean editors. New files require an existing parent folder and cannot overwrite a file. Review saved versions in History and undo a linked task in Recent Operations.
+
 ## Requirements
 
 Node 22.22.2 or later. Windows PowerShell 5.1 has no `&&`; run commands one at a time or use PowerShell 7.
@@ -52,6 +85,8 @@ Node 22.22.2 or later. Windows PowerShell 5.1 has no `&&`; run commands one at a
 | `npm run test:layout` | Check alignment, typography, keyboard access and narrow panes in an isolated Electron workspace. Set `NOTES_TEST_SCREENSHOTS` to save previews. |
 | `npm test` | Run full Vitest suite (includes `docs:check` and markdown corpus gates) |
 | `npm run docs:check` | Mechanically verify config keys, budget rows, blocks, and doc paths |
+| `npm run test:rust` | Optional [Rust pilot](FUTURE_FEATURES.md#persistent-worker-result) with Cargo. Test and build the release binary, verify term counts and benchmark one-shot and persistent modes |
+| `npm run bench:rust` | Repeat the check against the already compiled local binary |
 | `npm run bench:generate` | Generate deterministic `bench/workspace/` |
 | `npm run bench` | Build and run performance budget probes on a fresh temporary workspace and profile |
 | `npm run package:win` | Build a Windows x64 installer and ZIP in `release/windows-x64/` from macOS or Windows |

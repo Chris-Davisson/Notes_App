@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FileChange } from '../../contracts/watcher';
@@ -13,6 +13,15 @@ import { createWorkerCore, type FromWorker, type ToWorker } from './worker-core'
 const search = (index: SearchIndex, q: string) => index.search(parseQuery(q)).map((c) => c.path);
 
 describe('query', () => {
+  it('matches the shared Rust pilot fixtures', async () => {
+    // Parse JSON directly so __proto__ stays an ordinary token in the fixture.
+    const termCases = JSON.parse(await readFile(new URL('../../../native/term-counts/fixtures.json', import.meta.url), 'utf8'));
+    for (const [text, expected] of termCases) {
+      const { counts, length } = termCounts(text);
+      expect([Object.fromEntries(counts), length]).toEqual(expected);
+    }
+  });
+
   it('counts long notes token by token using the same words as queries', () => {
     const line = 'CAFÉ Café ecole 🎹 工作 abc_123 𐐀 ' + 'x'.repeat(65) + '\n';
     const { counts, length } = termCounts(line.repeat(10000));
@@ -148,6 +157,27 @@ describe('worker core', () => {
     };
     return { handle, replies, ask };
   }
+
+  it('keeps agent searches independent of UI cancellation and filters before limiting', async () => {
+    const { handle, ask } = core();
+    for (const path of ['a.md', 'alpha.js', '.hidden/alpha.md']) handle({ type: 'set', path, text: 'alpha' });
+    const query = (documentsOnly: boolean) => ask<SearchResult>((id) => ({ type: 'search', query: 'alpha', id, limit: 1, documentsOnly }));
+    for (const reverse of [false, true]) {
+      const [first, second] = await Promise.all([query(reverse), query(!reverse)]);
+      expect(reverse ? first : second).toMatchObject({ total: 1, hits: [{ path: 'a.md' }] });
+      expect((reverse ? second : first).total).toBe(3);
+    }
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps linked files out of the index after watcher changes', async () => {
+    ws = await tempWorkspace({ 'private.txt': 'confidential' });
+    await symlink(ws.abs('private.txt'), ws.abs('link.md'));
+    const { handle, ask } = core();
+    handle({ type: 'init', root: ws.root, caseInsensitive: false, textSizeLimitBytes: 1000, ignoreGlobs: [] });
+    handle({ type: 'changes', changes: [{ type: 'create', stat: { path: 'link.md', kind: 'file', size: 1, mtimeMs: 1 } }] as FileChange[] });
+    const result = await ask<SearchResult>((id) => ({ type: 'search', id, query: 'confidential', limit: 1, documentsOnly: true }));
+    expect(result.total).toBe(0);
+  });
 
   it('builds from the scan, follows changes, and checks phrases on disk', async () => {
     ws = await tempWorkspace({ 'a.md': 'alpha bravo', 'dir/b.md': 'alpha charlie', 'node_modules/x.md': 'alpha' });

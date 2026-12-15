@@ -185,7 +185,7 @@ export function createOperationStack(options: OperationStackOptions) {
   return {
     list,
 
-    addTask: (request: AddTaskRequest): Promise<AddTaskResult> =>
+    addTask: (request: AddTaskRequest, beforeWrite?: () => Promise<void>): Promise<AddTaskResult> =>
       serial(async () => {
         const { source, board, version } = request;
         if (key(source) === key(board) || (await mtimeOf(source)) === null) return { ok: false, reason: 'notFound', message: 'The source note has moved or is unavailable.' };
@@ -201,6 +201,7 @@ export function createOperationStack(options: OperationStackOptions) {
         } catch (error) {
           return { ok: false, reason: 'error', message: error instanceof Error ? error.message : 'Could not add this task.' };
         }
+        await beforeWrite?.();
         const written = await options.writePath.writeText({
           path: board, text: planned.text, bom, expectedMtimeMs: version?.mtimeMs ?? null,
           ...(version ? { expectedHash: version.hash } : {}), source: 'rewrite',

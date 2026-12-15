@@ -54,6 +54,7 @@ export interface PaneViewProps {
   onEditDocument(path: WsPath, choice: 'copy' | 'backup'): Promise<void>;
   onMakeTask(tab: Tab): void;
   workspaceId: string;
+  sessionId: string;
   workspaceLabel: string;
   zen: boolean;
   terminals: TerminalSessions;
@@ -356,6 +357,7 @@ export function PaneView(props: PaneViewProps) {
           {content?.type === 'settings' && (
             <Suspense fallback={null}>
               <SettingsView
+                sessionId={props.sessionId}
                 workspaceId={props.workspaceId}
                 registry={props.registry}
                 onOpenFile={(p) => services.open(p)}

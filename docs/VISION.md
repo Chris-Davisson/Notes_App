@@ -31,7 +31,7 @@ Notes App is a standalone application separate from **StrataCanvas** (`graph_app
 - **Multiple OS windows.** One app window. Buffers live in the renderer, so a second window would split them; revisit only by first moving buffer authority to the main process.
 - **StrataCanvas import.** Notes App does not read `.stratacanvas.project.json` or any other StrataCanvas state.
 - **Browsing live external websites.** Web content is local HTML in the workspace (or inline HTML on boards/pages). Links to external sites open in the system browser.
-- **Built-in AI chat, model hosting, or an MCP server.** Agents work directly on the plain files on disk. The app makes their work visible and safe and exports Context Bundles for them; it does not host models or run a local API/MCP daemon.
+- **Built-in AI chat, model hosting or an always-on API.** Direct file access and Context Bundles work independently. Users can opt into a local MCP connection for the active workspace session. Access starts read-only and can extend to new Pages or to editing saved notes, Pages and canvases and adding linked tasks. Clients discover action details as needed.
 
 **Design Philosophy: Building Blocks**
 
@@ -293,6 +293,7 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 | `web-sandbox` | main | `workspace-web://` handler, token map, folder/inline scope, `WEB_PAGE_CSP`/`WEB_INLINE_CSP`, unsaved-text overlays, frame guards |
 | `web-view` | renderer | Live Web View pane and board HTML cards: one sandboxed frame per mount, hot-reload on change |
 | `text-index` | main | In-memory full-text BM25 index in a worker thread, fed by `workspace-scanner`, `watcher`, and `write-path` |
+| `agent-support` | main | Workspace instructions and optional session-scoped MCP tools |
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections |
 | `search-view` | renderer | Search tab: results grouped by file with highlighted matching lines |
 | `links-panel` | renderer | Sidebar Links section: incoming links, outgoing links, and board edges |
