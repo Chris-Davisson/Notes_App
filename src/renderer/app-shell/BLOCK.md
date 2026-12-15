@@ -20,6 +20,8 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 
 ## Notes
 
+- **Append to Markdown Note** (`appendNote` in the command palette) filters the workspace file list by path. `note-actions.ts` checks for unsaved edits before and after reading, rejects Kanban frontmatter, and sends a session-bound, hash-checked write with source `rewrite` to preserve a separate History version. It refreshes the open buffer after commit. Covered by `note-actions.test.ts` and the desktop regression.
+
 - **Opening:** a tree click replaces the active pane's active tab (never a terminal tab or dirty file in Manual Save) or focuses an existing tab showing that file; a double-click or *Open in New Tab* opens a dedicated tab, undoing the first click's replace within `treeDoubleClickMs`. Dropping a tree row onto a pane opens there or splits at the edge. Tool views (History, Deleted Files, Broken References, Settings, Search) open as tabs.
 - **Buffers:** `tab-holds.ts` holds a tab's buffer (`buffer-store` `hold`) from first activation until close or rename for views that read text (`needsBuffer`). An entered board card holds its own buffer (`CardEditor.tsx`: Markdown editor for notes and `.txt`, Monaco for code; `TextCardEditor` for inline text cards). Buffers close after flushing saves when the last hold releases. Deleted files close clean tabs immediately (conflicted buffers wait for Accept Disk); renames retarget tabs (`afterMove`).
 - `recovery.tsx` coordinates switch, close, reload and quit. A failed flush keeps the workspace open. Recovery paths are scoped to the original workspace. Review draft selects the latest unsaved version in History. A failed write offers Retry and Save a copy.

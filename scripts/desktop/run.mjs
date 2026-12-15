@@ -114,6 +114,23 @@ async function regression(app) {
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.type('Next');
     await eventually(async () => assert.equal(await disk('Quick capture.md'), 'Hello world\n1. Parent\n   1. Child\n2. Next'));
+    const beforeAppend = await disk('Quick capture.md');
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+p' : 'Control+Shift+p');
+    await by('palette-commands').locator('input').fill('Append to Markdown Note');
+    await by('palette-commands').getByRole('option').first().click();
+    const appendDialog = page.getByRole('dialog', { name: 'Append to Markdown note' });
+    await appendDialog.getByRole('searchbox').fill('quick capt');
+    await appendDialog.locator('textarea').fill('Buy milk');
+    await appendDialog.getByRole('button', { name: 'Append' }).click();
+    await appendDialog.waitFor({ state: 'hidden' });
+    assert.equal(await disk('Quick capture.md'), beforeAppend + '\nBuy milk');
+    await page.locator('.cm-content').getByText('Buy milk').first().waitFor();
+    const previous = await page.evaluate(async () => {
+      const entries = await window.notesApi.invoke('history:list', 'Quick capture.md');
+      return window.notesApi.invoke('history:readBlob', entries[1].hash);
+    });
+    assert.equal(previous, beforeAppend);
+    console.log('OK  Append to an open Markdown note and retain the prior version');
     await page.locator('.file-tree__row[data-path="Agenda.md"]').click({ button: 'right' });
     await page.getByRole('menuitem', { name: 'Open in Terminal' }).waitFor();
     await page.getByRole('menuitem', { name: 'New', exact: true }).click();

@@ -1,5 +1,7 @@
 import { createDropHandler } from './drops';
 import { fileKindOf } from '../../shared/file-kind';
+import { AppendNotePrompt } from './AppendNotePrompt';
+import { appendToNote } from './note-actions';
 import { NewFilePrompt } from './NewFilePrompt';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { WorkspaceInfo } from '../../contracts/access';
@@ -147,6 +149,7 @@ export function AppShell() {
 }
 
 function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { exit: ReturnType<typeof useWorkspaceExit>; workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
+  const [appendFiles, setAppendFiles] = useState<WsPath[] | null>(null);
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
   const [unsavedPrompt, setUnsavedPrompt] = useState<{ path: WsPath; command: LayoutCommand } | null>(null);
   const [bundlePrompt, setBundlePrompt] = useState<{ label: string; build(exclude: WsPath[], includeNeighbours?: boolean): Promise<Bundle> } | null>(null);
@@ -901,6 +904,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       },
       { id: 'capture', title: notebookMode ? 'Quick Capture Page' : 'Quick Capture Note', run: () => void createDocument(parentDir, notebookMode ? 'page' : 'md') },
       { id: 'newFile', title: 'New File', run: () => void createDocument(parentDir, 'file') },
+      { id: 'appendNote', title: 'Append to Markdown Note', run: () => setAppendFiles(tree.files()) },
       { id: 'newNote', title: 'New Markdown Note', run: () => void createDocument(parentDir, 'md') },
       { id: 'newPage', title: 'New Notebook Page', run: () => void newPage(parentDir) },
       { id: 'newBoard', title: 'New Canvas Board', run: () => void newBoard(parentDir) },
@@ -1098,6 +1102,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             <button type="button" className="app-shell__link" onClick={exit.dismiss}>Dismiss</button>
           </div>
         )}
+        {appendFiles && <AppendNotePrompt files={appendFiles} close={() => setAppendFiles(null)}
+          append={async (path, text) => {
+            const refreshed = await appendToNote(api, buffers, workspace.sessionId, path, text);
+            setAppendFiles(null);
+            setNotice(refreshed ? `Appended to ${path}` : `Saved. Reopen ${path} to see the change.`);
+          }}
+        />}
         {naming && <NewFilePrompt {...naming} exists={(path) => tree.has(path)} close={() => setNaming(null)}
           create={async (path) => {
             const initial = /\.(page|canvas)$/i.test(path) ? EMPTY_BOARD : /\.kanban$/i.test(path) ? EMPTY_KANBAN : '';
