@@ -1138,9 +1138,17 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             const result = await api.invoke('fs:createFile', path, initial);
             if (!result.ok) throw new Error(result.reason === 'conflict' ? 'That file already exists.' : result.message ?? result.reason);
             setNaming(null);
+            // The missing-file effect closes clean tabs absent from the tree.
+            // Wait for the listing before opening the newly saved document.
+            try {
+              await tree.refresh();
+            } catch {
+              setNotice(`Created ${path}. Could not refresh the file list.`);
+              return;
+            }
+            tree.reveal(path);
             if (naming.article) openForEditing(path);
             openInPlace(path);
-            void tree.refresh().then(() => tree.reveal(path)).catch((error: unknown) => setNotice(String(error)));
           }}
         />}
         <RecoveryNotices

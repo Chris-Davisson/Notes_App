@@ -15,6 +15,7 @@ if (process.env.NOTES_TEST_FAILURES === '1') {
   const { ipcMain } = require('electron');
   const handle = ipcMain.handle.bind(ipcMain);
   let holdListing = false;
+  let slowCreateListing = false;
   ipcMain.handle = (channel, listener) => {
     if (channel === 'ops:move') return handle(channel, async (event, ...args) => {
       const result = await listener(event, ...args);
@@ -24,7 +25,17 @@ if (process.env.NOTES_TEST_FAILURES === '1') {
       }
       return result;
     });
+    if (channel === 'fs:createFile') return handle(channel, async (event, ...args) => {
+      const result = await listener(event, ...args);
+      if (result.ok && args[0] === 'Plain.txt') slowCreateListing = true;
+      return result;
+    });
     if (channel === 'scanner:getEntries') return handle(channel, async (event, ...args) => {
+      // Exercise the missing-file effect before the new file reaches the tree.
+      if (slowCreateListing) {
+        slowCreateListing = false;
+        await new Promise((resolve) => setTimeout(resolve, 400));
+      }
       if (holdListing) {
         holdListing = false;
         await new Promise((resolve) => app.once('test:deliver-listing', resolve));
