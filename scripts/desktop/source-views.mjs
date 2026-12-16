@@ -20,6 +20,8 @@ try {
   for (const name of ['Switch.md', 'Default.md']) await writeFile(join(workspace, name), sample);
   const html = '<body>\r\n  <p>Windows</p>\r\n</body>\r\n';
   for (const name of ['Preview.html', 'Source.htm']) await writeFile(join(workspace, name), html);
+  const note = '---\r\nstatus: draft\r\ntags: [one, two]\r\n---\r\nBody';
+  await writeFile(join(workspace, 'Properties.md'), note);
   app = await electron.launch({
     executablePath,
     args: [executablePath ? '--user-data-dir=' + profile : 'scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -94,7 +96,37 @@ try {
     }
     console.log('OK  Update check offers the matching direct browser download');
   }
+  await open('Properties.md');
+  const remove = page.locator('.md-props__remove[aria-label="Remove status"]');
+  await page.locator('.md-props__row').filter({ has: remove }).hover();
+  await remove.click();
+  await remove.waitFor({ state: 'detached' });
   await open('Switch.md');
+  await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
+  await saved('Properties.md', note.replace('status: draft\r\n', ''));
+  await open('Properties.md');
+  await page.locator('[aria-label="Remove tags"]').waitFor({ state: 'attached' });
+  assert.ok(await by('pane-undo').isEnabled(), 'Undo should survive a tree switch');
+  await page.keyboard.press(modifier + '+z');
+  await remove.waitFor({ state: 'attached' });
+  await saved('Properties.md', note);
+  await open('Switch.md');
+  await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
+  await open('Properties.md');
+  await remove.waitFor({ state: 'attached' });
+  await by('pane-redo').click();
+  await remove.waitFor({ state: 'detached' });
+  await saved('Properties.md', note.replace('status: draft\r\n', ''));
+  await open('Switch.md');
+  await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
+  assert.ok(await by('pane-undo').isDisabled(), 'History belongs to the file that was edited');
+  await writeFile(join(workspace, 'Properties.md'), 'Changed outside the editor');
+  await open('Properties.md');
+  await by('pane-ready').filter({ hasText: 'Changed outside the editor' }).waitFor();
+  assert.ok(await by('pane-undo').isDisabled(), 'Stale history must not undo external changes');
+  await open('Switch.md');
+  await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
+  console.log('OK  Property deletion, keyboard undo and toolbar redo survive file switches');
   console.log('OK  Half-screen and narrow windows retain editor space and sidebar access');
   await switchView('code');
   const lines = by('code-view').locator('.view-line');

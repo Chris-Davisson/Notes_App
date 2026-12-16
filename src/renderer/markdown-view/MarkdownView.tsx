@@ -18,6 +18,12 @@ const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ defau
 /** Per tab: caret and scroll, restored when the tab is shown again. Dropped with the window. */
 const places = new Map<string, { anchor: number; head: number; scrollTop: number }>();
 
+// Tree clicks can replace the tab entirely. Keep recent edits by file, scoped
+// to this workspace session, without retaining editor DOM or writing to disk.
+type HistoryEntry = { text: string; history: unknown };
+const histories = new WeakMap<ViewServices['buffers'], Map<WsPath, HistoryEntry>>();
+const recentLimit = 20;
+
 export interface MarkdownViewProps {
   path: WsPath;
   services: ViewServices;
@@ -58,7 +64,15 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     const formatListeners = new Set<() => void>();
     let adapter: FormatAdapter | null = null;
     let releaseFormat: (() => void) | null = null;
+    const recent = histories.get(buffers) ?? new Map<WsPath, HistoryEntry>();
+    const remember = !card && !!viewKey;
+    const previous = remember ? recent.get(path) : undefined;
+    if (remember) {
+      histories.set(buffers, recent);
+      recent.delete(path);
+    }
     const surface = new MarkdownSurface({
+      previousHistory: previous?.text === buffer.text ? previous.history : undefined,
       parent: host.current,
       text: buffer.text,
       eol: buffer.eol,
@@ -115,6 +129,11 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     onReady?.();
     return () => {
       if (viewKey) places.set(viewKey, surface.place());
+      if (remember && (surface.canUndo() || surface.canRedo())) {
+        recent.delete(path);
+        recent.set(path, { text: surface.text(), history: surface.historySnapshot() });
+        if (recent.size > recentLimit) recent.delete(recent.keys().next().value!);
+      }
       releaseUndoRedo();
       unsubscribe();
       releaseFormat?.();

@@ -6,7 +6,7 @@ import { tablePreference } from './table-tidy';
 import { vimPreference } from '../view-renderers/vim';
 import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
@@ -34,6 +34,7 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
+  previousHistory?: unknown;
   engine?: ThemeEngine | null;
   writing?: ThemeEngine | null;
   readOnly: boolean;
@@ -53,6 +54,9 @@ export const focusedSurface = () => (last && !last.destroyed ? last : null);
 const markFocused = (surface: MarkdownSurface | null) => {
   last = surface;
 };
+
+// Capture only the immutable history value, never a previous editor or its listeners.
+const restoreHistory = (value: unknown) => historyField.init(() => value);
 
 export class MarkdownSurface {
   readonly view: EditorView;
@@ -80,6 +84,7 @@ export class MarkdownSurface {
       vim.extension,
       tables.extension,
       history(),
+      ...(opts.previousHistory ? [restoreHistory(opts.previousHistory)] : []),
       drawSelection(),
       EditorView.lineWrapping,
       indentUnit.of('  '),
@@ -154,6 +159,7 @@ export class MarkdownSurface {
     const fm = opts.kind === 'md' ? frontmatterEnd(state.doc) : -1;
     const start = fm >= 0 ? Math.min(state.doc.length, fm + 1) : 0;
     this.view = new EditorView({ parent: opts.parent, state: start ? state.update({ selection: EditorSelection.cursor(start) }).state : state });
+    if (opts.previousHistory) this.view.dispatch({ annotations: isolateHistory.of('before') });
     this.stopVim = vim.watch(this.view);
     this.stopTables = tables.watch(this.view);
     // A file that appears or goes changes how links show.
@@ -206,6 +212,10 @@ export class MarkdownSurface {
   /** Runs a command on this editor (the palette's). */
   run(command: (target: EditorView) => boolean): boolean {
     return command(this.view);
+  }
+
+  historySnapshot(): unknown {
+    return this.view.state.field(historyField);
   }
 
   canUndo(): boolean {
