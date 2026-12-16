@@ -332,8 +332,8 @@ export function PaneView(props: PaneViewProps) {
           key={JSON.stringify([tab?.id, path, view])}
           label={path && view ? viewLabelFor(path, view) + ' view' : 'this tab'}
           alternate={path && alternate ? { label: viewLabelFor(path, alternate), open: () => switchView(alternate) } : undefined}
-          fallback={tab && path && view === 'code' && viewRuleFor(path).default === 'code' && buffer && buffer.readOnlyReason !== 'binary' ? (
-            <Suspense fallback={null}>
+          fallback={tab && path && view === 'code' && (viewRuleFor(path).default === 'code' || fileKindOf(path) === 'note') && buffer && buffer.readOnlyReason !== 'binary' ? (
+            <Suspense fallback={<div role="status">Opening text editor…</div>}>
               <SourceFallback path={path} viewKey={tab.id} buffers={buffers} autoFocus={props.focusTab === tab.id} />
             </Suspense>
           ) : undefined}

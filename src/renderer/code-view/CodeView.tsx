@@ -2,9 +2,10 @@ import { initVimMode, type VimAdapterInstance } from 'monaco-vim';
 import { ThemeContext } from '../theme-engine/context';
 import { writingStatus } from '../view-renderers/writing-status';
 import { countWords } from '../view-renderers/count-words';
-import { useContext, useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { CodeViewProps } from '../../contracts/views';
+import { fileKindOf } from '../../shared/file-kind';
 import { languageFor, monaco, editorOptions } from './monaco';
 import { onReveal } from '../view-renderers/reveal';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
@@ -22,6 +23,8 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
   const vimStatus = useRef<HTMLDivElement>(null);
   const footer = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
+
+  const [paintFailed, setPaintFailed] = useState(false);
 
   useEffect(() => {
     const buffer = buffers.get(path);
@@ -169,9 +172,25 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     render(true);
     const cursor = status && editor.onDidChangeCursorSelection(() => render(false));
     const content = status && model.onDidChangeContent(() => render(true));
+    // A pane can be hidden while switching views. Check only the first
+    // visible layout, then let the pane boundary recover a silent blank mount.
+    const element = host.current;
+    const observer = viewKey && fileKindOf(path) === 'note' ? new ResizeObserver(() => {
+      if (!element.clientWidth || !element.clientHeight) return;
+      observer?.disconnect();
+      try {
+        editor.layout();
+        editor.render(true);
+        if (!element.querySelector('.view-line')?.getClientRects().length) setPaintFailed(true);
+      } catch {
+        setPaintFailed(true);
+      }
+    }) : undefined;
+    observer?.observe(element);
     onReady?.();
     return () => {
       formatter.cancel();
+      observer?.disconnect();
       stopVim?.();
       vim?.dispose();
       cursor?.dispose();
@@ -188,6 +207,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     };
   }, [path, buffers, onReady, autoFocus, viewKey, engine]);
 
+  if (paintFailed) throw new Error('Markdown Text editor did not render a line');
   return (
     <div className="code-writing">
       <div ref={host} className="code-view" data-testid="code-view" />

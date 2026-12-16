@@ -25,8 +25,9 @@ export class ViewBoundary extends Component<Props, { failed: boolean; reloadFail
 
   render() {
     if (!this.state.failed) return this.props.children;
-    if (this.props.fallback) return this.props.fallback;
-    const { label, alternate } = this.props;
+    const { label, alternate, fallback } = this.props;
+    // If the backup editor also fails, retain the navigation and reload controls.
+    if (fallback) return <ViewBoundary label={label} alternate={alternate}>{fallback}</ViewBoundary>;
     return (
       <section className="view-failure" role="alert" data-testid="view-failure">
         <h2>Couldn’t open {label}</h2>
