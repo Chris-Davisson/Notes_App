@@ -76,9 +76,17 @@ body {
   --ui-header: calc(max(var(--size-header-height), var(--ui-control) + var(--space-4)) + var(--space-2));
 }
 
-/* Keep the two sidebar action rows aligned with the pane and formatting bars. */
+/* Each visible sidebar action row matches one pane toolbar. */
 :root[data-header-size] .workspace-actions {
-  padding-block: calc(var(--ui-header) - var(--ui-control) - var(--space-1));
+  min-height: var(--ui-header);
+  padding-block: 0;
+  align-items: center;
+}
+
+:root[data-header-size] .workspace-actions:has(.workspace-modes) {
+  min-height: calc(2 * var(--ui-header));
+  grid-template-rows: repeat(2, 1fr);
+  row-gap: 0;
 }
 
 :root[data-header-size="compact"] :is(.app-shell__header, .format-bar) {

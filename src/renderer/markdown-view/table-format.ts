@@ -31,7 +31,6 @@ export function splitCells(line: string): { indent: string; cells: string[] } {
   const indent = /^[ \t]*/.exec(line)![0];
   let body = line.slice(indent.length).replace(/\s+$/, '');
   if (body.startsWith('|')) body = body.slice(1);
-  if (body.endsWith('|') && !body.endsWith('\\|')) body = body.slice(0, -1);
   const cells: string[] = [];
   let cur = '';
   for (let i = 0; i < body.length; i++) {
@@ -39,6 +38,7 @@ export function splitCells(line: string): { indent: string; cells: string[] } {
     if (ch === '\\' && i + 1 < body.length) {
       cur += ch + body[++i]!;
     } else if (ch === '|') {
+      if (i === body.length - 1) break;
       cells.push(cur.trim());
       cur = '';
     } else cur += ch;

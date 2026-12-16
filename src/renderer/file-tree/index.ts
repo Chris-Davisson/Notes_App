@@ -234,7 +234,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
 /** Saved manual order, keeping only folder → list-of-names entries. */
 function readOrder(value: unknown): ManualOrder {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
-  const out: ManualOrder = {};
+  const out: ManualOrder = Object.create(null);
   for (const [dir, names] of Object.entries(value as Record<string, unknown>)) {
     if (Array.isArray(names)) out[dir] = names.filter((n): n is string => typeof n === 'string');
   }

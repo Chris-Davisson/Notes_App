@@ -1,3 +1,5 @@
+import { splitInline, unquote, withoutComment } from '../../shared/frontmatter';
+
 /**
  * Block: markdown-view. The note's properties (YAML frontmatter) as a list of
  * fields the Properties form edits. Works on the lines between the `---`
@@ -32,15 +34,6 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATETIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?$/;
 const NUMBER = /^-?(?:\d+\.?\d*|\.\d+)$/;
 
-export function unquote(raw: string): string {
-  const s = raw.trim();
-  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {
-    return s.slice(1, -1).replace(/\\(["\\/nt])/g, (_m, c: string) => (c === 'n' ? '\n' : c === 't' ? '\t' : c));
-  }
-  if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) return s.slice(1, -1).replace(/''/g, "'");
-  return s;
-}
-
 const isQuoted = (s: string) => s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")));
 
 /** A scalar written so YAML reads it back as this text (`inline`: inside `[a, b]`, where commas and brackets count). */
@@ -55,35 +48,12 @@ export function quote(value: string, inline = false): string {
     !NUMBER.test(value) &&
     !DATE.test(value) &&
     !DATETIME.test(value);
-  return plain ? value : `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+  return plain ? value : JSON.stringify(value);
 }
 
 /** A key written so YAML reads it back. */
 export function quoteKey(key: string): string {
   return /^[^\s#:"'\-[\]{},&*!|>%@`?][^:#]*$/.test(key) && !/\s$/.test(key) ? key : `"${key.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-}
-
-/** Items of an inline `[a, "b, c"]` list. */
-export function splitInline(inner: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let q: string | null = null;
-  for (let i = 0; i < inner.length; i++) {
-    const c = inner[i]!;
-    if (q) {
-      cur += c;
-      if (c === '\\' && q === '"' && i + 1 < inner.length) cur += inner[++i]!;
-      else if (c === q) q = null;
-    } else if (c === '"' || c === "'") {
-      q = c;
-      cur += c;
-    } else if (c === ',') {
-      out.push(cur);
-      cur = '';
-    } else cur += c;
-  }
-  out.push(cur);
-  return out.map((s) => unquote(s)).filter((s, i, all) => s !== '' || i < all.length - 1);
 }
 
 function scalarKind(raw: string): PropKind {
@@ -106,18 +76,25 @@ export function parseProps(lines: readonly string[]): Prop[] {
     }
     const key = unquote(m[1]!);
     const raw = (m[2] ?? '').trim();
-    const rest = isQuoted(raw) ? raw : raw.replace(/(?:^|[ \t]+)#.*$/, '');
+    const rest = withoutComment(raw);
     let end = i + 1;
     // Continuation: indented lines and `- item` lines (YAML allows them at column 0 under a key).
-    while (end < lines.length && (/^[ \t]+\S/.test(lines[end]!) || ITEM.test(lines[end]!))) end++;
+    // Blank lines and comments can occur inside a list or block scalar. Keep
+    // those values source-only, without consuming trailing unrelated comments.
+    for (let j = end; j < lines.length; j++) {
+      const line = lines[j]!;
+      if (/^\s*(#|$)/.test(line)) continue;
+      if (!/^[ \t]+\S/.test(line) && !ITEM.test(line)) break;
+      end = j + 1;
+    }
     const cont = lines.slice(i + 1, end);
     let prop: Prop;
     if (cont.length > 0) {
       const items = cont.map((l) => ITEM.exec(l));
-      prop = rest === '' && items.every((x) => x !== null && !/^[|>]/.test(x[1] ?? '') && !/^\S+:\s/.test(x[1] ?? ''))
+      prop = rest === '' && items.every((x) => x !== null && withoutComment(x[1] ?? '') === (x[1] ?? '') && !/^[|>]/.test(x[1] ?? '') && !/^\S+:\s/.test(x[1] ?? ''))
         ? { key, kind: 'list', value: '', items: items.map((x) => unquote(x![1] ?? '')), start: i, end }
         : { key, kind: 'complex', value: [rest, ...cont.map((l) => l.trim())].filter(Boolean).join(' '), items: [], start: i, end };
-    } else if (rest.startsWith('[') && rest.endsWith(']')) {
+    } else if (rest.startsWith('[') && rest.endsWith(']') && !rest.startsWith('[[')) {
       prop = { key, kind: 'list', value: '', items: splitInline(rest.slice(1, -1)), start: i, end };
     } else if (/^[|>{&*!]/.test(rest)) {
       prop = { key, kind: 'complex', value: rest, items: [], start: i, end };
@@ -146,27 +123,26 @@ function keyText(lines: readonly string[], prop: Prop): string {
 
 /** The value as it was written, when it still says `value` (keeps the author's quoting). */
 function writtenScalar(lines: readonly string[], prop: Prop, value: string, kind: PropKind): string {
-  const old = (KEY_LINE.exec(lines[prop.start]!)?.[2] ?? '').trim();
+  const old = withoutComment(KEY_LINE.exec(lines[prop.start]!)?.[2] ?? '');
   if (prop.end === prop.start + 1 && unquote(old) === value && old !== '' && (isQuoted(old) || kind !== 'text' || scalarKind(old) === 'text')) return old;
+  if (kind === 'number' && value && !NUMBER.test(value)) return quote(value);
   if (kind === 'text') return value === '' ? '' : quote(value);
   return value;
 }
 
 function render(lines: readonly string[], prop: Prop, next: { key: string; kind: PropKind; value: string; items: string[] }): string[] {
   const key = next.key === prop.key ? keyText(lines, prop) : quoteKey(next.key);
-  if (next.kind === 'complex') {
-    // Only the key can change; the value lines stay as written.
-    const head = lines[prop.start]!.replace(KEY_LINE.exec(lines[prop.start]!)?.[1] ?? '', key);
-    return [head, ...lines.slice(prop.start + 1, prop.end)];
-  }
+  const raw = KEY_LINE.exec(lines[prop.start]!)?.[2] ?? '';
+  const comment = raw.slice(withoutComment(raw).length);
+  const suffix = comment.startsWith('#') ? ' ' + comment : comment;
   if (next.kind === 'list') {
     const { inline, indent } = prop.kind === 'list' ? listStyle(lines, prop) : { inline: false, indent: '  ' };
-    if (!next.items.length) return [`${key}: []`];
-    if (inline) return [`${key}: [${next.items.map((it) => quote(it, true)).join(', ')}]`];
-    return [`${key}:`, ...next.items.map((it) => `${indent}- ${quote(it)}`)];
+    if (!next.items.length) return [`${key}: []${suffix}`];
+    if (inline) return [`${key}: [${next.items.map((it) => quote(it, true)).join(', ')}]${suffix}`];
+    return [`${key}:${suffix}`, ...next.items.map((it) => `${indent}- ${quote(it)}`)];
   }
   const v = writtenScalar(lines, prop, next.value, next.kind);
-  return [v === '' ? `${key}:` : `${key}: ${v}`];
+  return [`${key}:${v ? ' ' + v : ''}${suffix}`];
 }
 
 function replace(lines: readonly string[], prop: Prop, out: string[]): string[] {
@@ -182,7 +158,8 @@ export function setItems(lines: readonly string[], prop: Prop, items: string[]):
 }
 
 export function renameProp(lines: readonly string[], prop: Prop, key: string): string[] {
-  return replace(lines, prop, render(lines, prop, { ...prop, key }));
+  const head = lines[prop.start]!;
+  return replace(lines, prop, [quoteKey(key) + head.slice(keyText(lines, prop).length), ...lines.slice(prop.start + 1, prop.end)]);
 }
 
 export function removeProp(lines: readonly string[], prop: Prop): string[] {

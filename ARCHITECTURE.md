@@ -24,7 +24,7 @@ Every open file is rendered from `(filePath, viewMode)` over one shared `FileBuf
 
 | Extension / Kind | Default View | Switchable Views | Notes |
 | :--- | :--- | :--- | :--- |
-| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `article` (Article), `code` (Text) | CodeMirror live preview over raw file text; no Rich view. `.md` files with `layout: article` frontmatter auto-open in `article`, a read-only wiki page (`ArticleView`, `src/shared/article`). `.md` files with Obsidian `kanban-plugin:` YAML frontmatter auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
+| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `article` (Article), `code` (Text) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, a read-only wiki page (`ArticleView`, `src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
 | `.txt` | `code` (Text) | — | Monaco plain-text editor only (no Markdown or Rich views offered) |
 | `.docx` | `rich` (Rich) | `markdown`, `media` | Read/written as Markdown via `src/main/rich-docs`; `media` shows Office preview |
 | `.rtf` | `rich` (Rich) | `markdown` | Read/written as Markdown via `src/main/rich-docs` |

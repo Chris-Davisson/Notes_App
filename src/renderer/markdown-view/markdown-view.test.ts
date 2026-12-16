@@ -1,12 +1,13 @@
 import { insertNewlineContinueMarkup } from '@codemirror/lang-markdown';
 import { ensureSyntaxTree } from '@codemirror/language';
-import { EditorSelection, EditorState, type StateCommand } from '@codemirror/state';
-import { describe, expect, it } from 'vitest';
+import { EditorSelection, EditorState, type StateCommand, type TransactionSpec } from '@codemirror/state';
+import { describe, expect, it, vi } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
 import { changeListDepth, insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
 import { markdownFormat } from './format';
 import type { EditorView } from '@codemirror/view';
 import { frontmatterSpecs, type PreviewLinks, type PreviewSpec, previewSpecs } from './preview';
+import { addPropertyCommand } from './properties-widget';
 import { textDiff } from './reload';
 import { frontmatterEnd, markdownSyntax } from './syntax';
 import { addColumn, addRow, deleteColumn, deleteRow, insertTable, moveCell, tableAt } from './tables';
@@ -151,6 +152,18 @@ describe('live preview', () => {
     expect(classesAt(state, 5)).toContain('md-table--delimiter');
   });
 
+  it('adds properties as separate lines in CRLF notes', () => {
+    let state = EditorState.create({ doc: 'Body', extensions: [EditorState.lineSeparator.of('\r\n')] });
+    vi.stubGlobal('requestAnimationFrame', vi.fn());
+    try {
+      addPropertyCommand({ state, dispatch: (spec: TransactionSpec) => { state = state.update(spec).state; } } as unknown as EditorView);
+      expect(state.sliceDoc()).toBe('---\r\n---\r\nBody');
+      expect(frontmatterEnd(state.doc)).toBe(7);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('folds frontmatter into a strip until the caret enters it, and never previews inside it', () => {
     const state = stateOf('---\ntitle: x\n---\n# Head|');
     expect(frontmatterSpecs(state, true)).toEqual([{ type: 'frontmatter', from: 0, to: 16, lines: 3, source: expect.any(String), readOnly: false }]);
@@ -242,6 +255,11 @@ describe('tables', () => {
   it('writes the file’s own line breaks', () => {
     const state = EditorState.create({ doc: T.replace(/\n/g, '\r\n'), selection: EditorSelection.cursor(T.indexOf('a')), extensions: [markdownSyntax(), EditorState.lineSeparator.of('\r\n')] });
     const next = exec(state, addRow(true));
+    expect(exec(next, deleteRow).sliceDoc()).toEqual(state.sliceDoc());
+    const intro = EditorState.create({ doc: 'intro', extensions: [EditorState.lineSeparator.of('\r\n')] });
+    const inserted = exec(intro, insertTable);
+    expect(inserted.sliceDoc(inserted.selection.main.from, inserted.selection.main.to)).toBe('Column 1');
+    expect(exec(intro, insertRule).sliceDoc()).toBe('intro\r\n\r\n---\r\n');
     expect(next.sliceDoc()).toBe('| h1 | h2 |\r\n| --- | --- |\r\n| a | b |\r\n|    |    |\r\n| c | d |');
   });
 });

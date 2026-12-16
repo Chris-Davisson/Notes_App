@@ -1,6 +1,6 @@
 import { syntaxTree } from '@codemirror/language';
 import { ChangeSet, type ChangeSpec, EditorState, type Text } from '@codemirror/state';
-import { EditorView, ViewPlugin } from '@codemirror/view';
+import { EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import { behavior } from '../../shared/config';
 import { frontmatterEnd } from './syntax';
 
@@ -80,6 +80,11 @@ class ImageDrag {
 
   constructor(private readonly view: EditorView) {}
 
+  update(update: ViewUpdate) {
+    // Reloads and edits invalidate both the source and the drop coordinates.
+    if (this.press && (update.docChanged || update.state.readOnly || !update.state.facet(EditorView.editable))) this.finish();
+  }
+
   down(event: MouseEvent): boolean {
     const img = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('.md-image') : null;
     if (!img || event.button !== 0 || event.detail > 1 || !this.view.state.facet(EditorView.editable) || this.view.state.readOnly) return false;
@@ -142,7 +147,7 @@ class ImageDrag {
       marker.style.top = `${view.documentTop + edge - host.top}px`;
       marker.style.height = '';
     } else {
-      const at = view.coordsAtPos(pos);
+      const at = pos > frontmatterEnd(doc) ? view.coordsAtPos(pos) : null;
       this.drop = moveInline(doc, press.span, pos) && at ? { kind: 'inline', pos } : null;
       marker.className = 'md-image-drop md-image-drop--caret';
       if (at) {

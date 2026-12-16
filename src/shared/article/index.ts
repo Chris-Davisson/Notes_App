@@ -1,3 +1,5 @@
+import { splitInline, unquote, withoutComment } from '../frontmatter';
+
 /**
  * Wiki-style articles over plain Markdown notes. A note opts in with
  * `layout: article` in its YAML frontmatter; the file stays ordinary
@@ -23,73 +25,46 @@ const FENCE = /^---[ \t]*$/;
 /** The leading `---` block's properties. Nested maps and multi-line scalars are skipped. */
 export function readFrontmatter(text: string): Frontmatter {
   const start = text.startsWith('﻿') ? 1 : 0;
-  const lines: { text: string; end: number }[] = [];
+  const lines: string[] = [];
   const re = /([^\r\n]*)(\r\n|\n|\r|$)/g;
   re.lastIndex = start;
-  for (let m = re.exec(text); m && m.index < text.length; m = re.exec(text)) {
-    lines.push({ text: m[1]!, end: m.index + m[0].length });
-    if (!m[2]) break;
+  const opening = re.exec(text);
+  if (!opening?.[2] || !FENCE.test(opening[1]!)) return { properties: [], end: 0 };
+  let end = 0;
+  while (re.lastIndex < text.length) {
+    const line = re.exec(text)![1]!;
+    if (FENCE.test(line)) {
+      end = re.lastIndex;
+      break;
+    }
+    lines.push(line);
   }
-  if (!lines.length || !FENCE.test(lines[0]!.text)) return { properties: [], end: 0 };
-  const close = lines.findIndex((l, i) => i > 0 && FENCE.test(l.text));
-  if (close < 0) return { properties: [], end: 0 };
+  if (!end) return { properties: [], end: 0 };
 
   const properties: ArticleProperty[] = [];
   let open: ArticleProperty | null = null;
-  for (const { text: line } of lines.slice(1, close)) {
-    const item = /^\s+-\s+(.*)$|^-\s+(.*)$/.exec(line);
+  for (const line of lines) {
+    if (/^\s*(#|$)/.test(line)) continue;
+    const item = /^\s*-\s+(.*)$/.exec(line);
     if (item && open) {
-      const v = unquote((item[1] ?? item[2] ?? '').trim());
+      const v = unquote(withoutComment(item[1]!));
       if (Array.isArray(open.value)) open.value.push(v);
       else open.value = [v];
       continue;
     }
-    const pair = /^([A-Za-z_][\w .-]*?)\s*:(?:\s+(.*))?$/.exec(line);
-    if (!pair) {
-      if (!/^\s/.test(line)) open = null;
-      continue;
-    }
-    const raw = (pair[2] ?? '').trim();
-    const prop: ArticleProperty = { key: pair[1]!, value: parseValue(raw) };
+    open = null;
+    const pair = /^([\p{L}\p{N}_][\p{L}\p{N}_ .-]*?)\s*:(?:\s+(.*))?$/u.exec(line);
+    if (!pair) continue;
+    const raw = withoutComment(pair[2] ?? '');
+    if (/^[|>{]/.test(raw)) continue;
+    const value = raw.startsWith('[') && raw.endsWith(']') && !raw.startsWith('[[')
+      ? splitInline(raw.slice(1, -1)).filter(Boolean)
+      : unquote(raw);
+    const prop = { key: pair[1]!, value };
     properties.push(prop);
-    // Only an empty value can continue as a `- item` block list.
-    open = raw ? null : prop;
+    if (!raw) open = prop;
   }
-  return { properties: properties.filter((p) => (Array.isArray(p.value) ? p.value.length > 0 : p.value !== '')), end: lines[close]!.end };
-}
-
-function parseValue(raw: string): string | string[] {
-  if (raw.startsWith('[') && raw.endsWith(']') && !raw.startsWith('[[')) {
-    return splitInline(raw.slice(1, -1)).map((v) => unquote(v.trim())).filter(Boolean);
-  }
-  return unquote(raw.replace(/\s+#.*$/, ''));
-}
-
-/** Splits an inline list on commas outside quotes and `[[…]]`. */
-function splitInline(body: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let quote = '';
-  let depth = 0;
-  for (const ch of body) {
-    if (quote) {
-      if (ch === quote) quote = '';
-    } else if (ch === '"' || ch === "'") quote = ch;
-    else if (ch === '[') depth++;
-    else if (ch === ']') depth--;
-    else if (ch === ',' && depth === 0) {
-      out.push(cur);
-      cur = '';
-      continue;
-    }
-    cur += ch;
-  }
-  if (cur.trim()) out.push(cur);
-  return out;
-}
-
-function unquote(v: string): string {
-  return v.length >= 2 && (v[0] === '"' || v[0] === "'") && v[v.length - 1] === v[0] ? v.slice(1, -1) : v;
+  return { properties: properties.filter((p) => p.value.length > 0), end };
 }
 
 export function property(fm: Frontmatter, ...keys: string[]): string | string[] | undefined {
@@ -197,7 +172,7 @@ export function yamlScalar(value: string, inList = false): string {
   const plain = value !== '' &&
     /^[\p{L}\p{N}(]/u.test(value) &&
     !/\s$/.test(value) &&
-    !/: |:$| #|["\n\t\\]|^\d{4}-\d{2}-\d{2}/.test(value) &&
+    !/: |:$| #|["\r\n\t\\]|^\d{4}-\d{2}-\d{2}/.test(value) &&
     !(inList && /[,[\]{}]/.test(value)) &&
     !YAML_WORD.test(value);
   return plain ? value : JSON.stringify(value);

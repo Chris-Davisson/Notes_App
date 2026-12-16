@@ -51,6 +51,25 @@ describe('properties', () => {
     expect(setValue(fm, by('empty'), '')).toEqual(fm);
   });
 
+  it('keeps inline comments, quoted hashes, apostrophes and list separators intact', () => {
+    const lines = ['name: "Room #3" # old', 'tags: [O\'Brien, "a, b", "#tag"] # keep', 'ref: [[A]]'];
+    const [name, tags, ref] = parseProps(lines);
+    expect(name?.value).toBe('Room #3');
+    expect(tags?.items).toEqual(["O'Brien", 'a, b', '#tag']);
+    expect(ref?.value).toBe('[[A]]');
+    expect(setValue(lines, name!, 'Room #4')[0]).toBe('name: "Room #4" # old');
+    expect(setItems(lines, tags!, ['a'])[1]).toBe('tags: [a] # keep');
+    expect(renameProp(lines, name!, 'room')[0]).toBe('room: "Room #3" # old');
+    expect(parseProps(['tags:', '  - one # keep'])[0]?.kind).toBe('complex');
+  });
+
+  it('keeps multi-paragraph properties intact and protects numeric fields from YAML syntax', () => {
+    const lines = ['notes: |', '  body', '', '  continued', '# next', 'count: 2'];
+    const [notes, count] = parseProps(lines);
+    expect(removeProp(lines, notes!)).toEqual(['# next', 'count: 2']);
+    expect(setValue(lines, count!, 'a: b').at(-1)).toBe('count: "a: b"');
+  });
+
   it('renames, removes and adds', () => {
     expect(renameProp(fm, by('meta'), 'info').slice(12, 14)).toEqual(['info:', '  author: Ana']);
     expect(renameProp(fm, by('count'), 'my count')[10]).toBe('my count: 12');

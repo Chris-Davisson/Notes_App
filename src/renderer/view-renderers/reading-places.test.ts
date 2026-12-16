@@ -19,6 +19,16 @@ describe('reading places', () => {
     expect(readPlaces({ 'a.epub': { chapter: 2, scroll: 1.5, bookmarks: 'no' }, b: null })).toEqual({ 'a.epub': { chapter: 2, bookmarks: [] } });
   });
 
+  it('follows consecutive moves before the first reader opens', async () => {
+    const store = new ReadingPlaces('ws');
+    store.followMove(P('Books'), P('Shelf'), false);
+    store.followMove(P('Shelf/a.pdf'), P('Shelf/b.pdf'), false);
+    await store.ready();
+    expect(store.get(P('Shelf/b.pdf'))).toMatchObject({ page: 4, bookmarks: [{ label: 'Intro' }] });
+    expect(store.get(P('Books/a.pdf')).page).toBeUndefined();
+    store.flush();
+  });
+
   it('loads, records a spot, keeps bookmarks in reading order, follows a folder move, and saves', async () => {
     const store = new ReadingPlaces('ws');
     await store.ready();

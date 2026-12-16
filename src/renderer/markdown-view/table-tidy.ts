@@ -1,15 +1,17 @@
+import { isolateHistory } from '@codemirror/commands';
 import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
-import { Compartment, type ChangeSpec, type EditorState, Transaction } from '@codemirror/state';
+import { Compartment, type ChangeSpec, type EditorState } from '@codemirror/state';
 import { type EditorView, ViewPlugin, type ViewUpdate } from '@codemirror/view';
 import type { ThemeEngine } from '../theme-engine';
+import { frontmatterEnd } from './syntax';
 import { formatTable } from './table-format';
 
 /**
  * Block: markdown-view. With Settings → Tidy Markdown tables on, a table is
  * lined up (`table-format.ts`) as the caret leaves it or the editor loses
  * focus, so autosave writes it aligned without columns shifting while you
- * type in them. The tidy is left out of undo history: Undo steps back
- * through your own edits.
+ * type in them. Keep a separate undo step so replacing whole rows
+ * cannot erase the undo history of edits inside those rows.
  */
 
 const PARSE_BUDGET_MS = 50;
@@ -40,11 +42,12 @@ export function tidyChanges(state: EditorState, range: Range): ChangeSpec[] {
   return lines.flatMap((line, i) => (next[i] === line.text ? [] : [{ from: line.from, to: line.to, insert: next[i]! }]));
 }
 
-function tidy(view: EditorView, ranges: readonly Range[], addToHistory: boolean): boolean {
+function tidy(view: EditorView, ranges: readonly Range[]): boolean {
   if (view.state.readOnly) return false;
-  const changes = ranges.flatMap((r) => tidyChanges(view.state, r));
+  const end = frontmatterEnd(view.state.doc);
+  const changes = ranges.filter((r) => r.from > end).flatMap((r) => tidyChanges(view.state, r));
   if (!changes.length) return false;
-  view.dispatch({ changes, userEvent: 'input.format', annotations: Transaction.addToHistory.of(addToHistory) });
+  view.dispatch({ changes, userEvent: 'input.format', annotations: isolateHistory.of('full') });
   return true;
 }
 
@@ -59,7 +62,7 @@ export function tidyAllTables(view: EditorView): boolean {
       return false;
     },
   });
-  return tidy(view, ranges, true) || ranges.length > 0;
+  return tidy(view, ranges) || ranges.length > 0;
 }
 
 const onLeave = ViewPlugin.fromClass(
@@ -81,7 +84,7 @@ const onLeave = ViewPlugin.fromClass(
       queueMicrotask(() => {
         const at = tableAt(view.state, Math.min(left.from, view.state.doc.length));
         const head = view.state.selection.main.head;
-        if (at && !(view.hasFocus && head >= at.from && head <= at.to)) tidy(view, [at], false);
+        if (at && !(view.hasFocus && head >= at.from && head <= at.to)) tidy(view, [at]);
       });
     }
   },

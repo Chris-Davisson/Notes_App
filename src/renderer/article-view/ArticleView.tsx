@@ -81,7 +81,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
     // Once per mount: the pane waits for the first paint only.
   }, []);
 
-  const headings = useCallback(() => [...(bodyRef.current?.querySelectorAll<HTMLElement>('h1, h2, h3') ?? [])], []);
+  const headings = useCallback(() => [...(bodyRef.current?.querySelectorAll<HTMLElement>('h1, h2, h3') ?? [])].filter((h) => !h.closest('.article__infobox')), []);
 
   const onScroll = () => {
     const root = rootRef.current;

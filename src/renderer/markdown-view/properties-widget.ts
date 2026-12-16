@@ -1,3 +1,4 @@
+import { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { WidgetType } from '@codemirror/view';
 import { iconElement, type IconName } from '../styles/Icon';
@@ -65,7 +66,7 @@ function writeLines(view: EditorView, dom: FormDom, lines: string[]): void {
   if (doc.sliceString(from, to) === insert) return;
   // The form already shows this; the widget that follows the edit keeps this DOM as it is.
   dom.shown = lines.join('\n');
-  view.dispatch({ changes: { from, to, insert }, userEvent: 'input.properties' });
+  view.dispatch({ changes: { from, to, insert: Text.of(insert.split('\n')) }, userEvent: 'input.properties' });
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string): HTMLElementTagNameMap[K] {
@@ -394,7 +395,7 @@ export class PropertiesWidget extends WidgetType {
 export function addPropertyCommand(view: EditorView): boolean {
   if (view.state.readOnly) return false;
   if (frontmatterEnd(view.state.doc) < 0) {
-    view.dispatch({ changes: { from: 0, insert: '---\n---\n' }, selection: { anchor: 8 }, userEvent: 'input.properties' });
+    view.dispatch({ changes: { from: 0, insert: Text.of(['---', '---', '']) }, selection: { anchor: 8 }, userEvent: 'input.properties' });
   }
   requestAnimationFrame(() => {
     view.contentDOM.blur();

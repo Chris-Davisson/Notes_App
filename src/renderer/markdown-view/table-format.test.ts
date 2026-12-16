@@ -32,6 +32,10 @@ describe('formatTable', () => {
     ]);
   });
 
+  it('recognizes a closing pipe after an escaped backslash', () => {
+    expect(formatTable(['| a | b |', '|---|---|', '| c | d\\\\|'])?.[2]).toBe('| c   | d\\\\ |');
+  });
+
   it('counts wide characters as two columns', () => {
     expect(displayWidth('日本')).toBe(4);
     expect(displayWidth('é')).toBe(1);

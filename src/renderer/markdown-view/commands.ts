@@ -189,7 +189,7 @@ export const insertRule: StateCommand = run((state) => {
   const nl = state.lineBreak;
   const empty = line.text.trim() === '';
   const insert = empty ? `---${nl}` : `${nl}${nl}---${nl}`;
-  const end = (empty ? line.from : line.to) + insert.length;
+  const end = (empty ? line.from : line.to) + state.toText(insert).length;
   return { changes: { from: empty ? line.from : line.to, to: line.to, insert }, selection: EditorSelection.cursor(end) };
 });
 
@@ -258,6 +258,6 @@ export function setLink(url: string): StateCommand {
     if (!url) return null;
     const text = state.sliceDoc(range.from, range.to) || url;
     const insert = `[${text}](${url})`;
-    return { changes: { from: range.from, to: range.to, insert }, selection: EditorSelection.cursor(range.from + insert.length) };
+    return { changes: { from: range.from, to: range.to, insert }, selection: EditorSelection.cursor(range.from + state.toText(insert).length) };
   });
 }

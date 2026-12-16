@@ -65,7 +65,8 @@ try {
         }
       };
       align('.workspace-heading', '.pane__tabs', 'bottom');
-      align('.workspace-actions', '.format-bar', 'bottom');
+      const twoRows = document.querySelector('.workspace-modes');
+      align('.workspace-actions', twoRows ? '.format-bar' : '.app-shell__main .app-shell__header', 'bottom');
       align('.external-changes__trigger', '.writing-status', 'top');
       align('.external-changes__count', '.workspace-count', 'right');
       for (const el of document.querySelectorAll([
@@ -118,6 +119,11 @@ try {
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
   await snapshot('writing');
   await checkLayout();
+  await preferences({ viewModes: 'both' });
+  await by('shell-mode-toggle').waitFor();
+  await checkLayout();
+  await preferences({ viewModes: 'workspace' });
+  await by('shell-mode-toggle').waitFor({ state: 'hidden' });
   assert.match(await by('writing-status').innerText(), /101 words/);
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
   assert.match(await by('writing-status').innerText(), /101 words selected/);

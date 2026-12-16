@@ -33,11 +33,12 @@ export function buildArticle(text: string, path: WsPath): BuiltArticle {
   let title = head.title;
   let start = 0;
   const first = root.children[0];
-  if (first?.type === 'heading' && first.depth === 1) {
-    title ??= plain(first);
-    start = first.position?.end.offset ?? 0;
+  const titleHeading = first?.type === 'heading' && first.depth === 1 ? first : undefined;
+  if (titleHeading) {
+    title ??= plain(titleHeading);
+    start = titleHeading.position?.end.offset ?? 0;
   }
-  const split = root.children.find((n) => n.type === 'heading' && (n.position?.start.offset ?? 0) >= start && n !== first)?.position?.start.offset ?? body.length;
+  const split = root.children.find((n) => n.type === 'heading' && (n.position?.start.offset ?? 0) >= start && n !== titleHeading)?.position?.start.offset ?? body.length;
   const definitions = root.children
     .filter((n) => n.type === 'definition')
     .map((n) => body.slice(n.position!.start.offset, n.position!.end.offset))
@@ -45,7 +46,7 @@ export function buildArticle(text: string, path: WsPath): BuiltArticle {
   const withDefs = (s: string) => (definitions && s.trim() ? `${s}\n\n${definitions}\n` : s);
   const sections: Section[] = [];
   const visit = (n: Nodes) => {
-    if (n.type === 'heading' && n !== first && n.depth <= 3) sections.push({ depth: n.depth, text: plain(n) || 'Untitled section' });
+    if (n.type === 'heading' && n !== titleHeading && n.depth <= 3) sections.push({ depth: n.depth, text: plain(n) || 'Untitled section' });
     if ('children' in n) for (const c of n.children) visit(c as Nodes);
   };
   visit(root);

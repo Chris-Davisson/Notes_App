@@ -94,7 +94,7 @@ export class TreeModel {
   childrenOf(dir: WsPathKey): WsPath[] {
     const list = this.children.get(dir) ?? [];
     if (!this.sorted.has(dir)) {
-      list.sort(childOrder(this.sort, (p) => this.entries.get(this.key(p)), this.manual[dir], this.caseInsensitive));
+      list.sort(childOrder(this.sort, (p) => this.entries.get(this.key(p)), Object.hasOwn(this.manual, dir) ? this.manual[dir] : undefined, this.caseInsensitive));
       this.sorted.add(dir);
     }
     return list;

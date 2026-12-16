@@ -80,6 +80,18 @@ describe('writing an article', () => {
     expect(text).toContain('# Tidal bore\n\nA **tidal bore** is a wave.\n\n## Formation\n\nTides funnel in.\n\n## See also\n\n- [Estuaries \\[old\\]](Estuaries.md) — Where rivers meet the sea\n\n## Sources\n\n- [Field notes](Sources/Field%20notes.md)\n');
   });
 
+  it('reads generated Unicode keys, numbers, quotes and literal hashes back unchanged', () => {
+    const summary = 'The "old" path #2 at C:\\Notes';
+    const aliases = ["O'Brien", 'A, B', 'Say "hi", again'];
+    const text = articleMarkdown({
+      title: 'Places', lead: 'Lead', aliases, summary,
+      facts: [{ label: '都市', value: '東京' }, { label: '3D', value: 'yes' }],
+    });
+    expect(articleHead(readFrontmatter(text))).toMatchObject({
+      aliases, summary, facts: [{ key: '都市', value: '東京' }, { key: '3d', value: 'yes' }],
+    });
+  });
+
   it('quotes only what YAML would misread', () => {
     expect(['Plain words', 'yes', '12', '2026-01-01', 'a: b', '[[X]]', 'x #y'].map((v) => yamlScalar(v)))
       .toEqual(['Plain words', '"yes"', '"12"', '"2026-01-01"', '"a: b"', '"[[X]]"', '"x #y"']);

@@ -67,7 +67,7 @@ export function followMove(order: ManualOrder, pins: readonly WsPath[], from: Ws
   const within = (k: string) => k === f || k.startsWith(`${f}/`);
   const relocate = (p: WsPath) => (to + p.slice(from.length)) as WsPath;
 
-  const next: ManualOrder = {};
+  const next: ManualOrder = Object.create(null);
   for (const [dir, names] of Object.entries(order)) {
     next[within(dir) ? key(relocate(dir as WsPath)) : dir] = [...names];
   }

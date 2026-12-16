@@ -4,11 +4,11 @@
 
 ## Purpose
 
-The Article view: a Markdown note read as a wiki page. It is offered on every `.md` note between Markdown and Text, and is the default for notes whose frontmatter has `layout: article`. The file stays plain Markdown; nothing is written by this view.
+The Article view: a Markdown note read as a wiki page. It is available on `.md`, `.markdown` and `.mdx` notes except Kanban boards. `layout: article` selects it by default. The file stays plain Markdown; nothing is written by this view.
 
 ## Contract
 
-The view takes `ViewRendererProps` ([`src/contracts/view-renderers.ts`](../../contracts/view-renderers.ts), `view: 'article'`). Frontmatter reading lives in [`src/shared/article/index.ts`](../../shared/article/index.ts).
+The view takes `ViewRendererProps` ([`src/contracts/view-renderers.ts`](../../contracts/view-renderers.ts), `view: 'article'`). The Properties form and Article view share [scalar and list parsing](../../shared/frontmatter.ts). Article metadata lives in [`src/shared/article/index.ts`](../../shared/article/index.ts).
 
 ## How it works
 

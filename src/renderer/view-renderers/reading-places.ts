@@ -34,6 +34,7 @@ const EMPTY: ReadingPlace = { bookmarks: [] };
 export class ReadingPlaces {
   private places: Record<string, ReadingPlace> = {};
   private listeners = new Set<() => void>();
+  private loaded = false;
   private loading: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -42,6 +43,7 @@ export class ReadingPlaces {
   /** Resolves once saved places are read; safe to call often. */
   ready(): Promise<void> {
     this.loading ??= api.invoke('appState:get', this.workspaceId, READING_KEY).then((saved) => {
+      this.loaded = true;
       this.places = { ...readPlaces(saved), ...this.places };
       this.emit();
     }, () => undefined);
@@ -72,6 +74,13 @@ export class ReadingPlaces {
 
   /** A file or folder renamed or moved: its places come along. */
   followMove(from: WsPath, to: WsPath, caseInsensitive: boolean): void {
+    // A rename can precede the first reader opening in this session.
+    if (!this.loaded) {
+      void this.ready().then(() => {
+        if (this.loaded) this.followMove(from, to, caseInsensitive);
+      });
+      return;
+    }
     const fold = (p: string) => (caseInsensitive ? p.toLowerCase() : p);
     const f = fold(from);
     let changed = false;

@@ -43,6 +43,14 @@ describe('tree order', () => {
     expect(moved.pins).toEqual(['Archive/Notes/deep/k.md']);
   });
 
+  it('treats inherited object names as ordinary folder names', () => {
+    const model = new TreeModel(false);
+    model.setEntries(stats.map((s) => ({ ...s, path: P('constructor/' + s.path) })));
+    model.setArrangement('manual', {});
+    expect(model.childrenOf(model.key(P('constructor')))).toContain('constructor/a.md');
+    expect(followMove({}, [], P('constructor/a.md'), P('a.md'), false).order).toEqual({});
+  });
+
   it('re-sorts a folder when a file changes under a date order', () => {
     const model = new TreeModel(true);
     model.setEntries(stats);

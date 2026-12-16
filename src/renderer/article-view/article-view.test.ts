@@ -27,6 +27,13 @@ describe('buildArticle', () => {
     expect(buildArticle('# [[Tides|Tidal]] notes\n', path).title).toBe('Tidal notes');
   });
 
+  it('includes the first section when the title comes from the properties', () => {
+    const a = buildArticle('---\ntitle: Rivers\n---\n## First\n\n## Next', path);
+    expect(a.lead).toBe('');
+    expect(a.sections.map((s) => s.text)).toEqual(['First', 'Next']);
+    expect(a.rest.startsWith('## First')).toBe(true);
+  });
+
   it('keeps reference definitions working on both sides of the split', () => {
     const a = buildArticle('See [the map][m].\n\n## Next\n\nAnd [again][m].\n\n[m]: ./Map.canvas\n', path);
     expect(a.lead).toContain('[m]: ./Map.canvas');

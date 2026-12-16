@@ -110,7 +110,7 @@ export function addRow(below: boolean): StateCommand {
     const text = joinRow(header, cells);
     const at = after ? anchor.line.to : anchor.line.from;
     const insert = after ? state.lineBreak + text : text + state.lineBreak;
-    const lineFrom = after ? at + state.lineBreak.length : at;
+    const lineFrom = after ? at + 1 : at;
     const caret = lineFrom + header.indent.length + (header.lead ? 1 : 0) + 1;
     return { changes: { from: at, insert }, selection: EditorSelection.cursor(Math.min(caret, lineFrom + text.length)) };
   });
@@ -138,10 +138,10 @@ export function addColumn(right: boolean): StateCommand {
   });
 }
 
-export const deleteRow: StateCommand = onTable((state, t) => {
+export const deleteRow: StateCommand = onTable((_state, t) => {
   if (t.row <= 1) return null;
   const { line } = t.rows[t.row]!;
-  return { changes: { from: line.from - state.lineBreak.length, to: line.to }, selection: EditorSelection.cursor(line.from - state.lineBreak.length) };
+  return { changes: { from: line.from - 1, to: line.to }, selection: EditorSelection.cursor(line.from - 1) };
 });
 
 export const deleteColumn: StateCommand = onTable((_state, t) => {
@@ -179,7 +179,7 @@ export const insertTable: StateCommand = ({ state, dispatch }) => {
   const empty = line.text.trim() === '';
   const insert = empty ? body : `${nl}${nl}${body}`;
   const from = empty ? line.from : line.to;
-  const start = from + (empty ? 0 : 2 * nl.length) + 2;
+  const start = from + (empty ? 0 : 2) + 2;
   dispatch(state.update({ changes: { from, to: line.to, insert }, selection: EditorSelection.range(start, start + 'Column 1'.length), scrollIntoView: true, userEvent: 'input' }));
   return true;
 };
