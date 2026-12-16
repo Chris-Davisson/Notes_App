@@ -72,8 +72,11 @@ declare const __BUILD_COMMIT__: string;
 
 function registerAppHandlers(): void {
   handle('app:checkUpdate', async () => {
-    const { publishedBuild } = await import('./updates');
-    return { installed: __BUILD_COMMIT__ || null, published: await publishedBuild() };
+    const { publishedBuild, releaseDownloads } = await import('./updates');
+    const installed = __BUILD_COMMIT__ || null;
+    const published = await publishedBuild();
+    const downloads = published && installed !== published ? releaseDownloads(process.platform, process.arch) : [];
+    return { installed, published, downloads };
   });
   selfSourceRoot = findSelfSourceRoot([app.getAppPath(), __dirname, process.cwd()]);
   handle('app:getInfo', () => ({

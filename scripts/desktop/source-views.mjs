@@ -38,6 +38,12 @@ try {
     assert.equal(await disk(), expected);
   };
   await by('start-pane').waitFor();
+  const originalSize = await page.evaluate(() => [innerWidth, innerHeight]);
+  const switchView = async name => {
+    const more = page.getByRole('button', { name: 'More pane actions' });
+    if (await more.isVisible()) await more.click();
+    await by('view-' + name).click();
+  };
   const resize = async (width, height) => {
     await app.evaluate(({ BrowserWindow }, size) => {
       const win = BrowserWindow.getAllWindows()[0];
@@ -55,10 +61,42 @@ try {
   await show.click();
   await open('Default.md');
   await show.waitFor();
-  await resize(1080, 650);
+  await resize(...originalSize);
+  await by('open-settings').click();
+  await by('settings-tab-general').click();
+  // Simulate a different build and intercept the browser handoff without downloading anything.
+  await app.evaluate(({ BrowserWindow }) => {
+    const original = globalThis.fetch;
+    globalThis.fetch = async (...args) => {
+      if (String(args[0]).endsWith('/git/ref/tags/v0.0.1')) {
+        globalThis.fetch = original;
+        return Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
+      }
+      return original(...args);
+    };
+    BrowserWindow.getAllWindows()[0].webContents.setWindowOpenHandler(({ url }) => {
+      globalThis.requestedDownload = url;
+      return { action: 'deny' };
+    });
+  });
+  const download = page.getByRole('button', { name: /Download (Mac ZIP|Windows installer)/ });
+  assert.equal(await download.count(), 0);
+  await page.getByRole('button', { name: 'Check for updates' }).click();
+  if (process.platform === 'darwin' && process.arch === 'arm64' || process.platform === 'win32' && process.arch === 'x64') {
+    await download.click();
+    const filename = process.platform === 'darwin' ? 'macOS-Apple-Silicon.zip' : 'Windows-x64-Setup.exe';
+    assert.equal(await app.evaluate(() => globalThis.requestedDownload),
+      'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.1/Notes-App-0.0.1-' + filename);
+    if (process.platform === 'win32') {
+      await page.getByRole('button', { name: 'Download portable ZIP' }).click();
+      assert.equal(await app.evaluate(() => globalThis.requestedDownload),
+        'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.1/Notes-App-0.0.1-Windows-x64.zip');
+    }
+    console.log('OK  Update check offers the matching direct browser download');
+  }
   await open('Switch.md');
   console.log('OK  Half-screen and narrow windows retain editor space and sidebar access');
-  await by('view-code').click();
+  await switchView('code');
   const lines = by('code-view').locator('.view-line');
   await lines.nth(2).waitFor();
   assert.equal(await lines.nth(2).textContent(), '**Windows**');
@@ -67,7 +105,7 @@ try {
   await page.keyboard.type('!');
   await page.keyboard.press(modifier + '+s');
   await saved('Switch.md', sample.replace('**\r', '**!\r'));
-  await by('view-markdown').click();
+  await switchView('markdown');
   await by('pane-ready').locator('.cm-content').waitFor();
   await page.evaluate(() => window.notesApi.invoke('settings:set', { defaultViews: { md: 'code' } }));
   await open('Default.md');
@@ -75,7 +113,7 @@ try {
   assert.equal(await lines.nth(2).textContent(), '**Windows**');
   await open('Preview.html');
   await by('web-frame').waitFor();
-  await by('view-code').click();
+  await switchView('code');
   await lines.nth(1).waitFor();
   assert.match(await lines.nth(1).textContent(), /<p>Windows<\/p>/);
   await lines.nth(1).click();
@@ -83,7 +121,7 @@ try {
   await page.keyboard.type('!');
   await page.keyboard.press(modifier + '+s');
   await saved('Preview.html', html.replace('</p>', '</p>!'));
-  await by('view-web').click();
+  await switchView('web');
   await by('web-frame').waitFor();
   await page.evaluate(() => window.notesApi.invoke('settings:set', { defaultViews: { md: 'code', htm: 'code' } }));
   await open('Source.htm');
@@ -98,26 +136,26 @@ try {
   await lines.nth(2).click();
   await page.keyboard.press('End');
   await page.keyboard.type(' draft');
-  await by('view-markdown').click();
+  await switchView('markdown');
   await by('pane-ready').locator('.cm-content').waitFor();
   await page.addStyleTag({ content: '.monaco-editor .view-line { display: none !important; }' });
-  await by('view-code').click();
+  await switchView('code');
   const raw = by('code-fallback').locator('.cm-line').nth(2);
   await raw.waitFor();
   assert.equal(await raw.textContent(), '**Windows** draft');
   assert.equal(await readFile(join(workspace, 'Default.md'), 'utf8'), sample);
   await open('Preview.html');
   await by('web-frame').waitFor();
-  await by('view-code').click();
+  await switchView('code');
   const htmlSource = by('code-fallback').locator('.cm-line').nth(1);
   await htmlSource.waitFor();
   assert.match(await htmlSource.textContent(), /<p>Windows<\/p>!/);
   await htmlSource.click();
   await page.keyboard.press('End');
   await page.keyboard.type(' draft');
-  await by('view-web').click();
+  await switchView('web');
   await by('web-frame').contentFrame().locator('body').filter({ hasText: '! draft' }).waitFor();
-  await by('view-code').click();
+  await switchView('code');
   await htmlSource.waitFor();
   assert.match(await htmlSource.textContent(), /<p>Windows<\/p>! draft/);
   assert.equal(await readFile(join(workspace, 'Preview.html'), 'utf8'), html.replace('</p>', '</p>!'));

@@ -32,8 +32,13 @@ export interface SelfBuildResult {
 /** Workspace app-state key: rewrite links on in-app moves without asking (Phase 2 decision 3; shown in Settings, Phase 3 decision 5). */
 export const AUTO_UPDATE_LINKS_KEY = 'refs.autoUpdateLinks';
 
+export interface ReleaseDownload {
+  label: string;
+  url: string;
+}
+
 export interface AppInvoke {
-  'app:checkUpdate': { args: []; result: { installed: string | null; published: string | null } };
+  'app:checkUpdate': { args: []; result: { installed: string | null; published: string | null; downloads: ReleaseDownload[] } };
   'app:getInfo': { args: []; result: AppInfo };
   /** Small per-workspace UI state (expanded folders, last open file). JSON values only. */
   'appState:get': { args: [workspaceId: string, key: string]; result: unknown };

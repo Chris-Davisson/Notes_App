@@ -1,5 +1,5 @@
 import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { AUTO_UPDATE_LINKS_KEY, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
+import { AUTO_UPDATE_LINKS_KEY, type ReleaseDownload, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
 import { type AppSettings, type CustomTheme, type InterfacePart, shows, type ViewModes } from '../../contracts/theme-engine';
@@ -627,15 +627,17 @@ type SettingsPage = 'display' | 'general';
 /** The page Settings last showed, so reopening it lands there. */
 let lastPage: SettingsPage = 'display';
 
-/** A checkbox for an optional interface part (on unless turned off). */
 function UpdateSettings() {
+  const [downloads, setDownloads] = useState<ReleaseDownload[]>([]);
   const [checking, setChecking] = useState(false);
   const [message, setMessage] = useState('');
   const check = async () => {
     setChecking(true);
     setMessage('');
+    setDownloads([]);
     try {
-      const { installed, published } = await api.invoke('app:checkUpdate');
+      const { installed, published, downloads } = await api.invoke('app:checkUpdate');
+      setDownloads(downloads);
       if (!published) setMessage('Could not reach the release. Check your connection and try again.');
       else if (!installed) setMessage(`Published build ${published.slice(0, 7)}. This local build has no release ID.`);
       else if (installed === published) setMessage(`You’re up to date (build ${installed.slice(0, 7)}).`);
@@ -649,12 +651,15 @@ function UpdateSettings() {
   return (
     <section className="settings__section">
       <h2 className="settings__heading">Updates</h2>
-      <p className="settings__note">Check GitHub for the latest alpha on demand. No workspace data is sent. Install downloads manually.</p>
+      <p className="settings__note">Check GitHub for the latest alpha on demand. No workspace data is sent. Downloads open in your browser. Install the update manually.</p>
       <div className="settings__row">
         <button className="settings__btn" type="button" disabled={checking} onClick={() => void check()}>
           {checking ? 'Checking…' : 'Check for updates'}
         </button>
-        <button className="settings__btn" type="button" onClick={() => window.open('https://github.com/Chris-Davisson/Notes_App/releases/latest', '_blank', 'noopener,noreferrer')}>View downloads</button>
+        {downloads.map(({ label, url }) => (
+          <button key={url} className="settings__btn" type="button" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>{label}</button>
+        ))}
+        <button className="settings__btn" type="button" onClick={() => window.open('https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1', '_blank', 'noopener,noreferrer')}>View downloads</button>
       </div>
       <p className="settings__note" role="status">{message}</p>
     </section>

@@ -72,7 +72,7 @@ Defer these until dogfooding and alpha testing settle:
 
 ### Installers, Architectures & Update Policy
 - Switch `package.json`'s `build` targets from `dir` to distributable installers (macOS `.dmg`/`.zip` for `arm64` / `x64` or universal; Windows NSIS or MSI).
-- **Settings → General → Check for updates** compares the commit embedded by GitHub Actions with the rolling alpha tag. Local builds without a commit show the published ID only. The check runs on request. Downloads and installation are manual.
+- **Settings → General → Check for updates** compares the commit embedded by GitHub Actions with the rolling alpha tag. Local builds without a commit show the published ID only. The check runs on request. If the IDs differ or the local ID is missing, Settings offers direct browser downloads for Windows x64 (installer and portable ZIP) or macOS arm64 (ZIP). **View downloads** remains available on all platforms. Installation is manual.
 - Before enabling installation in the app, sign both platforms, notarize macOS, assign increasing versions to published builds, and publish matching updater metadata alongside the signed artifacts. Test upgrading from the previous installed version with unsaved notes and verify recovery after an interrupted download. Keep the portable ZIP on manual updates.
 
 ### Public Repository & Product Completeness
