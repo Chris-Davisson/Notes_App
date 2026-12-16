@@ -67,7 +67,8 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
     expect(needsBuffer('a.png', 'media')).toBe(false);
     expect(needsBuffer('a.sqlite', 'media')).toBe(false);
     expect(needsBuffer('a.zip', 'media')).toBe(false);
-    expect(needsBuffer('a.html', 'web')).toBe(false);
+    expect(needsBuffer('a.html', 'web')).toBe(true);
+    expect(needsBuffer('a.HTM', 'web')).toBe(true);
   });
 
   it('offers Kanban on .md only when Obsidian kanban-plugin frontmatter is present', () => {

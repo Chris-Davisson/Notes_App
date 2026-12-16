@@ -75,7 +75,7 @@ jobs:
           Expand-Archive downloads/*.zip "$env:RUNNER_TEMP/verify"
           $app = Start-Process "$env:RUNNER_TEMP/verify/Notes App.exe" -ArgumentList '--smoke-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { throw "Windows smoke test failed ($($app.ExitCode))" }
-          node scripts/desktop/markdown-text.mjs "$env:RUNNER_TEMP/verify/Notes App.exe"
+          node scripts/desktop/source-views.mjs "$env:RUNNER_TEMP/verify/Notes App.exe"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-${{ matrix.os }}

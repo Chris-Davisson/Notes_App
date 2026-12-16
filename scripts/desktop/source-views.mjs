@@ -1,6 +1,7 @@
 /** Exercise the extracted Windows package or a local production build. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -17,6 +18,8 @@ try {
   await mkdir(profile);
   await mkdir(workspace);
   for (const name of ['Switch.md', 'Default.md']) await writeFile(join(workspace, name), sample);
+  const html = '<body>\r\n  <p>Windows</p>\r\n</body>\r\n';
+  for (const name of ['Preview.html', 'Source.htm']) await writeFile(join(workspace, name), html);
   app = await electron.launch({
     executablePath,
     args: [executablePath ? '--user-data-dir=' + profile : 'scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -28,6 +31,12 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   const by = name => page.getByTestId(name);
   const open = name => page.locator('.file-tree__row[data-path="' + name + '"]').click();
+  const saved = async (name, expected) => {
+    const disk = () => readFile(join(workspace, name), 'utf8');
+    const deadline = Date.now() + 10000;
+    while (await disk() !== expected && Date.now() < deadline) await delay(50);
+    assert.equal(await disk(), expected);
+  };
   await by('start-pane').waitFor();
   const resize = async (width, height) => {
     await app.evaluate(({ BrowserWindow }, size) => {
@@ -57,17 +66,32 @@ try {
   await page.keyboard.press('End');
   await page.keyboard.type('!');
   await page.keyboard.press(modifier + '+s');
-  await page.waitForFunction(async expected => {
-    const result = await window.notesApi.invoke('fs:readText', 'Switch.md');
-    return result.ok && result.content.text === expected;
-  }, sample.replace('**\r', '**!\r'));
-  assert.equal(await readFile(join(workspace, 'Switch.md'), 'utf8'), sample.replace('**\r', '**!\r'));
+  await saved('Switch.md', sample.replace('**\r', '**!\r'));
   await by('view-markdown').click();
   await by('pane-ready').locator('.cm-content').waitFor();
   await page.evaluate(() => window.notesApi.invoke('settings:set', { defaultViews: { md: 'code' } }));
   await open('Default.md');
   await lines.nth(2).waitFor();
   assert.equal(await lines.nth(2).textContent(), '**Windows**');
+  await open('Preview.html');
+  await by('web-frame').waitFor();
+  await by('view-code').click();
+  await lines.nth(1).waitFor();
+  assert.match(await lines.nth(1).textContent(), /<p>Windows<\/p>/);
+  await lines.nth(1).click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('!');
+  await page.keyboard.press(modifier + '+s');
+  await saved('Preview.html', html.replace('</p>', '</p>!'));
+  await by('view-web').click();
+  await by('web-frame').waitFor();
+  await page.evaluate(() => window.notesApi.invoke('settings:set', { defaultViews: { md: 'code', htm: 'code' } }));
+  await open('Source.htm');
+  await lines.nth(1).waitFor();
+  assert.match(await lines.nth(1).textContent(), /<p>Windows<\/p>/);
+  console.log('OK  HTML opens from Web and by default, edits and saves CRLF');
+  await open('Default.md');
+  await lines.nth(2).waitFor();
   // Simulate an editor that mounted without displaying any lines.
   await page.evaluate(() => window.notesApi.invoke('settings:set', { autoSave: false }));
   await by('manual-save-badge').waitFor();
@@ -82,6 +106,22 @@ try {
   await raw.waitFor();
   assert.equal(await raw.textContent(), '**Windows** draft');
   assert.equal(await readFile(join(workspace, 'Default.md'), 'utf8'), sample);
+  await open('Preview.html');
+  await by('web-frame').waitFor();
+  await by('view-code').click();
+  const htmlSource = by('code-fallback').locator('.cm-line').nth(1);
+  await htmlSource.waitFor();
+  assert.match(await htmlSource.textContent(), /<p>Windows<\/p>!/);
+  await htmlSource.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' draft');
+  await by('view-web').click();
+  await by('web-frame').contentFrame().locator('body').filter({ hasText: '! draft' }).waitFor();
+  await by('view-code').click();
+  await htmlSource.waitFor();
+  assert.match(await htmlSource.textContent(), /<p>Windows<\/p>! draft/);
+  assert.equal(await readFile(join(workspace, 'Preview.html'), 'utf8'), html.replace('</p>', '</p>!'));
+  console.log('OK  Blank HTML editor recovers and preserves unsaved source across Web and Code');
   assert.deepEqual(errors, []);
   console.log('OK  Blank Text editor recovers the unsaved Markdown draft');
   console.log('OK  Markdown Text opens by switch and by default, edits and saves CRLF');

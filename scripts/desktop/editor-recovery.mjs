@@ -19,6 +19,7 @@ let app;
 try {
   await Promise.all([mkdir(profile), mkdir(workspace)]);
   await writeFile(join(workspace, path), original);
+  await writeFile(join(workspace, 'fallback.html'), '<body>\r\n  <p>Hello</p>\r\n</body>');
   await writeFile(join(workspace, 'fallback.md'), '# Draft\r\n\r\n**Raw**\r\n');
   await writeFile(join(workspace, 'fallback.js'), 'function hello(){return 42;}');
   app = await electron.launch({
@@ -48,6 +49,12 @@ try {
     return result.ok && result.content.text === 'const answer = 42;';
   });
   console.log('OK  Failed Monaco import still opens editable JavaScript with formatting');
+  await page.locator('.file-tree__row[data-path="fallback.html"]').click();
+  await by('web-frame').waitFor();
+  await by('view-code').click();
+  await source.locator('.cm-line').nth(1).waitFor();
+  assert.match(await source.innerText(), /<p>Hello<\/p>/);
+  console.log('OK  Failed Monaco import still opens HTML source from Web');
   await page.locator('.file-tree__row[data-path="fallback.md"]').click();
   await by('view-code').click();
   const raw = source.locator('.cm-line').nth(2);

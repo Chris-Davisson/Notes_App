@@ -14,7 +14,7 @@ import { useCompactBar } from '../styles/useCompactBar';
 import { ConflictBar } from '../conflict-bar/ConflictBar';
 import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
-import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
+import { allowedViewsFor, hasSourceBackup, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
 import { requestReveal } from '../view-renderers/reveal';
 import { canMakeTask } from '../view-renderers/task-source';
@@ -332,7 +332,7 @@ export function PaneView(props: PaneViewProps) {
           key={JSON.stringify([tab?.id, path, view])}
           label={path && view ? viewLabelFor(path, view) + ' view' : 'this tab'}
           alternate={path && alternate ? { label: viewLabelFor(path, alternate), open: () => switchView(alternate) } : undefined}
-          fallback={tab && path && view === 'code' && (viewRuleFor(path).default === 'code' || fileKindOf(path) === 'note') && buffer && buffer.readOnlyReason !== 'binary' ? (
+          fallback={tab && path && view === 'code' && hasSourceBackup(path) && buffer && buffer.readOnlyReason !== 'binary' ? (
             <Suspense fallback={<div role="status">Opening text editor…</div>}>
               <SourceFallback path={path} viewKey={tab.id} buffers={buffers} autoFocus={props.focusTab === tab.id} />
             </Suspense>

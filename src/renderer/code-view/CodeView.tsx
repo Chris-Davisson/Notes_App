@@ -5,7 +5,7 @@ import { countWords } from '../view-renderers/count-words';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { CodeViewProps } from '../../contracts/views';
-import { fileKindOf } from '../../shared/file-kind';
+import { hasSourceBackup } from '../view-renderers/rules';
 import { languageFor, monaco, editorOptions } from './monaco';
 import { onReveal } from '../view-renderers/reveal';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
@@ -175,7 +175,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     // A pane can be hidden while switching views. Check only the first
     // visible layout, then let the pane boundary recover a silent blank mount.
     const element = host.current;
-    const observer = viewKey && fileKindOf(path) === 'note' ? new ResizeObserver(() => {
+    const observer = viewKey && hasSourceBackup(path) ? new ResizeObserver(() => {
       if (!element.clientWidth || !element.clientHeight) return;
       observer?.disconnect();
       try {
@@ -207,7 +207,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     };
   }, [path, buffers, onReady, autoFocus, viewKey, engine]);
 
-  if (paintFailed) throw new Error('Markdown Text editor did not render a line');
+  if (paintFailed) throw new Error('Source editor did not render a line');
   return (
     <div className="code-writing">
       <div ref={host} className="code-view" data-testid="code-view" />

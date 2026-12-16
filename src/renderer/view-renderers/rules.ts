@@ -9,6 +9,8 @@ export { viewRuleFor };
 /** Views that read the file's text through its buffer, so the pane holds the buffer while the tab is open. */
 export function needsBuffer(path: WsPath | string, view: ViewMode): boolean {
   if (view === 'code' || view === 'markdown' || view === 'rich' || view === 'board' || view === 'page' || view === 'kanban' || view === 'article') return true;
+  // Keep the source draft available to the live preview and on return to Code.
+  if (view === 'web') return fileKindOf(path) === 'html';
   if (view !== 'media') return false;
   const kind = fileKindOf(path);
   const ext = extensionOf(path) ?? '';
@@ -27,6 +29,12 @@ export function allowedViewsFor(path: WsPath | string, text?: string, currentVie
     return ['kanban', ...allowed.filter((v) => v !== 'article')];
   }
   return allowed;
+}
+
+/** Raw source views with a second editor if Monaco fails to paint. */
+export function hasSourceBackup(path: string): boolean {
+  const kind = fileKindOf(path);
+  return kind === 'note' || kind === 'html' || viewRuleFor(path).default === 'code';
 }
 
 export const VIEW_LABELS: Record<ViewMode, string> = {
