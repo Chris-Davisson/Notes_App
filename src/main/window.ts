@@ -12,8 +12,7 @@ export function createMainWindow(options: { isDev: boolean; backgroundColor: str
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 960,
-    minHeight: 600,
+    // Leave minimum sizing to the OS so snapping also works on scaled displays.
     show: false,
     backgroundColor: options.backgroundColor,
     title: 'Notes App',

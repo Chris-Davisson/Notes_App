@@ -240,6 +240,8 @@ async function regression(app) {
     const scale = (value) => page.evaluate((scale) =>
       window.notesApi.invoke('settings:set', { typography: { scale, uiFont: null, monoFont: null } }), value);
     await scale(1.5);
+    const more = page.getByRole('button', { name: 'More pane actions' });
+    if (await more.isVisible()) await more.click();
     await page.getByRole('button', { name: 'Split right' }).click();
     await by('md-content').nth(1).waitFor();
     const headers = page.locator('.pane .app-shell__header');
@@ -248,7 +250,9 @@ async function regression(app) {
       assert.ok(await headers.evaluateAll((els) => els.every((el) =>
         el.scrollWidth <= el.clientWidth && el.querySelector('.app-shell__title').clientWidth > 0)));
     });
-    await headers.last().getByTestId('make-task').focus();
+    const makeTask = headers.last().getByTestId('make-task');
+    if (!await makeTask.isVisible()) await more.last().press('Enter');
+    await makeTask.focus();
     await page.keyboard.press('Enter');
     await by('task-title').waitFor();
     await page.keyboard.press('Escape');

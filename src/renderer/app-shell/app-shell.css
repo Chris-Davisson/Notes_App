@@ -1,11 +1,12 @@
 .app-shell {
   display: grid;
-  grid-template-columns: var(--app-sidebar-width, var(--size-sidebar-width)) minmax(0, 1fr);
+  --sidebar-default: var(--size-sidebar-width);
+  grid-template-columns: min(var(--app-sidebar-width, var(--sidebar-default)), 100vw - var(--size-narrow-window) / 2) minmax(0, 1fr);
   height: 100%;
 }
 
 .app-shell.is-notebook {
-  grid-template-columns: var(--app-sidebar-width, var(--size-binder-sidebar)) minmax(0, 1fr);
+  --sidebar-default: var(--size-binder-sidebar);
 }
 
 .app-shell__notebook-pane {
@@ -22,7 +23,7 @@
   border-right: var(--size-hairline) solid var(--color-border);
 }
 
-.app-shell.is-collapsed {
+.app-shell.is-collapsed, .app-shell.is-narrow {
   grid-template-columns: calc(var(--ui-control) + 2 * var(--space-1)) minmax(0, 1fr);
 }
 
@@ -35,6 +36,13 @@
   padding-inline: 0;
   justify-content: center;
 }
+
+.is-narrow:not(.is-collapsed) .app-shell__sidebar {
+  width: min(var(--app-sidebar-width, var(--sidebar-default)), 100vw);
+  z-index: var(--z-overlay);
+}
+
+.app-shell.is-narrow .app-shell__resize { display: none; }
 
 .app-shell.is-zen {
   grid-template-columns: 1fr;

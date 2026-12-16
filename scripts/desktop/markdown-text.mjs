@@ -1,6 +1,7 @@
 /** Exercise the extracted Windows package or a local production build. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
@@ -28,7 +29,26 @@ try {
   const by = name => page.getByTestId(name);
   const open = name => page.locator('.file-tree__row[data-path="' + name + '"]').click();
   await by('start-pane').waitFor();
+  const resize = async (width, height) => {
+    await app.evaluate(({ BrowserWindow }, size) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setContentSize(...size);
+    }, [width, height]);
+    await page.waitForFunction(([w, h]) => Math.abs(innerWidth - w) <= 1 && Math.abs(innerHeight - h) <= 1, [width, height]);
+  };
+  await resize(640, 540);
   await open('Switch.md');
+  await by('pane-ready').locator('.cm-content').waitFor();
+  await resize(360, 400);
+  const show = page.getByRole('button', { name: 'Show sidebar' });
+  await show.waitFor();
+  assert.ok(await by('pane-ready').evaluate(el => el.clientWidth >= 280 && el.getBoundingClientRect().right <= innerWidth + 1));
+  await show.click();
+  await open('Default.md');
+  await show.waitFor();
+  await resize(1080, 650);
+  await open('Switch.md');
+  console.log('OK  Half-screen and narrow windows retain editor space and sidebar access');
   await by('view-code').click();
   const lines = by('code-view').locator('.view-line');
   await lines.nth(2).waitFor();
@@ -66,6 +86,10 @@ try {
   console.log('OK  Blank Text editor recovers the unsaved Markdown draft');
   console.log('OK  Markdown Text opens by switch and by default, edits and saves CRLF');
 } finally {
-  if (app) await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
-  await rm(root, { recursive: true, force: true });
+  if (app && app.process().exitCode === null && !app.process().signalCode) {
+    const exited = once(app.process(), 'exit', { signal: AbortSignal.timeout(15000) });
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {});
+    await exited;
+  }
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

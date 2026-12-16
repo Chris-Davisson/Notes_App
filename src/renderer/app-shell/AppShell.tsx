@@ -53,6 +53,7 @@ import { StartPane, Welcome, WorkspaceActions } from './WorkspaceActions';
 import { articleTemplate } from '../../shared/article';
 import { openForEditing, PaneView, titleOf } from './PaneView';
 import { ReattachPrompt, RecentOperations } from './Sidebar';
+import { baseToken } from '../tokens';
 import { clampSidebarWidth } from './sidebar-width';
 import { RecoveryNotices, useWorkspaceExit } from './recovery';
 import { ViewBoundary } from './ViewBoundary';
@@ -230,7 +231,20 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   /** The width while the sidebar's edge is dragged; settings get it when it is let go. */
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  const [wideCollapsed, setWideCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const query = useMemo(() => window.matchMedia('(width < ' + baseToken('size', 'narrow-window') + ')'), []);
+  const [narrow, setNarrow] = useState(query.matches);
+  useEffect(() => {
+    const update = () => {
+      setNarrow(query.matches);
+      setDrawerOpen(false);
+    };
+    update();
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, [query]);
+  const collapsed = narrow ? !drawerOpen : wideCollapsed;
   const toggleLabel = collapsed ? 'Show sidebar' : 'Hide sidebar';
   const sidebarWidth = dragWidth ?? settings?.sidebarWidth ?? null;
   const startSidebarDrag = useCallback(
@@ -425,6 +439,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const [draftReview, setDraftReview] = useState<WsPath | null>(null);
   const openContent = useCallback(
     (content: TabContent, pane?: string, focus = true) => {
+      setDrawerOpen(false);
       setDraftReview(null);
       setLayout((l) => {
         if (!l) return l;
@@ -449,6 +464,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const lastReplace = useRef<{ path: WsPath; pane: string; tab: string; previous: TabContent; at: number } | null>(null);
   const openInPlace = useCallback(
     (path: WsPath, view?: ViewMode) => {
+      setDrawerOpen(false);
       const l = latest.current;
       const content = fileTab(path, view);
       const pane = l ? findPane(l, l.activePane) : undefined;
@@ -1020,7 +1036,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   return (
     <FileIconTheme.Provider value={settings?.fileIconTheme ?? 'default'}>
     <div
-      className={`app-shell${collapsed ? ' is-collapsed' : ''}${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
+      className={`app-shell${narrow ? ' is-narrow' : ''}${collapsed ? ' is-collapsed' : ''}${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
       style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
     >
       <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
@@ -1035,7 +1051,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         />
         <div className="app-shell__header workspace-heading">
           <button type="button" className="app-shell__icon sidebar-toggle" aria-label={toggleLabel} title={toggleLabel}
-            aria-expanded={!collapsed} onClick={() => setCollapsed((value) => !value)}>
+            aria-expanded={!collapsed} onClick={() => narrow ? setDrawerOpen(!drawerOpen) : setWideCollapsed(!wideCollapsed)}>
             <Icon name="sidebar" />
           </button>
           <button type="button" className="workspace-heading__open" aria-label="Open…" title={`${workspace.label} · Open another workspace`}
@@ -1121,7 +1137,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           {shows(settings, 'showExternalChanges') && <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
         </div>
       </aside>
-      <main className="app-shell__main">
+      <main className="app-shell__main" onPointerDownCapture={() => setDrawerOpen(false)} onFocusCapture={() => setDrawerOpen(false)}>
         {exit.error && (
           <div className="recovery-notice is-error" role="alert">
             <span>{exit.error}</span>
