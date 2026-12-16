@@ -6,9 +6,20 @@ For current system architecture and runtime conventions, see [`ARCHITECTURE.md`]
 
 ---
 
+## Rolling alpha
+
+The [CI workflow](../.github/workflows/ci.yml) checks pushes and pull requests on Linux. Only pushes to `main` in `Chris-Davisson/Notes_App` can refresh the existing [v0.0.1 release](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1). Keep that release editable and its tag movable. The workflow uses the built-in GitHub token. Only the publish job needs `contents: write`.
+
+1. Linux runs type checking, lint, documentation validation, Vitest, the release tests and the production build.
+2. Apple Silicon runs smoke, desktop, layout and packaged app tests, then verifies the extracted ZIP signature. Windows builds the x64 installer and portable ZIP and launches the extracted app with `--smoke-test`. The installer still needs manual testing.
+3. After both jobs succeed, [the publisher](../scripts/rolling-alpha/publish.mjs) stages all three files and checks GitHub's SHA-256 digests against local hashes. It keeps the previous downloads under backup names during the swap, updates the current build link and moves the tag with a lease. The filenames and download links stay stable. Release highlights remain hand-written.
+4. Main runs are serialized. Superseded builds skip publication or roll back if a newer push arrives during staging. A failed check leaves the release untouched. GitHub does not provide an atomic multi-file swap, so links can briefly be unavailable during publication.
+
+For a transient failure, rerun the failed jobs in Actions while the commit is still current. If publication was interrupted, inspect the tag and asset hashes before removing any `backup-` or `stage-` files. Restore missing canonical filenames from the matching backups first. To change versions, coordinate the package version, workflow filenames, publisher names, release and tag. To test rollback locally, run `node --test scripts/rolling-alpha/*.test.mjs`.
+
 ## 1. Automated Verification Gates
 
-Run these before cutting any test or release build:
+Run these locally before a release candidate. Performance budgets use the [reference machine](../bench/README.md) and remain local.
 
 | Gate | Command | Verifies |
 | :--- | :--- | :--- |
@@ -30,7 +41,7 @@ Complete these items before daily-driving on real notes or handing builds to ear
 
 ### Baseline & CI
 - Commit a clean baseline on `main` and version pre-releases explicitly (for example, `0.1.0-alpha.1` in `package.json`) with matching git tags.
-- Expand `.github/workflows/ci.yml` beyond `tokens` / `typecheck` / `lint` / `test` on Linux to also run `npm run docs:check` and `npm run build` (plus macOS/Windows jobs when testing those platforms).
+- Verify the rolling alpha workflow completed successfully for the intended commit.
 
 ### Runtime Resilience & Diagnostics
 - **Single-instance lock:** Call `app.requestSingleInstanceLock()` in `src/main/index.ts` and focus the existing window on `second-instance`, enforcing the single-window invariant in `docs/VISION.md` so two processes never contend over app-data files (`workspaces.json`, `settings.json`, `history/`).
@@ -47,7 +58,7 @@ Daily-drive the packaged build on a **backed-up copy** of real notes alongside a
 
 ### Tester Packaging
 - After editing `public/icon.svg`, run `npm run icon` and include the refreshed `public/icon.png`. Electron Builder converts this 1024px artwork to platform icons during packaging.
-- Add a shareable archive target (`.zip` or `.dmg` on macOS) alongside `dir` in `package.json`, and include brief tester instructions (test on a backed-up folder, how to open an unsigned alpha build, and how to attach logs and app version to bug reports).
+- The rolling alpha workflow archives the Mac bundle with `ditto`. Include brief tester instructions (test on a backed-up folder, how to open an unsigned alpha build, and how to attach logs and app version to bug reports).
 
 ---
 

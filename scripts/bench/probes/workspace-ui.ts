@@ -68,7 +68,7 @@ export async function revealInTree(page: Page, path: string): Promise<void> {
     const child = parts.slice(0, i + 1).join('/');
     if (await page.$(rowSelector(child))) continue;
     await scrollTo(page, folder);
-    if (await page.$(`${rowSelector(folder)} .file-tree__twisty.is-closed`)) {
+    if (await page.$(`${rowSelector(folder)}[aria-expanded="false"]`)) {
       await page.click(rowSelector(folder));
       if (await page.waitForSelector(rowSelector(child), { timeout: ROW_MS }).catch(() => null)) continue;
     }

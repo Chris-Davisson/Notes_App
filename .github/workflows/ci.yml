@@ -1,19 +1,107 @@
-# Runs on GitHub Actions and Forgejo Actions (Forgejo reads .github/workflows when .forgejo/workflows is absent).
 name: ci
 on: [push, pull_request]
+
+permissions:
+  contents: read
+
+# Serialize main pushes across the whole workflow. Never cancel an asset swap.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'rolling-alpha' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: '22.22'
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
           cache: npm
-      - run: npm ci
+      # Use the matching headers from setup-node for node-pty's Linux build.
+      - run: npm_config_nodedir="$(dirname "$(dirname "$(command -v node)")")" npm ci
       - run: npm run tokens
       - run: npm run typecheck
       - run: npm run lint
+      - run: npm run docs:check
       - run: npm test
+      - run: node --test scripts/rolling-alpha/*.test.mjs
+      - run: npm run build
+
+  packages:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chris-Davisson/Notes_App'
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+          cache: npm
+      - run: npm ci
+      - name: Test Electron and package Apple Silicon
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          npm run smoke
+          npm run test:desktop
+          npm run test:layout
+          npm run test:packaged:mac
+          mkdir downloads
+          ditto -c -k --keepParent --sequesterRsrc "release/mac-arm64/Notes App.app" downloads/Notes-App-0.0.1-macOS-Apple-Silicon.zip
+          ditto -x -k downloads/*.zip "$RUNNER_TEMP/verify"
+          codesign --verify --deep --strict "$RUNNER_TEMP/verify/Notes App.app"
+      - name: Package Windows x64 and smoke-test the extracted ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          npm run package:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory downloads
+          Copy-Item 'release/windows-x64/Notes App Setup 0.0.1.exe' downloads/Notes-App-0.0.1-Windows-x64-Setup.exe
+          Copy-Item 'release/windows-x64/Notes App-0.0.1-win.zip' downloads/Notes-App-0.0.1-Windows-x64.zip
+          Expand-Archive downloads/*.zip "$env:RUNNER_TEMP/verify"
+          $app = Start-Process "$env:RUNNER_TEMP/verify/Notes App.exe" -ArgumentList '--smoke-test' -PassThru -Wait
+          if ($app.ExitCode -ne 0) { throw "Windows smoke test failed ($($app.ExitCode))" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ matrix.os }}
+          path: downloads/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [check, packages]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'Chris-Davisson/Notes_App'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.23.5'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          merge-multiple: true
+          path: downloads
+      - name: Refresh the rolling alpha
+        run: node scripts/rolling-alpha/publish.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
