@@ -322,3 +322,53 @@
   color: var(--color-text);
   background-color: var(--color-surface-raised);
 }
+
+.file-tree__grip {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tree-icon);
+  height: 100%;
+  color: var(--color-text-faint);
+  cursor: grab;
+}
+
+.file-tree__grip svg {
+  width: 0.85em;
+  pointer-events: none;
+}
+
+.file-tree__grip:active { cursor: grabbing; }
+
+.file-tree__lock {
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-self: flex-start;
+  margin: 0 0 var(--space-1) var(--ui-gap);
+  width: var(--ui-control);
+  height: var(--ui-control);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.file-tree__lock svg { width: var(--tree-icon); overflow: visible; }
+.file-tree__lock:hover { background: var(--color-surface-hover); }
+.file-tree__lock:focus-visible { outline: var(--size-edge-width) solid var(--color-focus-ring); }
+.file-tree__lock[aria-pressed="true"], .file-tree__grip:hover { color: var(--color-accent); }
+
+.file-tree__shackle {
+  transform-origin: 30% 46%;
+  transform: rotate(-28deg);
+  transition: transform var(--motion-fast) var(--motion-easing);
+}
+
+.file-tree__lock[aria-pressed="true"] .file-tree__shackle { transform: rotate(0); }
+
+@media (prefers-reduced-motion: reduce) {
+  .file-tree__shackle { transition: none; }
+}

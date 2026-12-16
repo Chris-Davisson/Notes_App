@@ -68,7 +68,13 @@ const permitted = (permission: string, url: string | undefined) =>
 const YOUTUBE_REFERER = 'https://dev.davisson.notesapp/';
 const pathsOf = (changes: FileChange[]): WsPath[] => changes.map((c) => (c.type === 'delete' ? c.path : c.stat.path));
 
+declare const __BUILD_COMMIT__: string;
+
 function registerAppHandlers(): void {
+  handle('app:checkUpdate', async () => {
+    const { publishedBuild } = await import('./updates');
+    return { installed: __BUILD_COMMIT__ || null, published: await publishedBuild() };
+  });
   selfSourceRoot = findSelfSourceRoot([app.getAppPath(), __dirname, process.cwd()]);
   handle('app:getInfo', () => ({
     name: app.getName(),

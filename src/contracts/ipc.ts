@@ -39,6 +39,7 @@ export const INVOKE_CHANNELS = {
   'agents:status': true,
   'agents:mode': true,
   'app:getInfo': true,
+  'app:checkUpdate': true,
   'appState:get': true,
   'appState:set': true,
   'app:selfStatus': true,

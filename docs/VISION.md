@@ -93,6 +93,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `autosaveDebounceMs` | 500 ms | Quiet time after the last edit before autosave |
 | `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
+| `updateCheckTimeoutMs` | 10 s | Timeout for the manual GitHub build check in Settings. |
 | `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
 | `watcherIgnoreGlobs` | `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
@@ -305,7 +306,9 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 
 ### Process Rules
 
-1. **The renderer is untrusted and offline.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`; IPC answers only the app's top-level frame; `APP_CSP` allows bundle scripts only, no `eval`, no network, plus `frame-src workspace-web: canvas-file: http: https:` (the web schemes exist only so main's frame guard intercepts and cancels navigations instead of Chromium replacing the frame with an error page). The sole network exception is a board/page YouTube embed from `youtube-nocookie.com`.
+The optional update check runs in main only when requested from General settings. It reads public release metadata from GitHub without workspace content. There is no background polling or automatic installation.
+
+1. **The renderer is untrusted and offline.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`; IPC answers only the app's top-level frame; `APP_CSP` allows bundle scripts only, no `eval`, no network, plus `frame-src workspace-web: canvas-file: http: https:` (the web schemes exist only so main's frame guard intercepts and cancels navigations instead of Chromium replacing the frame with an error page). The sole renderer network exception is a board/page YouTube embed from `youtube-nocookie.com`.
 2. **Web pages are a lower trust tier.** Workspace `.html` pages run only in `workspace-web://` frames with folder scope and `WEB_PAGE_CSP`; inline HTML/CSS/JS nodes run under `WEB_INLINE_CSP` with zero disk access.
 3. **A whiteboard card is inert until entered.** Exactly one card takes input at a time. Live cards render live without being entered, but take pointer input only when entered.
 4. **Every file opens editable.** The app writes only files you edited, only after the `mtime` check passes, and records the previous version in History first.

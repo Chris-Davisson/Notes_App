@@ -72,7 +72,8 @@ Defer these until dogfooding and alpha testing settle:
 
 ### Installers, Architectures & Update Policy
 - Switch `package.json`'s `build` targets from `dir` to distributable installers (macOS `.dmg`/`.zip` for `arm64` / `x64` or universal; Windows NSIS or MSI).
-- Make an explicit decision on updates: keep the app strictly offline with manual downloads, or design an opt-in release check / auto-updater and update `docs/VISION.md` and `ARCHITECTURE.md` in the same change.
+- **Settings → General → Check for updates** compares the commit embedded by GitHub Actions with the rolling alpha tag. Local builds without a commit show the published ID only. The check runs on request. Downloads and installation are manual.
+- Before enabling installation in the app, sign both platforms, notarize macOS, assign increasing versions to published builds, and publish matching updater metadata alongside the signed artifacts. Test upgrading from the previous installed version with unsaved notes and verify recovery after an interrupted download. Keep the portable ZIP on manual updates.
 
 ### Public Repository & Product Completeness
 - Add a root license file, third-party license notices, a changelog, and an in-app About / version view.

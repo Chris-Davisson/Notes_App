@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { mediaUrl } from '../../contracts/media-protocol';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewRendererProps } from '../../contracts/view-renderers';
@@ -7,6 +7,7 @@ import { extensionOf } from '../../shared/mime';
 import { wsBasename } from '../../shared/workspace-path';
 import { behavior } from '../../shared/config';
 import { api } from '../ipc';
+import { ThemeContext } from '../theme-engine/context';
 import { ReadingBar } from './ReadingBar';
 import { readingPlaces } from './reading-places';
 
@@ -32,7 +33,10 @@ const HexBinaryStudio = lazy(() => import('./BinaryStudios').then((m) => ({ defa
  * - Fonts (.ttf, .otf, .woff, .woff2) → Font Specimen & Glyph Matrix
  * - WASM & Arbitrary Binaries → WebAssembly / Magic-Byte / Hex & Strings Inspector
  */
-export function MediaView({ path, services, viewKey, onReady }: Pick<ViewRendererProps, 'path' | 'services' | 'viewKey' | 'onReady'>) {
+export function MediaView({ path, services, viewKey, onReady, autoFocus }: Pick<ViewRendererProps, 'path' | 'services' | 'viewKey' | 'onReady' | 'autoFocus'>) {
+  const engine = useContext(ThemeContext);
+  // Snapshot the preference on open. Restoring a workspace must stay quiet.
+  const [play] = useState(() => autoFocus && engine?.settings());
   const stat = useSyncExternalStore(services.files.subscribe, () => services.files.stat(path));
   const kind = fileKindOf(path);
   const ext = (extensionOf(path) ?? '').toLowerCase();
@@ -95,9 +99,9 @@ export function MediaView({ path, services, viewKey, onReady }: Pick<ViewRendere
     case 'image':
       return <ImageStudio path={path} url={url} sizeBytes={stat.size} />;
     case 'video':
-      return <VideoStudio path={path} url={url} />;
+      return <VideoStudio autoPlay={!!play && !!play.playVideoOnOpen} path={path} url={url} />;
     case 'audio':
-      return <AudioStudio path={path} url={url} />;
+      return <AudioStudio autoPlay={!!play && !!play.playAudioOnOpen} path={path} url={url} />;
     case 'pdf':
       return <PdfReader path={path} url={url} workspaceId={services.workspaceId} />;
     default:
@@ -265,7 +269,7 @@ function ImageStudio({ path, url, sizeBytes }: { path: WsPath; url: string; size
   );
 }
 
-function VideoStudio({ path, url }: { path: WsPath; url: string }) {
+function VideoStudio({ path, url, autoPlay }: { path: WsPath; url: string; autoPlay: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [loop, setLoop] = useState(false);
@@ -308,6 +312,7 @@ function VideoStudio({ path, url }: { path: WsPath; url: string }) {
       <div className="media-view media-view--image">
         <video
           ref={videoRef}
+          autoPlay={autoPlay}
           src={url}
           controls
           loop={loop}
@@ -319,7 +324,7 @@ function VideoStudio({ path, url }: { path: WsPath; url: string }) {
   );
 }
 
-function AudioStudio({ path, url }: { path: WsPath; url: string }) {
+function AudioStudio({ path, url, autoPlay }: { path: WsPath; url: string; autoPlay: boolean }) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const waveRef = useRef<HTMLCanvasElement>(null);
   const [peaks, setPeaks] = useState<Float32Array | null>(null);
@@ -429,6 +434,7 @@ function AudioStudio({ path, url }: { path: WsPath; url: string }) {
         )}
         <audio
           ref={audioRef}
+          autoPlay={autoPlay}
           src={url}
           controls
           loop={loop}

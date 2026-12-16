@@ -162,7 +162,7 @@ export function ViewRenderer(props: ViewRendererProps) {
         </Suspense>
       );
     case 'media':
-      return <MediaView path={path} services={services} viewKey={viewKey} onReady={onReady} />;
+      return <MediaView key={path} autoFocus={autoFocus} path={path} services={services} viewKey={viewKey} onReady={onReady} />;
     case 'web':
       return <LiveWebView key={`${viewKey}:${path}`} path={path} buffers={services.buffers} autoFocus={autoFocus} onReady={onReady} />;
   }

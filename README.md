@@ -4,7 +4,7 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 
 ![Notes App demo showing Markdown live preview, linked Kanban tasks, Notebook Pages with live inline HTML, infinite Canvas boards, sandboxed local HTML tools, Notebook Binder mode, and AI Context Bundles](docs/assets/demo.gif)
 
-[Download the rolling alpha](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1) for Apple Silicon or Windows x64. Successful pushes to `main` refresh the same three downloads. Check the build commit on the release page and download again to update. See the [release process](docs/RELEASE.md#rolling-alpha).
+[Download the rolling alpha](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1) for Apple Silicon or Windows x64. Successful pushes to `main` refresh the same three downloads. Use **Settings → General → Check for updates** to compare the installed build with GitHub. **View downloads** opens the release page for manual installation. See the [release process](docs/RELEASE.md#rolling-alpha).
 
 ## Where to Start (Humans & AI Agents)
 
@@ -36,7 +36,8 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 - **Properties form:** use **Properties: Add Property** in the command palette to start a YAML header. Edit text, numbers, checkboxes, dates and lists in the form. Use **Edit as text** for nested properties, multiline values and lists with comments on individual items.
 - **Move images by dragging:** in Markdown, drag a picture to a new spot; a line shows where it will land, and Escape cancels.
 - **Tidy tables:** turn on *Tidy Markdown tables* in Settings → General to align a table when you leave it. To format the whole note once, run **Table: Line Up All Tables in Note** from the command palette. Undo reverses the formatting in one step.
-- **Pins and file order:** right-click → **Pin to Top** keeps files and folders above the tree. Settings → Display → **Sort files** orders by name, date modified, date created, or **Manual** (drag rows where you want them).
+- **Pins and file order:** right-click → **Pin to Top** keeps files and folders above the tree. Settings → Display → **Sort files** orders by name, date modified, date created, or **Manual**. Drag the dotted grip on the left to reorder within the same folder. Drag the name to move a file into another folder. The bottom-left padlock appears only in Manual mode and disables dragging rows and pins. Other sort modes ignore the saved lock.
+- **Default views and playback.** In **Settings → General**, choose a file type and its opening view. For example, choose `.md` and **Article**. Select **Automatic** to follow note properties again. Audio and video have separate **Play on open** switches, both off by default. Restored tabs stay quiet.
 - **Reading places:** the reader remembers your PDF page or EPUB chapter and scroll position. Add or jump to bookmarks in the toolbar. Places and bookmarks stay in local workspace settings and follow moves and renames made in the app. PDF tracking depends on the built-in viewer reporting its page.
 - **Kanban boards:** `.kanban` files (and `.md` files carrying Obsidian `kanban-plugin:` YAML frontmatter) open as drag-and-drop Kanban boards with Board/List layouts, `#tag` filters, due dates, WIP limits, and archives, switching cleanly to `Markdown` or `Code`/`Text`.
 - **Live Web & Data/Media studios:** Sandboxed offline `workspace-web://` preview with hot-reload for `.html`/`.css`/`.js`, plus built-in viewers/editors for PDF, images/SVG, video/audio, CSV/TSV/JSONL spreadsheets, JSON/GeoJSON, Jupyter `.ipynb`, Mermaid/Excalidraw diagrams, 3D meshes, archives/Office/EPUB, read-only SQLite, fonts, and WASM/hex.

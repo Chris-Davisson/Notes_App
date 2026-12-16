@@ -14,6 +14,25 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe('app settings', () => {
+  it('keeps only valid per-extension views and explicit playback and drag settings', async () => {
+    const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    const prefs = { playAudioOnOpen: true, playVideoOnOpen: true, treeLocked: true };
+    await open().set({ ...prefs, defaultViews: { md: 'article', html: 'code', jpg: 'article', csv: 'rich', unknown: 'code' } });
+    const saved = await open().get();
+    expect(saved.defaultViews).toEqual({ md: 'article', html: 'code' });
+    expect(saved).toMatchObject(prefs);
+    await open().set({ defaultViews: {}, treeLocked: false, playAudioOnOpen: false, playVideoOnOpen: false });
+    const reset = await open().get();
+    for (const key of [...Object.keys(prefs), 'defaultViews']) expect(reset).not.toHaveProperty(key);
+  });
+
+  it('merges overlapping preference changes in submission order', async () => {
+    const file = join(dir, 'settings.json');
+    const settings = new SettingsStore(file, join(dir, 'themes'));
+    await Promise.all([settings.set({ treeLocked: true }), settings.set({ playVideoOnOpen: true }), settings.set({ defaultViews: { md: 'article' } })]);
+    expect(await new SettingsStore(file, join(dir, 'themes')).get()).toMatchObject({ treeLocked: true, playVideoOnOpen: true, defaultViews: { md: 'article' } });
+  });
+
   it('stores only interface parts turned off, and the modes offered', async () => {
     const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
     await open().set({ showWordCount: false, showContextButton: true, showExternalChanges: false, viewModes: 'both', shellMode: 'notebook' });

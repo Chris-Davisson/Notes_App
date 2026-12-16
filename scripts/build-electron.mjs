@@ -31,6 +31,7 @@ await Promise.all([
   build({
     ...common,
     entryPoints: ['src/main/index.ts'],
+    define: { __BUILD_COMMIT__: JSON.stringify(process.env.GITHUB_SHA ?? '') },
     outfile: 'dist-electron/main.cjs',
     plugins: [lazyMarkdown],
     // Keep import() of md.cjs a plain require, which works inside the asar archive.

@@ -113,6 +113,8 @@ const BY_EXTENSION: Record<string, FileKind> = {
   iso: 'other',
 };
 
+export const knownExtensions = Object.keys(BY_EXTENSION);
+
 /** Anything not listed is read as text; a binary file shows in the universal binary inspector once its read says so. */
 export function fileKindOf(path: WsPath | string): FileKind {
   const name = path.slice(path.lastIndexOf('/') + 1);

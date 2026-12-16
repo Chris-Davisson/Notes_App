@@ -1,0 +1,74 @@
+/** Exercise drag safeguards and opening preferences in an isolated workspace. */
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { _electron as electron } from 'playwright';
+
+const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-preferences-'));
+const workspace = join(root, 'Workspace');
+const profile = join(root, 'Profile');
+let app;
+try {
+  await mkdir(profile);
+  await mkdir(join(workspace, 'Folder'), { recursive: true });
+  const files = { 'Test.md': '# Title', 'Folder/Inside.md': 'Child', 'Tune.wav': '', 'Clip.mp4': '', 'Board.md': '---\nkanban-plugin: board\n---\n\n## Inbox\n' };
+  for (const [path, text] of Object.entries(files)) await writeFile(join(workspace, path), text);
+  app = await electron.launch({
+    args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
+    env: { ...process.env, NODE_ENV: 'production', NOTES_TEST_PROFILE: profile },
+  });
+  const page = await app.firstWindow();
+  page.setDefaultTimeout(10000);
+  const by = (name) => page.getByTestId(name);
+  const row = (name) => page.locator('.file-tree__row[data-path="' + name + '"]');
+  await by('start-pane').waitFor();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
+  const sort = by('settings-tree-sort');
+  await sort.waitFor();
+  assert.equal(await page.locator('.file-tree__lock').count(), 0);
+  await sort.selectOption('manual');
+  const grip = row('Test.md').locator('.file-tree__grip');
+  await grip.waitFor();
+  const lock = page.getByRole('button', { name: 'Lock file positions' });
+  await lock.click();
+  await grip.waitFor({ state: 'detached' });
+  assert.equal(await row('Test.md').evaluate(el => el.draggable), false);
+  for (const mode of ['name', 'modified', 'created']) {
+    await sort.selectOption(mode);
+    await lock.waitFor({ state: 'detached' });
+    assert.equal(await row('Test.md').evaluate(el => el.draggable), true);
+    await sort.selectOption('manual');
+    await lock.waitFor();
+    assert.equal(await lock.getAttribute('aria-pressed'), 'true');
+    assert.equal(await row('Test.md').evaluate(el => el.draggable), false);
+  }
+  await lock.click();
+  await grip.waitFor();
+  // A grip drop directly over a folder can only change sibling order.
+  await grip.dragTo(row('Folder'), { targetPosition: { x: 20, y: 7 } });
+  await page.waitForFunction(() => document.querySelector('.file-tree__row')?.dataset.path === 'Test.md');
+  await row('Folder').click();
+  await grip.dragTo(row('Folder/Inside.md'));
+  assert.equal(await readFile(join(workspace, 'Test.md'), 'utf8'), '# Title');
+  await by('settings-tab-general').click();
+  await by('default-view').selectOption('article');
+  await page.getByLabel('Play audio on open').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="default-view"]').value === 'article' &&
+    [...document.querySelectorAll('label')].some(el => el.textContent.includes('Play audio on open') && el.querySelector('input')?.checked));
+  await row('Test.md').click();
+  await by('article-view').waitFor();
+  await row('Board.md').click();
+  await by('view-kanban').waitFor();
+  await row('Tune.wav').click();
+  assert.equal(await page.locator('audio').evaluate(el => el.autoplay), true);
+  await row('Clip.mp4').click();
+  assert.equal(await page.locator('video').evaluate(el => el.autoplay), false);
+  console.log('OK  Tree lock, sibling-only drag, Article default, Kanban and independent media playback preferences');
+} catch (error) {
+  if (app) console.error(await (await app.firstWindow()).locator('body').innerText());
+  throw error;
+} finally {
+  await app?.close();
+  await rm(root, { recursive: true, force: true });
+}

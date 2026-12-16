@@ -33,6 +33,7 @@ export interface SelfBuildResult {
 export const AUTO_UPDATE_LINKS_KEY = 'refs.autoUpdateLinks';
 
 export interface AppInvoke {
+  'app:checkUpdate': { args: []; result: { installed: string | null; published: string | null } };
   'app:getInfo': { args: []; result: AppInfo };
   /** Small per-workspace UI state (expanded folders, last open file). JSON values only. */
   'appState:get': { args: [workspaceId: string, key: string]; result: unknown };

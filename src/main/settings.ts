@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type AppSettings, type CustomTheme, INTERFACE_PARTS, type TokenOverrides } from '../contracts/theme-engine';
+import { cleanViews } from '../shared/file-kind/views';
 import { getConfig } from '../shared/config';
 import { readJson, writeJsonAtomic } from './app-data';
 
@@ -18,6 +19,7 @@ const MAX_FONT = 300;
 
 export class SettingsStore {
   private cache: AppSettings | null = null;
+  private writes = Promise.resolve();
 
   constructor(
     private readonly file: string,
@@ -33,15 +35,22 @@ export class SettingsStore {
     return this.cache;
   }
 
-  async set(patch: Partial<AppSettings>): Promise<AppSettings> {
+  // Overlapping controls must merge against the last successful save.
+  set(patch: Partial<AppSettings>): Promise<AppSettings> {
+    const save = this.writes.then(() => this.savePatch(patch));
+    this.writes = save.then(() => {}, () => {});
+    return save;
+  }
+
+  private async savePatch(patch: Partial<AppSettings>): Promise<AppSettings> {
     const current = await this.get();
     const mergedKeymap = patch.keymap !== undefined ? patch.keymap : current.keymap;
     const next = this.clean(
       { ...current, ...patch, typography: { ...current.typography, ...(patch.typography ?? {}) }, ...(mergedKeymap ? { keymap: mergedKeymap } : {}) },
       await this.themeIds(),
     );
-    this.cache = next;
     await writeJsonAtomic(this.file, next);
+    this.cache = next;
     return next;
   }
 
@@ -95,6 +104,7 @@ export class SettingsStore {
     const d = this.defaults();
     const v = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
     const t = (typeof v.typography === 'object' && v.typography !== null ? v.typography : {}) as Record<string, unknown>;
+    const defaultViews = cleanViews(v.defaultViews);
     const presets = Object.keys(getConfig().tokens.themes);
     const theme = typeof v.theme === 'string' && (presets.includes(v.theme) || customIds.has(v.theme)) ? v.theme : d.theme;
     const [min, max] = getConfig().behavior.fontScaleRange;
@@ -128,6 +138,10 @@ export class SettingsStore {
         ? { fileIconTheme: v.fileIconTheme } : {}),
       ...(v.fileExtensions === 'hidden' || v.fileExtensions === 'tag' ? { fileExtensions: v.fileExtensions } : {}),
       ...(v.treeSort === 'modified' || v.treeSort === 'created' || v.treeSort === 'manual' ? { treeSort: v.treeSort } : {}),
+      ...(v.treeLocked === true ? { treeLocked: true } : {}),
+      ...(v.playAudioOnOpen === true ? { playAudioOnOpen: true } : {}),
+      ...(v.playVideoOnOpen === true ? { playVideoOnOpen: true } : {}),
+      ...(Object.keys(defaultViews).length ? { defaultViews } : {}),
       ...(v.vimKeybindings === true ? { vimKeybindings: true } : {}),
       ...(v.formatTables === true ? { formatTables: true } : {}),
       ...Object.fromEntries(INTERFACE_PARTS.filter((part) => v[part] === false).map((part) => [part, false])),

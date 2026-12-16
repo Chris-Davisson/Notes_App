@@ -1,4 +1,5 @@
 import { createDropHandler } from './drops';
+import { preferredView } from '../../shared/file-kind/views';
 import { fileKindOf } from '../../shared/file-kind';
 import { AppendNotePrompt } from './AppendNotePrompt';
 import { appendToNote } from './note-actions';
@@ -66,8 +67,6 @@ const LAST_PATH_KEY = 'pane.lastPath';
 const EMPTY_BOARD = '{\n\t"nodes": [],\n\t"edges": []\n}\n';
 
 const newId = () => crypto.randomUUID();
-/** A double-click puts back the tab its first click replaced only if that click was this recent. */
-const fileTab = (path: WsPath, view?: ViewMode): TabContent => ({ type: 'file', path, view: view ?? viewRuleFor(path).default });
 
 interface MovePromptState {
   from: WsPath;
@@ -293,6 +292,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       }),
     [workspace.id, info, buffers],
   );
+  const fileTab = useCallback((path: WsPath, view?: ViewMode): TabContent => ({
+    type: 'file', path, view: view ?? preferredView(path, engine.settings()?.defaultViews),
+  }), [engine]);
   const treeSort = settings?.treeSort ?? 'name';
   useEffect(() => tree.setSort(treeSort), [tree, treeSort]);
   const fatigue = useMemo(
@@ -371,7 +373,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       requestAnimationFrame(() => api.send('app:workspaceShown', workspace.id));
     });
     return stop;
-  }, [tree, workspace.id, firstPaint, terminals]);
+  }, [tree, workspace.id, firstPaint, terminals, fileTab]);
 
   // The session is saved on every change (a divider drag changes it once, on release).
   useEffect(() => {
@@ -433,7 +435,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     },
     [setLayout],
   );
-  const openFile = useCallback((path: WsPath, view?: ViewMode) => openContent(fileTab(path, view)), [openContent]);
+  const openFile = useCallback((path: WsPath, view?: ViewMode) => openContent(fileTab(path, view)), [openContent, fileTab]);
   const openTask = (task: LinkedTask) => {
     setTaskPrompt(null);
     requestReveal(task.board, { line: task.line, text: task.raw, ranges: [] });
@@ -446,9 +448,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
    */
   const lastReplace = useRef<{ path: WsPath; pane: string; tab: string; previous: TabContent; at: number } | null>(null);
   const openInPlace = useCallback(
-    (path: WsPath) => {
+    (path: WsPath, view?: ViewMode) => {
       const l = latest.current;
-      const content = fileTab(path);
+      const content = fileTab(path, view);
       const pane = l ? findPane(l, l.activePane) : undefined;
       const tab = activeTab(pane);
       if (tab && sameContent(tab.content, content)) return;
@@ -464,7 +466,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       setLayout((cur) => (cur ? applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId) : cur));
       setFocusTab(fresh.id);
     },
-    [openContent, buffers, setLayout],
+    [openContent, buffers, setLayout, fileTab],
   );
   const openInNewTab = useCallback(
     (path: WsPath) => {
@@ -477,7 +479,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       }
       openContent(fileTab(path), last?.path === path ? last.pane : undefined);
     },
-    [openContent, setLayout],
+    [openContent, setLayout, fileTab],
   );
 
   const onDropPath = useCallback(
@@ -491,7 +493,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         return next;
       });
     },
-    [tree, openContent, setLayout],
+    [tree, openContent, setLayout, fileTab],
   );
 
   const importDrop = useMemo(() => createDropHandler(tree, workspace.sessionId, setNotice), [tree, workspace.sessionId]);
@@ -635,16 +637,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       await tree.refresh();
       tree.reveal(path);
       if (kind === 'canvas') {
-        openContent(fileTab(path), undefined, false);
+        openContent(fileTab(path, 'board'), undefined, false);
         setRenameRequest((cur) => ({ path, token: (cur?.token ?? 0) + 1 }));
       } else {
         requestTitleFocus(path);
-        openInPlace(path);
+        openInPlace(path, viewRuleFor(path).default);
       }
     } catch (error) {
       setNotice(error instanceof Error ? error.message : String(error));
     }
-  }, [tree, openContent, openInPlace]);
+  }, [tree, openContent, openInPlace, fileTab]);
   const creationItems = (dir: WsPath) => [
     { label: 'New Note', run: () => void createDocument(dir, 'md') },
     { label: 'New Article', run: () => void createDocument(dir, 'article') },
@@ -1066,6 +1068,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           ) : (
             <FileTreeView
               importDrop={importDrop}
+              locked={!!settings?.treeLocked}
+              onLockChange={(treeLocked) => void engine.set({ treeLocked })}
               showHiddenFiles={settings?.showHiddenFiles === true}
               fileExtensions={settings?.fileExtensions ?? 'inline'}
               tree={tree}
@@ -1148,7 +1152,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             }
             tree.reveal(path);
             if (naming.article) openForEditing(path);
-            openInPlace(path);
+            openInPlace(path, viewRuleFor(path).default);
           }}
         />}
         <RecoveryNotices

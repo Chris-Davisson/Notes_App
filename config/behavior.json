@@ -3,6 +3,7 @@
   "tokenCountDebounceMs": 250,
   "richSaveDebounceMs": 250,
   "closeFlushTimeoutMs": 2000,
+  "updateCheckTimeoutMs": 10000,
   "textSizeLimitBytes": 2097152,
   "watcherIgnoreGlobs": [".git", "node_modules", "dist", "dist-*", "build", "out", "target", ".next", "__pycache__", ".venv"],
   "renameRetryCount": 5,

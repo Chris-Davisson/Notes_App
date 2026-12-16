@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
@@ -31,7 +31,9 @@ const SourceFallback = lazy(() => import('../code-view/SourceFallback'));
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
 const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
-import { useShows } from '../theme-engine/context';
+import { extensionOf } from '../../shared/mime';
+import { preferredView } from '../../shared/file-kind/views';
+import { ThemeContext, useShows } from '../theme-engine/context';
 const SettingsView = lazy(() => import('../theme-engine/SettingsView').then((m) => ({ default: m.SettingsView })));
 const SearchView = lazy(() => import('../search-view/SearchView').then((m) => ({ default: m.SearchView })));
 const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -124,6 +126,7 @@ export function PaneView(props: PaneViewProps) {
 
   // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view, and articles
   // (`layout: article`) in Article view, once per tab+path, while still letting the user switch that tab back.
+  const engine = useContext(ThemeContext);
   const checkedKanbanRef = useRef(new Set<string>());
   useEffect(() => {
     if (!tab || content?.type !== 'file' || !buffer) return;
@@ -131,9 +134,9 @@ export function PaneView(props: PaneViewProps) {
     const key = `${tab.id}:${content.path}`;
     if (checkedKanbanRef.current.has(key)) return;
     checkedKanbanRef.current.add(key);
-    if (content.view !== 'markdown' || editOnOpen.delete(content.path)) return;
+    if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && content.view !== 'article')) return;
     if (isObsidianKanbanMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
-    else if (isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
+    else if (content.view === 'markdown' && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? ''] && isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
   }, [tab, content, buffer, pane.id, dispatch]);
 
   const bar = (isCollapsed: boolean) =>
@@ -244,7 +247,7 @@ export function PaneView(props: PaneViewProps) {
           <button
             type="button"
             className="app-shell__link"
-            onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'file', path: content.path, view: viewRuleFor(content.path).default } })}
+            onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'file', path: content.path, view: preferredView(content.path, engine?.settings()?.defaultViews) } })}
           >
             Back to file
           </button>
@@ -384,7 +387,8 @@ export function PaneView(props: PaneViewProps) {
                 autoFocus={props.focusTab === tab.id}
                 onOpen={(p, snippet) => {
                   if (snippet) requestReveal(p, snippet);
-                  services.open(p, snippet?.target?.kind === 'edge' ? 'board' : undefined);
+                  // A text match needs an editor that can reveal its exact offset.
+                  services.open(p, snippet?.target?.kind === 'edge' ? 'board' : snippet && fileKindOf(p) === 'note' ? 'markdown' : undefined);
                 }}
               />
             </Suspense>

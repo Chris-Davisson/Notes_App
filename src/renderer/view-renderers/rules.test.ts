@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { preferredView } from '../../shared/file-kind/views';
 import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from './rules';
 
 describe('default view by extension (Clarification 3 + Universal Studios)', () => {
+  it('uses the exact extension regardless of case and ignores incompatible modes', () => {
+    expect(preferredView('notes/A.MD', { md: 'article' })).toBe('article');
+    expect(preferredView('notes/A.mdx', { md: 'article' })).toBe('markdown');
+    expect(preferredView('a.txt', { txt: 'article' })).toBe('code');
+    expect(preferredView('a.canvas', { canvas: 'page' })).toBe('page');
+  });
+
   it.each([
     ['notes/a.md', 'markdown', ['markdown', 'article', 'code']],
     ['a.markdown', 'markdown', ['markdown', 'article', 'code']],

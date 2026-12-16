@@ -1,3 +1,5 @@
+import type { ViewMode } from './view-renderers';
+
 /**
  * Block: theme-engine (renderer). Themes are token overrides (VISION §1,
  * "Nothing visual or tunable is hardcoded"): the build compiles
@@ -72,6 +74,10 @@ export interface AppSettings {
   fileExtensions?: 'inline' | 'hidden' | 'tag';
   /** `'name'` when absent. */
   treeSort?: TreeSort;
+  treeLocked?: boolean;
+  defaultViews?: Record<string, ViewMode>;
+  playAudioOnOpen?: boolean;
+  playVideoOnOpen?: boolean;
   vimKeybindings?: boolean;
   /** Line up a Markdown table's pipes and dashes in the file when the caret leaves it (`false` by default). */
   formatTables?: boolean;

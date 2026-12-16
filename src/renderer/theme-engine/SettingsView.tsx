@@ -6,6 +6,9 @@ import { type AppSettings, type CustomTheme, type InterfacePart, shows, type Vie
 import { behavior, getConfig } from '../../shared/config';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
+import { configurableExtensions, viewRuleFor } from '../../shared/file-kind/views';
+import { viewLabelFor } from '../view-renderers/rules';
+import type { ViewMode } from '../../contracts/view-renderers';
 import { AgentSettings } from './AgentSettings';
 import { ThemeContext } from './context';
 import type { ThemeEngine } from '.';
@@ -544,6 +547,8 @@ export function SettingsView({
         </label>
       </section>
 
+      <OpeningSettings settings={settings} engine={engine} />
+      <UpdateSettings />
       <AgentSettings sessionId={sessionId} refresh={onRefreshTree} />
 
       {/* 5. Live Keymap & Shortcut Recorder */}
@@ -623,6 +628,81 @@ type SettingsPage = 'display' | 'general';
 let lastPage: SettingsPage = 'display';
 
 /** A checkbox for an optional interface part (on unless turned off). */
+function UpdateSettings() {
+  const [checking, setChecking] = useState(false);
+  const [message, setMessage] = useState('');
+  const check = async () => {
+    setChecking(true);
+    setMessage('');
+    try {
+      const { installed, published } = await api.invoke('app:checkUpdate');
+      if (!published) setMessage('Could not reach the release. Check your connection and try again.');
+      else if (!installed) setMessage(`Published build ${published.slice(0, 7)}. This local build has no release ID.`);
+      else if (installed === published) setMessage(`You’re up to date (build ${installed.slice(0, 7)}).`);
+      else setMessage(`Build ${published.slice(0, 7)} is available. You have ${installed.slice(0, 7)}. Download the release to update.`);
+    } catch {
+      setMessage('Could not check for updates. Try again later.');
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <section className="settings__section">
+      <h2 className="settings__heading">Updates</h2>
+      <p className="settings__note">Check GitHub for the latest alpha on demand. No workspace data is sent. Install downloads manually.</p>
+      <div className="settings__row">
+        <button className="settings__btn" type="button" disabled={checking} onClick={() => void check()}>
+          {checking ? 'Checking…' : 'Check for updates'}
+        </button>
+        <button className="settings__btn" type="button" onClick={() => window.open('https://github.com/Chris-Davisson/Notes_App/releases/latest', '_blank', 'noopener,noreferrer')}>View downloads</button>
+      </div>
+      <p className="settings__note" role="status">{message}</p>
+    </section>
+  );
+}
+
+function OpeningSettings({ settings, engine }: { settings: AppSettings; engine: ThemeEngine }) {
+  const [ext, setExt] = useState('md');
+  const file = 'example.' + ext;
+  const rule = viewRuleFor(file);
+  const defaults = settings.defaultViews ?? {};
+  const choose = (value: string) => {
+    const defaultViews = { ...defaults };
+    if (value) defaultViews[ext] = value as ViewMode;
+    else delete defaultViews[ext];
+    void engine.set({ defaultViews });
+  };
+  return (
+    <section className="settings__section">
+      <h2 className="settings__heading">Default views</h2>
+      <p className="settings__note">Choose how each file type opens. Existing tabs keep their view. Automatic follows note properties and the app’s built-in defaults.</p>
+      <label className="settings__row">
+        <span>File type</span>
+        <select value={ext} onChange={(event) => setExt(event.target.value)}>
+          {configurableExtensions.map((key) => <option key={key} value={key}>.{key}{defaults[key] ? ' · ' + viewLabelFor('file.' + key, defaults[key]) : ''}</option>)}
+        </select>
+      </label>
+      <label className="settings__row">
+        <span>Open .{ext} in</span>
+        <select data-testid="default-view" value={defaults[ext] ?? ''} onChange={(event) => choose(event.target.value)}>
+          <option value="">Automatic</option>
+          {rule.allowed.map((view) => <option key={view} value={view}>{viewLabelFor(file, view)}</option>)}
+        </select>
+      </label>
+      <h2 className="settings__heading">Play on open</h2>
+      <p className="settings__note">Applies when you open a file directly. Restored tabs and embedded media stay paused.</p>
+      <label className="settings__row">
+        <input type="checkbox" checked={!!settings.playAudioOnOpen} onChange={(e) => void engine.set({ playAudioOnOpen: e.target.checked })} />
+        <span>Play audio on open</span>
+      </label>
+      <label className="settings__row">
+        <input type="checkbox" checked={!!settings.playVideoOnOpen} onChange={(e) => void engine.set({ playVideoOnOpen: e.target.checked })} />
+        <span>Play video on open</span>
+      </label>
+    </section>
+  );
+}
+
 function PartToggle({ settings, engine, part, label }: { settings: AppSettings; engine: ThemeEngine; part: InterfacePart; label: string }) {
   return (
     <label className="settings__row">
