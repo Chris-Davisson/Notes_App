@@ -48,7 +48,11 @@ try {
     return writes;
   });
   const button = (name) => page.getByRole('button', { name, exact: true });
-  const settings = () => page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
+  // AI agents is on the General page of Settings.
+  const settings = async () => {
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
+    await page.getByTestId('settings-tab-general').click();
+  };
   await page.getByTestId('start-pane').waitFor();
   await settings();
   const enable = page.getByLabel('Enable local MCP for this workspace session');
@@ -168,6 +172,35 @@ try {
   await assert.rejects(disk(wiki.path), { code: 'ENOENT' });
   await call('create_wiki', wiki);
   assert.equal(await disk(wiki.path), preview.text);
+  // A wiki article: checked links and image, opens in Article view.
+  await writeFile(join(workspace, 'Ideas', 'cover.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==', 'base64'));
+  await page.waitForTimeout(800);
+  const article = {
+    path: 'Ideas/Launch plan.md', title: 'Launch plan', summary: 'How the project ships', aliases: ['Go-live'], tags: ['project'],
+    image: 'Ideas/cover.png', facts: [{ label: 'Owner', value: 'Ana' }, { label: 'Target date', value: '2027-03-01' }],
+    lead: 'The **launch plan** sets out how the project ships.', sections: [{ heading: 'Stages', body: 'Beta, then general release.' }, { heading: 'Risks', body: 'Timing.' }],
+    seeAlso: [{ path: wiki.path, summary: 'All project notes' }], sources: [{ path: 'Plan.md' }],
+  };
+  assert.match(await call('preview_article', { ...article, facts: [{ label: 'Image', value: 'x' }] }, true), /Rename the fact/);
+  assert.match(await call('preview_article', { ...article, seeAlso: [{ path: 'Missing.md' }] }, true), /list_documents/);
+  const articlePreview = await call('preview_article', article);
+  await assert.rejects(disk(article.path), { code: 'ENOENT' });
+  assert.equal((await call('create_article', article)).opensAs, 'article');
+  const articleText = await disk(article.path);
+  assert.equal(articleText, articlePreview.text);
+  for (const expected of ['layout: article', 'image: "./cover.png"', 'owner: Ana', 'target-date: "2027-03-01"', '- [Index](../Index.md) — All project notes', '- [Plan](../Plan.md)']) {
+    assert.ok(articleText.includes(expected), expected);
+  }
+  const ideas = page.locator('.file-tree__row[data-path="Ideas"]');
+  const ideasOpen = (await ideas.getAttribute('aria-expanded')) === 'true';
+  if (!ideasOpen) await ideas.click();
+  await page.locator('.file-tree__row[data-path="Ideas/Launch plan.md"]').click();
+  await page.getByTestId('article-infobox').filter({ hasText: 'Target date' }).waitFor();
+  await page.locator('.article__infobox img').waitFor();
+  await page.locator('.article__contents').first().waitFor({ state: 'attached' });
+  console.log('OK  Wiki article created over MCP and opened in Article view');
+  if (!ideasOpen) await ideas.click();
+  await settings();
   const links = (await call('links', { path: draft.path })).links;
   assert.ok(links.some((l) => l.path === wiki.path && l.direction === 'in'));
   assert.ok(links.some((l) => l.path === 'Plan.md' && l.direction === 'out'));

@@ -451,6 +451,8 @@ try {
   // Scene 6: Notebook / Binder mode + Light theme preview
   await open('Architecture.page');
   await by('notebook-page').waitFor();
+  // The mode switch shows only with both modes offered (Settings → Display).
+  await page.evaluate(() => window.notesApi.invoke('settings:set', { viewModes: 'both' }));
   await by('shell-mode-toggle').click();
   await by('binder-sidebar').waitFor();
   await settle(350);

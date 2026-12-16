@@ -1,3 +1,4 @@
+import { shows } from '../../contracts/theme-engine';
 import { behavior } from '../../shared/config';
 import type { ThemeEngine } from '../theme-engine';
 import TokenWorker from './token-count.worker?worker';
@@ -33,7 +34,18 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
   size.append(label, tokens);
   let timer: number | undefined;
   let id = 0;
-  let enabled = engine?.settings()?.showTokenCount !== false;
+  // Settings → Display → Interface: words, tokens and Ln/Col each switch off; with all three off the footer goes.
+  const flags = () => {
+    const s = engine?.settings();
+    return { words: shows(s, 'showWordCount'), tokens: shows(s, 'showTokenCount'), cursor: shows(s, 'showCursorPosition') };
+  };
+  let shown = flags();
+  let enabled = shown.tokens;
+  const apply = () => {
+    size.hidden = !shown.words && !shown.tokens;
+    cursor.hidden = !shown.cursor;
+    dom.hidden = !shown.words && !shown.tokens && !shown.cursor;
+  };
   const cancel = () => {
     window.clearTimeout(timer);
     pending.delete(id);
@@ -44,20 +56,29 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
     if (!enabled) return;
     timer = window.setTimeout(() => {
       id = ++sequence;
-      pending.set(id, (n) => { tokens.textContent = ' · ' + number.format(n) + (n === 1 ? ' token' : ' tokens'); });
+      pending.set(id, (n) => { tokens.textContent = (shown.words ? ' · ' : '') + number.format(n) + (n === 1 ? ' token' : ' tokens'); });
       counter().postMessage({ id, parts: read() });
     }, behavior('tokenCountDebounceMs'));
   };
+  let last: { total: number; selection: number | null } = { total: 0, selection: null };
+  const showWords = () => {
+    label.data = !shown.words ? '' : last.selection === null ? words(last.total) : words(last.selection) + ' selected';
+  };
   const stop = engine?.subscribe(() => {
-    const next = engine.settings()?.showTokenCount !== false;
-    if (next === enabled) return;
-    enabled = next;
+    const next = flags();
+    if (next.words === shown.words && next.tokens === shown.tokens && next.cursor === shown.cursor) return;
+    shown = next;
+    apply();
+    showWords();
+    enabled = shown.tokens;
     recount();
   });
+  apply();
   let wasSelected = false;
   return {
     render(total: number, selection: number | null, line: number, col: number, changed: boolean) {
-      label.data = selection === null ? words(total) : words(selection) + ' selected';
+      last = { total, selection };
+      showWords();
       size.title = selection === null ? 'Estimated word count' : words(total) + ' in this file';
       cursor.textContent = 'Ln ' + number.format(line) + ', Col ' + number.format(col);
       dom.title = cursor.textContent;

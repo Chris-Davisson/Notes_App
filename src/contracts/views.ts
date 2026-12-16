@@ -97,6 +97,8 @@ export interface WhiteboardViewProps {
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor an entered text card mounts (Phase 4 decision 12). */
   renderTextEditor(props: RichTextEditorProps): ReactNode;
+  /** A note card shown as a wiki article from its saved text; view-renderers supplies it. Without it, note cards offer no Article view. */
+  renderArticle?(path: WsPath, text: string): ReactNode;
   /** A live HTML card's page: web-view's Live Web frame at the card's size (Phase 5 decision 30); view-renderers supplies it. */
   renderPage(path: WsPath): ReactNode;
   /**

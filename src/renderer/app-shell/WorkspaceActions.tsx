@@ -1,23 +1,28 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
+import type { ViewModes } from '../../contracts/theme-engine';
 import { wsBasename, wsDirname } from '../../shared/workspace-path';
 import type { FileTreeHandle } from '../file-tree';
 import { isNotebookPageFile } from './binder-model';
 import { FileIcon, Icon } from '../styles/Icon';
 import './workspace-actions.css';
 
-const icons = { newNote: 'note', newPage: 'page', newKanban: 'kanban', newBoard: 'board', newFile: 'code' } as const;
-const kinds = { newNote: 'Markdown note', newPage: 'Notebook page', newBoard: 'Canvas board', newKanban: 'Kanban board', newFile: 'New file' };
+const icons = { newNote: 'note', newArticle: 'article', newPage: 'page', newKanban: 'kanban', newBoard: 'board', newFile: 'code' } as const;
+const kinds = { newNote: 'Markdown note', newArticle: 'Wiki article', newPage: 'Notebook page', newBoard: 'Canvas board', newKanban: 'Kanban board', newFile: 'New file' };
 type Kind = keyof typeof kinds;
 
 interface Actions {
   notebook: boolean;
+  /** Modes offered (Settings → Display); the switch shows only with both. */
+  modes?: ViewModes;
+  /** The New terminal button (Settings → Display). */
+  terminal?: boolean;
   registry: CommandRegistry;
   destination: string;
 }
 
-export function WorkspaceActions({ notebook, registry, destination }: Actions) {
+export function WorkspaceActions({ notebook, modes = 'both', terminal = true, registry, destination }: Actions) {
   const [expanded, setExpanded] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -36,13 +41,13 @@ export function WorkspaceActions({ notebook, registry, destination }: Actions) {
 
   return (
     <div className="workspace-actions">
-      <div className="workspace-modes" role="group" aria-label="View mode">
+      {modes === 'both' && <div className="workspace-modes" role="group" aria-label="View mode">
         {['Workspace', 'Notebook'].map((label) => {
           const selected = (label === 'Notebook') === notebook;
           return <button key={label} aria-pressed={selected} aria-label={label} title={label} data-testid={selected ? undefined : 'shell-mode-toggle'}
             onClick={() => !selected && registry.run('toggleNotebookMode')}><Icon name={label === 'Workspace' ? 'board' : 'page'} /><span>{label}</span></button>;
         })}
-      </div>
+      </div>}
       <div className="workspace-tools">
         <div className="workspace-create" ref={picker} onKeyDown={(e) => {
           if (!expanded) return;
@@ -68,7 +73,7 @@ export function WorkspaceActions({ notebook, registry, destination }: Actions) {
           </div>}
         </div>
         <button data-testid="workspace-search" aria-label="Search" title={`Search (${registry.bindingOf('searchWorkspace')})`} onClick={() => registry.run('searchWorkspace')}><Icon name="search" /><span>Search</span></button>
-        {!notebook && <button className="workspace-terminal" data-testid="new-terminal" title="New terminal" aria-label="New terminal" onClick={() => registry.run('newTerminal')}><Icon name="terminal" /></button>}
+        {!notebook && terminal && <button className="workspace-terminal" data-testid="new-terminal" title="New terminal" aria-label="New terminal" onClick={() => registry.run('newTerminal')}><Icon name="terminal" /></button>}
       </div>
     </div>
   );

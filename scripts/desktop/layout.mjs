@@ -200,6 +200,8 @@ try {
   await settings('light', 1, null);
   await open('Research.page');
   await by('notebook-page-title').waitFor();
+  // The mode switch shows only with both modes offered (Settings → Display).
+  await page.evaluate(() => window.notesApi.invoke('settings:set', { viewModes: 'both' }));
   await by('shell-mode-toggle').click();
   await by('binder-sidebar').waitFor();
   await snapshot('notebook');

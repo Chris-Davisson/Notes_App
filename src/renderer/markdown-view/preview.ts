@@ -2,6 +2,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import type { SyntaxNode } from '@lezer/common';
+import { PropertiesWidget } from './properties-widget';
 import { CALLOUT, frontmatterEnd } from './syntax';
 
 /**
@@ -33,7 +34,7 @@ export type PreviewSpec =
   | { type: 'bullet'; from: number; to: number }
   | { type: 'checkbox'; from: number; to: number; checked: boolean }
   | { type: 'image'; from: number; to: number; url: string; alt: string; replace: boolean }
-  | { type: 'frontmatter'; from: number; to: number; lines: number };
+  | { type: 'frontmatter'; from: number; to: number; lines: number; source: string; readOnly: boolean };
 
 export interface PreviewInput {
   state: EditorState;
@@ -275,14 +276,17 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
   }
 }
 
-/** The frontmatter's preview: its lines as source while the selection is in them, else one collapsed Properties strip. */
+/** The frontmatter's preview: its lines as source while the selection is in them, else the Properties form (`properties-widget.ts`). */
 export function frontmatterSpecs(state: EditorState, focused: boolean): PreviewSpec[] {
   const { doc } = state;
   const end = frontmatterEnd(doc);
   if (end < 0) return [];
   const last = doc.lineAt(end).number;
   const active = focused && state.selection.ranges.some((r) => doc.lineAt(r.from).number <= last);
-  if (!active) return [{ type: 'frontmatter', from: 0, to: end, lines: last }];
+  if (!active) {
+    const source = last > 2 ? doc.sliceString(doc.line(2).from, doc.line(last - 1).to) : '';
+    return [{ type: 'frontmatter', from: 0, to: end, lines: last, source, readOnly: state.readOnly }];
+  }
   const specs: PreviewSpec[] = [];
   for (let n = 1; n <= last; n++) specs.push({ type: 'line', at: doc.line(n).from, cls: 'md-frontmatter' });
   return specs;
@@ -359,31 +363,6 @@ class ImageWidget extends WidgetType {
   }
 }
 
-class FrontmatterWidget extends WidgetType {
-  constructor(readonly lines: number) {
-    super();
-  }
-  eq(other: FrontmatterWidget) {
-    return other.lines === this.lines;
-  }
-  toDOM(view: EditorView) {
-    const el = document.createElement('div');
-    el.className = 'md-frontmatter-strip';
-    el.dataset.testid = 'md-frontmatter';
-    el.textContent = 'Properties';
-    el.title = 'Edit the frontmatter';
-    el.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      view.dispatch({ selection: { anchor: view.state.doc.line(2).from } });
-      view.focus();
-    });
-    return el;
-  }
-  ignoreEvent() {
-    return true;
-  }
-}
-
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const hidden = Decoration.replace({});
 const lineDecos = new Map<string, Decoration>();
@@ -416,7 +395,7 @@ export function toDecorations(specs: readonly PreviewSpec[]): DecorationSet {
         else out.push(Decoration.widget({ widget: new ImageWidget(s.url, s.alt), side: 1 }).range(s.to));
         break;
       case 'frontmatter':
-        out.push(Decoration.replace({ widget: new FrontmatterWidget(s.lines), block: true }).range(s.from, s.to));
+        out.push(Decoration.replace({ widget: new PropertiesWidget(s.source, s.readOnly), block: true }).range(s.from, s.to));
         break;
     }
   }

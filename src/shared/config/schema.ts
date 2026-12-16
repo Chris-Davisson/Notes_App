@@ -51,6 +51,7 @@ export const behaviorSchema = z
     minPaneSizePx: z.number().nonnegative(),
     /** A tree double-click within this of its first click undoes that click's tab replace (Phase 3 decision 1). */
     treeDoubleClickMs: ms,
+    readingPlacePollMs: ms,
     /** Narrowest and widest the sidebar can be dragged; main's area keeps `minPaneSizePx` too. */
     sidebarWidthRange: z.tuple([z.number().positive(), z.number().positive()]),
     fontScaleRange: z.tuple([z.number().positive(), z.number().positive()]),

@@ -153,7 +153,7 @@ describe('live preview', () => {
 
   it('folds frontmatter into a strip until the caret enters it, and never previews inside it', () => {
     const state = stateOf('---\ntitle: x\n---\n# Head|');
-    expect(frontmatterSpecs(state, true)).toEqual([{ type: 'frontmatter', from: 0, to: 16, lines: 3 }]);
+    expect(frontmatterSpecs(state, true)).toEqual([{ type: 'frontmatter', from: 0, to: 16, lines: 3, source: expect.any(String), readOnly: false }]);
     expect(specs(state).filter((s) => 'from' in s && s.from < 16)).toEqual([]);
     const inside = stateOf('---\nti|tle: x\n---\n');
     expect(frontmatterSpecs(inside, true).map((s) => s.type)).toEqual(['line', 'line', 'line']);

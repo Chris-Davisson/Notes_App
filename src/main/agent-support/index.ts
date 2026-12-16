@@ -9,9 +9,11 @@ import { isTaskBoard } from '../../shared/kanban-format/tasks';
 import { parseKanban } from '../../shared/kanban-format';
 import type { ReferenceIndex } from '../reference-index';
 import type { OperationStack } from '../operation-stack';
-import { actions, allowed, discover, type Action } from './actions';
+import { actions, allowed, discover, type Action, type ArticleInput } from './actions';
 import { checkAnchor, checkNote, editNote, editSpatial, outline, wikiIndex } from './documents';
 import { agentDocument, agentPath } from '../../shared/agent-path';
+import { articleMarkdown, factKey, isHeaderKey } from '../../shared/article';
+import { linkText } from '../../shared/references/resolve';
 import { behavior } from '../../shared/config';
 import { toWsPath, wsDirname } from '../../shared/workspace-path';
 import type { Scanner } from '../workspace-scanner';
@@ -97,6 +99,44 @@ export function createAgentSupport(options: Options) {
     if (!entry || !agentDocument(path)) throw new ToolError('Choose a document from list_documents.');
     await checkLocation(entry.path);
     return entry;
+  }
+
+  async function existingImage(path: string) {
+    const entry = scanner.list().find((s) => s.kind === 'file' && s.path === path);
+    if (!entry || !agentPath(path) || !/\.(png|jpe?g|gif|webp|avif|svg)$/i.test(path)) throw new ToolError('Choose an existing image file for the info box.');
+    await checkLocation(entry.path);
+    return entry;
+  }
+
+  /** A wiki article's text, with every link and the image checked to exist. */
+  async function composeArticle(spec: ArticleInput) {
+    const target = await destination(spec.path, /\.(md|markdown)$/i);
+    const keys = new Set<string>();
+    for (const fact of spec.facts ?? []) {
+      const key = factKey(fact.label);
+      if (!key || isHeaderKey(key)) throw new ToolError(`Rename the fact "${fact.label}": use summary, aliases, tags or image for that.`);
+      if (keys.has(key)) throw new ToolError(`Give each fact a different label ("${fact.label}" repeats).`);
+      keys.add(key);
+    }
+    const href = (to: WsPath) => linkText(target, to, './target', false);
+    const named = (p: WsPath) => p.slice(p.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '');
+    const links = async (list: readonly { path: string; label?: string; summary?: string }[] = []) => {
+      const seen = new Set<string>();
+      return Promise.all(list.map(async (l) => {
+        const to = (await existing(l.path)).path;
+        if (seen.has(to)) throw new ToolError('Link each note only once per list.');
+        seen.add(to);
+        return { label: l.label ?? named(to), href: href(to), summary: l.summary };
+      }));
+    };
+    const text = articleMarkdown({
+      ...spec,
+      image: spec.image ? href((await existingImage(spec.image)).path) : undefined,
+      seeAlso: await links(spec.seeAlso),
+      sources: await links(spec.sources),
+    });
+    if (text.length > 32768) throw new ToolError('Shorten the article or split it into linked articles.');
+    return { target, text };
   }
 
   async function destination(path: string, extension: RegExp) {
@@ -224,6 +264,11 @@ export function createAgentSupport(options: Options) {
         const verified = await Promise.all(items.map(async (item) => ({ ...item, path: (await existing(item.path)).path })));
         const content = wikiIndex(target, title, intro, verified);
         return name === 'preview_wiki' ? { path, text: content } : save(target, content);
+      }
+      case 'preview_article':
+      case 'create_article': {
+        const { target, text } = await composeArticle(parse(actions[name], input));
+        return name === 'preview_article' ? { path: target, text, opensAs: 'article' } : { ...await save(target, text), opensAs: 'article' };
       }
       case 'draft_note': {
         const { path, title, summary, sections, sources = [] } = parse(actions[name], input);

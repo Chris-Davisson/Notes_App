@@ -11,6 +11,7 @@ import {
 } from '../../../shared/binary-formats';
 import { parseCanvas } from '../../../shared/canvas-format';
 import { fileKindOf } from '../../../shared/file-kind';
+import { isArticleMarkdown } from '../../../shared/article';
 import { extractCardMeta, isObsidianKanbanMarkdown, parseKanban } from '../../../shared/kanban-format';
 import { extensionOf } from '../../../shared/mime';
 import { toWsPath, wsBasename } from '../../../shared/workspace-path';
@@ -49,6 +50,12 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
   const ext = (extensionOf(node.file) ?? '').toUpperCase();
   const missing = !path || !stat || stat.kind !== 'file';
   const locked = node['x-locked'] === true;
+  // A note card can show its note as a wiki article: chosen on the card, else when the note has `layout: article`.
+  const note = !missing && kind === 'note' && !!board.renderArticle;
+  const notePreview = useCardTextPreview(note ? path : null, stat?.mtimeMs ?? 0);
+  const noteText = notePreview?.ok ? notePreview.text : null;
+  const articleable = note && noteText !== null && !isObsidianKanbanMarkdown(noteText);
+  const asArticle = articleable && !entered && (node['x-view'] === 'article' || (node['x-view'] !== 'markdown' && isArticleMarkdown(noteText)));
 
   return (
     <div className={!missing && isSticker(node.file, node['x-sticker']) ? 'wb-file wb-file--sticker' : 'wb-file'}>
@@ -58,6 +65,21 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
         {!missing && kind === 'pdf' && (
           <button type="button" className="wb-file__action" data-no-drag data-testid="fit-pdf" title="Resize the card to show every page (or double-click a resize handle)" onClick={() => board.onFit(node.id)}>
             Fit
+          </button>
+        )}
+        {articleable && !entered && (
+          <button
+            type="button"
+            className="wb-file__action wb-file__view"
+            data-no-drag
+            data-testid="card-article-toggle"
+            aria-pressed={asArticle}
+            // On a Page, pressing a note card selects it, which opens its editor; switching views should not.
+            onPointerDown={(e) => e.stopPropagation()}
+            title={asArticle ? 'Show this note as Markdown' : 'Show this note as a wiki article'}
+            onClick={() => board.onCardView(node.id, asArticle ? 'markdown' : 'article')}
+          >
+            Article
           </button>
         )}
         {!missing && (
@@ -93,6 +115,10 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
       ) : kind === 'pdf' ? (
         <div className="wb-file__body wb-file__live" data-card-body>
           <iframe className="wb-file__frame" src={`${mediaUrl(board.workspaceId, path, stat.mtimeMs)}#navpanes=0`} title={name} referrerPolicy="no-referrer" data-testid="card-pdf" />
+        </div>
+      ) : asArticle ? (
+        <div className="wb-file__body wb-file__article" data-card-body>
+          {board.renderArticle!(path, noteText)}
         </div>
       ) : kind === 'board' || kind === 'page' ? (
         <SubBoardPreview path={path} mtimeMs={stat.mtimeMs} />
@@ -133,10 +159,11 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
   );
 }
 
-function useCardTextPreview(path: WsPath, mtimeMs: number): Preview | undefined {
+function useCardTextPreview(path: WsPath | null, mtimeMs: number): Preview | undefined {
   const { previews } = useBoard();
-  const [preview, setPreview] = useState<Preview | undefined>(() => previews.get(path, mtimeMs));
+  const [preview, setPreview] = useState<Preview | undefined>(() => (path ? previews.get(path, mtimeMs) : undefined));
   useEffect(() => {
+    if (!path) return;
     let live = true;
     const hit = previews.get(path, mtimeMs);
     if (hit) setPreview(hit);

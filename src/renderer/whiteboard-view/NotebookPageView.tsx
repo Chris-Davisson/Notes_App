@@ -176,6 +176,7 @@ export const NotebookPageView = memo(function NotebookPageView({
   renderCardEditor,
   renderTextEditor,
   renderPage,
+  renderArticle,
   colorizeCode,
   onReady,
 }: WhiteboardViewProps) {
@@ -308,6 +309,7 @@ export const NotebookPageView = memo(function NotebookPageView({
       renderCardEditor={renderCardEditor}
       renderTextEditor={renderTextEditor}
       renderPage={renderPage}
+      renderArticle={renderArticle}
       colorizeCode={colorizeCode}
       readPreview={readPreview}
       pdfPages={pdfPages}
@@ -332,6 +334,7 @@ interface NotebookPaperProps {
   renderCardEditor: WhiteboardViewProps['renderCardEditor'];
   renderTextEditor: WhiteboardViewProps['renderTextEditor'];
   renderPage: WhiteboardViewProps['renderPage'];
+  renderArticle?: WhiteboardViewProps['renderArticle'];
   colorizeCode: WhiteboardViewProps['colorizeCode'];
   readPreview(file: WsPath): Promise<Preview>;
   pdfPages(file: WsPath): Promise<{ width: number; height: number }[] | null>;
@@ -357,6 +360,7 @@ function NotebookPaper(props: NotebookPaperProps) {
     renderCardEditor,
     renderTextEditor,
     renderPage,
+    renderArticle,
     colorizeCode,
   } = props;
   const previews = useMemo(() => createPreviewCache(readPreview), [readPreview]);
@@ -1165,15 +1169,19 @@ function NotebookPaper(props: NotebookPaperProps) {
       onOpen,
       onLocate: setLocateId,
       onFit: fitPdf,
+      onCardView: (id, view) => {
+        if (!readOnly) doc.apply({ type: 'style', nodeIds: [id], patch: { 'x-view': view } });
+      },
       boardPath: path,
       renderCardEditor,
       renderTextEditor,
       renderPage,
+      renderArticle,
       mountInlineWeb,
       unmountInlineWeb,
       colorizeCode,
     }),
-    [workspaceId, files, previews, onOpen, fitPdf, path, renderCardEditor, renderTextEditor, renderPage, mountInlineWeb, unmountInlineWeb, colorizeCode],
+    [workspaceId, files, previews, onOpen, fitPdf, doc, readOnly, path, renderCardEditor, renderTextEditor, renderPage, renderArticle, mountInlineWeb, unmountInlineWeb, colorizeCode],
   );
 
   const groups = useMemo(() => nodes.filter((n): n is CanvasGroupNode => n.type === 'group'), [nodes]);

@@ -31,7 +31,7 @@ Core rules retained across all changes (do not break accidentally):
 - **Standalone local-first app:** Plain files on disk, no database for app storage, no cloud sync, no StrataCanvas migration or shared state (`VISION.md` §1 Non-Goals).
 - **Single app window; buffers in renderer, disk in main:** Renderer never calls `fs`; every mutation goes through `write-path`; canonical paths are workspace-relative POSIX `WsPath` (`VISION.md` Clarification 4).
 - **View routing (`src/renderer/view-renderers/rules.ts`):**
-  - `.md` / `.markdown` / `.mdx` open in **Markdown** (live preview) by default and switch to raw **Text** (`code`); **Rich** is not offered, and **Kanban** appears only for `.md` files with Obsidian `kanban-plugin:` frontmatter.
+  - `.md` / `.markdown` / `.mdx` open in **Markdown** (live preview) by default and switch to **Article** (a read-first wiki page; the default for notes with `layout: article`) or raw **Text** (`code`); **Rich** is not offered, and **Kanban** appears only for `.md` files with Obsidian `kanban-plugin:` frontmatter.
   - `.txt` renders strictly as plain text (`code`); no Markdown or Rich modes are offered.
   - `.docx` and `.rtf` open in **Rich** (via `rich-docs`) and switch to **Markdown** (plus read-only Office **Preview** for `.docx`).
   - `.kanban` opens in **Kanban** and switches to **Markdown** or **Code**.

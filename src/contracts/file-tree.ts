@@ -36,6 +36,15 @@ export interface FileTree {
   /** False if the user canceled the operation or the destination was unchanged. */
   run(command: TreeCommand): Promise<boolean>;
   subscribe(listener: () => void): Unsubscribe;
+  /** The order in force (Settings → Sort files); `'name'` when absent. */
+  sortMode?(): 'name' | 'modified' | 'created' | 'manual';
+  /** Manual order: puts `names` (children of `dir`) before or after its child `anchor`, and remembers it. */
+  reorder?(dir: WsPath, names: readonly string[], anchor: string, where: 'before' | 'after'): void;
+  /** Pinned files and folders that exist, in the order pinned. A new array only when it changes. */
+  pinned?(): readonly WsPath[];
+  setPinned?(paths: readonly WsPath[], pinned: boolean): void;
+  /** Whether a path, shown or not, is a file or a folder. */
+  kindOf?(path: WsPath): EntryKind | undefined;
 }
 
 export interface FileTreeViewProps {

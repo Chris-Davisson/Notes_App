@@ -5,7 +5,7 @@ import { frontmatterSpecs, type PreviewLinks, previewSpecs, toDecorations } from
 
 /**
  * Block: markdown-view. The live preview as CodeMirror extensions: the
- * viewport's decorations from a view plugin, the frontmatter strip (a block
+ * viewport's decorations from a view plugin, the Properties form (a block
  * widget, which only a state field may provide) from a field, focus tracked
  * in state so both agree on it.
  */

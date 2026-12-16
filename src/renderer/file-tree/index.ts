@@ -4,6 +4,8 @@ import type { MoveOptions, OperationResult } from '../../contracts/operation-sta
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { MutationResult } from '../../contracts/write-path';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
+import type { TreeSort } from '../../contracts/theme-engine';
+import { followMove as arrangeAfterMove, type ManualOrder, reorder } from './arrange';
 import { TreeModel } from './model';
 
 /**
@@ -11,6 +13,9 @@ import { TreeModel } from './model';
  * from watcher events. Expanded folders are remembered per workspace.
  */
 export const EXPANDED_KEY = 'fileTree.expanded';
+/** Per-workspace app state: dragged order per folder, and pinned paths. */
+export const ORDER_KEY = 'fileTree.order';
+export const PINS_KEY = 'fileTree.pins';
 
 export interface FileTreeOptions {
   api: Pick<NotesApi, 'invoke' | 'on'>;
@@ -44,6 +49,8 @@ export type FileTreeHandle = FileTree & {
   refresh(): Promise<void>;
   /** Follow a confirmed move, including a move replayed by Undo or Redo. */
   followMove(from: WsPath, to: WsPath, rewritten?: WsPath[]): Promise<void>;
+  /** Applies Settings → Sort files. */
+  setSort(sort: TreeSort): void;
 };
 
 export class TreeCommandError extends Error {
@@ -58,6 +65,19 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
   const saveExpanded = () => void api.invoke('appState:set', workspaceId, EXPANDED_KEY, model.expandedPaths());
+  const key = (path: WsPath) => model.key(path);
+  let sort: TreeSort = 'name';
+  let order: ManualOrder = {};
+  let pins: WsPath[] = [];
+  let pinsView: readonly WsPath[] = [];
+  const arrange = () => model.setArrangement(sort, order);
+  const saveOrder = () => void api.invoke('appState:set', workspaceId, ORDER_KEY, order);
+  const savePins = () => void api.invoke('appState:set', workspaceId, PINS_KEY, pins);
+  /** Pins that still exist, as a stable array for `useSyncExternalStore`. */
+  const updatePinsView = () => {
+    const next = pins.filter((p) => model.get(p) !== undefined);
+    if (next.length !== pinsView.length || next.some((p, i) => p !== pinsView[i])) pinsView = next;
+  };
 
   let requested = 0;
   let applied = 0;
@@ -67,6 +87,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     if (revision < applied) return;
     applied = revision;
     model.setEntries(entries);
+    updatePinsView();
     notify();
   };
 
@@ -74,6 +95,10 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     // An older listing must not put the previous name back after a move.
     applied = ++requested;
     model.move(from, to);
+    ({ order, pins } = arrangeAfterMove(order, pins, from, to, options.caseInsensitive));
+    arrange();
+    saveOrder();
+    savePins();
     options.afterMove?.(from, to, rewritten);
     saveExpanded();
     notify();
@@ -93,14 +118,45 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
   return {
     async load() {
       const revision = ++requested;
-      const [entries, expanded] = await Promise.all([api.invoke('scanner:getEntries'), api.invoke('appState:get', workspaceId, EXPANDED_KEY)]);
+      const [entries, expanded, savedOrder, savedPins] = await Promise.all([
+        api.invoke('scanner:getEntries'),
+        api.invoke('appState:get', workspaceId, EXPANDED_KEY),
+        api.invoke('appState:get', workspaceId, ORDER_KEY),
+        api.invoke('appState:get', workspaceId, PINS_KEY),
+      ]);
       if (revision < applied) return;
       applied = revision;
+      order = readOrder(savedOrder);
+      pins = Array.isArray(savedPins) ? savedPins.filter((p): p is WsPath => typeof p === 'string') : [];
+      arrange();
       model.setEntries(entries);
       if (Array.isArray(expanded)) model.setExpanded(expanded.filter((k): k is string => typeof k === 'string'));
+      updatePinsView();
       notify();
     },
     rows: () => model.rows(),
+    sortMode: () => sort,
+    setSort(next) {
+      if (next === sort) return;
+      sort = next;
+      arrange();
+      notify();
+    },
+    reorder(dir, names, anchor, where) {
+      const current = model.childrenOf(key(dir)).map((p) => wsBasename(p));
+      order = { ...order, [key(dir)]: reorder(current, names, anchor, where, options.caseInsensitive) };
+      arrange();
+      saveOrder();
+      notify();
+    },
+    pinned: () => pinsView,
+    setPinned(paths, pinned) {
+      const keys = new Set(paths.map(key));
+      pins = pinned ? [...pins.filter((p) => !keys.has(key(p))), ...paths] : pins.filter((p) => !keys.has(key(p)));
+      updatePinsView();
+      savePins();
+      notify();
+    },
     has: (path) => model.get(path) !== undefined,
     kindOf: (path) => model.get(path)?.kind,
     stat: (path) => model.get(path),
@@ -167,9 +223,20 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     connect: () =>
       api.on('watcher:externalChanges', (changes) => {
         model.apply(changes);
+        updatePinsView();
         notify();
       }),
     refresh,
     followMove,
   };
+}
+
+/** Saved manual order, keeping only folder → list-of-names entries. */
+function readOrder(value: unknown): ManualOrder {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const out: ManualOrder = {};
+  for (const [dir, names] of Object.entries(value as Record<string, unknown>)) {
+    if (Array.isArray(names)) out[dir] = names.filter((n): n is string => typeof n === 'string');
+  }
+  return out;
 }

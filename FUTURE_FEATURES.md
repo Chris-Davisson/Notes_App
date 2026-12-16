@@ -15,7 +15,7 @@
 
 - [x] Offer a workspace guide in Settings. Identify Notes App, describe how to discover files and create a Page, and preserve existing agent instructions.
 - [x] Offer a local, opt-in MCP connection to the running workspace. Keep access to saved documents separate from unsaved editor content and require explicit permission for creation.
-- [x] Keep the initial MCP tool list small. Discover workflows and schemas on demand, outline documents, preview notes and wiki indexes, edit saved notes and boards, and add linked tasks. See the [client examples](README.md#how-discovery-works).
+- [x] Keep the initial MCP tool list small. Discover workflows and schemas on demand, outline documents, preview notes, wiki indexes and wiki articles, edit saved notes and boards, and add linked tasks. See the [client examples](README.md#how-discovery-works).
 - [ ] Follow up with an installable skill and shared actions for Shortcuts and agents. Keep direct file access usable independently.
 
 ## Precompiled Rust migration plan

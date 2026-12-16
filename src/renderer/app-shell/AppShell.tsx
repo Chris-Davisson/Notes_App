@@ -24,6 +24,7 @@ import { CommandPalette, type PaletteMode } from '../command-palette/CommandPale
 import { createCommandRegistry } from '../command-palette/registry';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
+import { readingPlaces } from '../view-renderers/reading-places';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { ExternalChanges } from '../history-view/ExternalChanges';
 import { FileIconTheme, Icon } from '../styles/Icon';
@@ -34,6 +35,7 @@ import { PaneLayoutView } from '../pane-layout/PaneLayoutView';
 import { createTerminalSessions } from '../terminal-view/sessions';
 import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
+import { shellModeOf, shows } from '../../contracts/theme-engine';
 import { dispatchActiveFormat } from '../view-renderers/active-format';
 import { requestReveal, requestTitleFocus } from '../view-renderers/reveal';
 import { canMakeTask, taskSource, type TaskSource } from '../view-renderers/task-source';
@@ -47,7 +49,8 @@ import { BundlePrompt } from './BundlePrompt';
 import { TaskPrompt } from './TaskPrompt';
 import { MovePrompt } from './MovePrompt';
 import { StartPane, Welcome, WorkspaceActions } from './WorkspaceActions';
-import { PaneView, titleOf } from './PaneView';
+import { articleTemplate } from '../../shared/article';
+import { openForEditing, PaneView, titleOf } from './PaneView';
 import { ReattachPrompt, RecentOperations } from './Sidebar';
 import { clampSidebarWidth } from './sidebar-width';
 import { RecoveryNotices, useWorkspaceExit } from './recovery';
@@ -210,7 +213,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const engine = useContext(ThemeContext)!;
   const settings = useSyncExternalStore(engine.subscribe, engine.settings);
   const autoSave = settings?.autoSave !== false;
-  const notebookMode = settings?.shellMode === 'notebook';
+  const notebookMode = shellModeOf(settings) === 'notebook';
+  const viewModes = settings?.viewModes ?? 'workspace';
   const toggleShellMode = useCallback(
     () => void engine.set({ shellMode: notebookMode ? 'workspace' : 'notebook' }),
     [engine, notebookMode],
@@ -278,6 +282,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         // Tabs follow the moved file; rewritten files the watcher never reports are refreshed (the moved file comes first).
         afterMove: (from, to, rewritten) => {
           commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to }, newId) : l));
+          readingPlaces(workspace.id).followMove(from, to, info.caseInsensitivePaths);
           rewritten.forEach((path) => void buffers.refresh(path));
           if (fileKindOf(from) === 'image' && buffers.unsavedPaths().length) {
             void import('./image-drafts').then(({ updateImageDrafts }) =>
@@ -288,6 +293,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       }),
     [workspace.id, info, buffers],
   );
+  const treeSort = settings?.treeSort ?? 'name';
+  useEffect(() => tree.setSort(treeSort), [tree, treeSort]);
   const fatigue = useMemo(
     () =>
       createConflictFatigue({
@@ -610,10 +617,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   const parentDir = notebookMode ? section : activePath ? wsDirname(activePath) : ('' as WsPath);
   const destination = parentDir || workspace.label;
 
-  const [naming, setNaming] = useState<{ parent: WsPath; note: boolean } | null>(null);
-  const createDocument = useCallback(async (parent: WsPath, kind: 'file' | 'md' | 'page' | 'canvas' | 'kanban') => {
-    if (kind === 'file' || kind === 'md') {
-      setNaming({ parent, note: kind === 'md' });
+  const [naming, setNaming] = useState<{ parent: WsPath; note: boolean; article?: boolean } | null>(null);
+  const createDocument = useCallback(async (parent: WsPath, kind: 'file' | 'md' | 'article' | 'page' | 'canvas' | 'kanban') => {
+    if (kind === 'file' || kind === 'md' || kind === 'article') {
+      setNaming({ parent, note: kind !== 'file', article: kind === 'article' });
       return;
     }
     const wanted = wsJoin(parent, 'Untitled.' + kind);
@@ -640,6 +647,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   }, [tree, openContent, openInPlace]);
   const creationItems = (dir: WsPath) => [
     { label: 'New Note', run: () => void createDocument(dir, 'md') },
+    { label: 'New Article', run: () => void createDocument(dir, 'article') },
     { label: 'New Page', run: () => void createDocument(dir, 'page') },
     { label: 'New Board', run: () => void createDocument(dir, 'canvas') },
     { label: 'New Kanban Board', run: () => void createDocument(dir, 'kanban') },
@@ -918,10 +926,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       { id: 'newFile', title: 'New File', run: () => void createDocument(parentDir, 'file') },
       { id: 'appendNote', title: 'Append to Markdown Note', run: () => setAppendFiles(tree.files()) },
       { id: 'newNote', title: 'New Markdown Note', run: () => void createDocument(parentDir, 'md') },
+      { id: 'newArticle', title: 'New Wiki Article', run: () => void createDocument(parentDir, 'article') },
       { id: 'newPage', title: 'New Notebook Page', run: () => void newPage(parentDir) },
       { id: 'newBoard', title: 'New Canvas Board', run: () => void newBoard(parentDir) },
       { id: 'newKanban', title: 'New Kanban Board', run: () => void newKanban(parentDir) },
-      { id: 'toggleNotebookMode', title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode', run: toggleShellMode },
+      { id: 'toggleNotebookMode', title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode', enabled: () => viewModes === 'both', run: toggleShellMode },
       {
         id: 'generateArchitectureCanvas',
         title: 'Self-Edit: Generate Architecture .canvas Board',
@@ -958,7 +967,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, viewModes, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -1038,7 +1047,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             <Icon name="settings" />
           </button>
         </div>
-        <WorkspaceActions registry={registry} notebook={notebookMode} destination={destination} />
+        <WorkspaceActions registry={registry} notebook={notebookMode} modes={viewModes} terminal={shows(settings, 'showTerminalButton')} destination={destination} />
         <ReattachPrompt workspaceId={workspace.id} />
         <div className="app-shell__tree" data-testid="tree-ready" data-ready={treeReady ? 'true' : 'false'}>
           {notebookMode ? (
@@ -1097,15 +1106,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         </div>
         <div className="workspace-foot">
           {!notebookMode && <>
-            <RecentOperations
+            {shows(settings, 'showRecentOperations') && <RecentOperations
               allowAction={allowTaskAction}
               onUndone={(op) => void undone(op)}
               onRedone={(op) => void redone(op)}
               onShowHistory={(path) => openContent({ type: 'history', path })}
-            />
-            <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />
+            />}
+            {shows(settings, 'showLinksPanel') && <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />}
           </>}
-          <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />
+          {shows(settings, 'showExternalChanges') && <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
         </div>
       </aside>
       <main className="app-shell__main">
@@ -1124,10 +1133,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         />}
         {naming && <NewFilePrompt {...naming} exists={(path) => tree.has(path)} close={() => setNaming(null)}
           create={async (path) => {
-            const initial = /\.(page|canvas)$/i.test(path) ? EMPTY_BOARD : /\.kanban$/i.test(path) ? EMPTY_KANBAN : '';
+            const initial = naming.article ? articleTemplate(wsBasename(path).replace(/\.[^.]+$/, ''))
+              : /\.(page|canvas)$/i.test(path) ? EMPTY_BOARD : /\.kanban$/i.test(path) ? EMPTY_KANBAN : '';
             const result = await api.invoke('fs:createFile', path, initial);
             if (!result.ok) throw new Error(result.reason === 'conflict' ? 'That file already exists.' : result.message ?? result.reason);
             setNaming(null);
+            if (naming.article) openForEditing(path);
             openInPlace(path);
             void tree.refresh().then(() => tree.reveal(path)).catch((error: unknown) => setNotice(String(error)));
           }}

@@ -151,6 +151,50 @@
   border-radius: var(--radius-md);
 }
 
+/* Dragging an image to move it (image-drag.ts). */
+.md-view .cm-content[contenteditable='true'] .md-image {
+  cursor: grab;
+}
+
+.md-view .md-image.is-dragging {
+  opacity: 0.35;
+}
+
+.md-view .md-image-dragging,
+.md-view .md-image-dragging .cm-content,
+.md-view .md-image-dragging .md-image {
+  cursor: grabbing;
+}
+
+.md-view .md-image-drop {
+  position: absolute;
+  z-index: var(--z-overlay);
+  pointer-events: none;
+  background: var(--color-accent);
+  border-radius: var(--radius-sm);
+}
+
+.md-view .md-image-drop--line {
+  height: var(--size-edge-width);
+  margin-top: calc(-0.5 * var(--size-edge-width));
+}
+
+.md-view .md-image-drop--caret {
+  width: var(--size-edge-width);
+}
+
+.md-image-ghost {
+  position: fixed;
+  z-index: var(--z-toast);
+  max-width: 10em;
+  max-height: 8em;
+  pointer-events: none;
+  opacity: 0.8;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  transform: translate(-50%, -50%);
+}
+
 /* Blocks. */
 .md-view .md-quote {
   padding-left: 1em;
@@ -287,15 +331,249 @@
   color: var(--color-text-faint);
 }
 
-.md-view .md-frontmatter-strip {
-  margin-bottom: var(--space-3);
+/* Properties form (properties-widget.ts) in place of the frontmatter. */
+.md-view .md-props {
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-2);
+  font-family: var(--font-ui);
   font-size: var(--font-size-sm);
-  color: var(--color-text-faint);
+  line-height: 1.4;
+  color: var(--color-text);
+  border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.md-view .md-props__head {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  height: var(--size-nav-row);
+}
+
+.md-view .md-props button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
   cursor: pointer;
 }
 
-.md-view .md-frontmatter-strip::before {
-  content: "▸ ";
+.md-view .md-props .ui-icon {
+  flex: none;
+  width: var(--size-ui-icon);
+  height: var(--size-ui-icon);
+}
+
+.md-view .md-props__title {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 0 var(--space-1);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-muted) !important;
+  border-radius: var(--radius-sm);
+}
+
+.md-view .md-props__title:hover {
+  color: var(--color-text) !important;
+}
+
+.md-view .md-props__title .ui-icon {
+  transition: transform var(--motion-fast);
+}
+
+.md-view .md-props.is-folded .md-props__title .ui-icon {
+  transform: rotate(-90deg);
+}
+
+.md-view .md-props__count {
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+
+.md-view .md-props__source {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: var(--space-1);
+  color: var(--color-text-faint) !important;
+  border-radius: var(--radius-sm);
+}
+
+.md-view .md-props__source:hover {
+  color: var(--color-text) !important;
+  background-color: var(--color-surface-hover) !important;
+}
+
+.md-view .md-props.is-folded :is(.md-props__rows, .md-props__add) {
+  display: none;
+}
+
+.md-view .md-props__rows {
+  display: grid;
+  grid-template-columns: auto minmax(6em, 11em) minmax(0, 1fr) auto;
+}
+
+.md-view .md-props__row {
+  display: contents;
+}
+
+.md-view .md-props__row > * {
+  display: flex;
+  align-items: center;
+  min-height: var(--size-nav-row);
+}
+
+.md-view .md-props__icon {
+  padding: 0 var(--space-2) 0 var(--space-1);
+  color: var(--color-text-faint);
+}
+
+.md-view .md-props__key,
+.md-view .md-props__input,
+.md-view .md-props__kind,
+.md-view .md-props__chip-input {
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  outline: none;
+}
+
+.md-view .md-props__key {
+  color: var(--color-text-muted);
+}
+
+.md-view .md-props__input {
+  width: 100%;
+  color-scheme: inherit;
+}
+
+.md-view .md-props__input::placeholder,
+.md-view .md-props__chip-input::placeholder,
+.md-view .md-props__key::placeholder {
+  color: var(--color-text-faint);
+}
+
+.md-view .md-props :is(.md-props__key, .md-props__input, .md-props__kind):is(:hover, :focus):not(:disabled) {
+  background-color: var(--color-surface-hover);
+}
+
+.md-view .md-props :is(.md-props__key, .md-props__input, .md-props__kind):focus,
+.md-view .md-props__chips:focus-within {
+  border-color: var(--color-accent);
+}
+
+.md-view .md-props__value {
+  padding-right: var(--space-1);
+}
+
+.md-view .md-props__check {
+  margin: 0 var(--space-2);
+  accent-color: var(--color-accent);
+}
+
+.md-view .md-props__chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  align-items: center;
+  min-height: calc(var(--size-nav-row) - 2 * var(--space-1));
+  padding: var(--space-1);
+  border: var(--size-hairline) solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: text;
+}
+
+.md-view .md-props__chips:hover {
+  background-color: var(--color-surface-hover);
+}
+
+.md-view .md-props__chip {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 0 var(--space-1) 0 var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-accent);
+  background-color: color-mix(in srgb, var(--color-accent) 14%, transparent);
+  border-radius: var(--radius-pill);
+}
+
+.md-view .md-props__chip-remove {
+  display: grid;
+  place-items: center;
+  padding: 0 !important;
+  opacity: 0.6;
+}
+
+.md-view .md-props__chip-remove:hover {
+  opacity: 1;
+}
+
+.md-view .md-props__chip-remove .ui-icon {
+  width: 1em;
+  height: 1em;
+}
+
+.md-view .md-props__chip-input {
+  flex: 1;
+  min-width: 4em;
+  padding: 0 var(--space-1);
+  border: none;
+}
+
+.md-view .md-props__complex {
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2) !important;
+  font-family: var(--font-mono) !important;
+  font-size: var(--font-size-xs) !important;
+  color: var(--color-text-faint) !important;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.md-view .md-props__remove {
+  justify-content: center;
+  padding: 0 var(--space-1) !important;
+  color: var(--color-text-faint) !important;
+  visibility: hidden;
+}
+
+.md-view .md-props__row:is(:hover, :focus-within) .md-props__remove:not(:disabled) {
+  visibility: visible;
+}
+
+.md-view .md-props__remove:hover {
+  color: var(--color-danger) !important;
+}
+
+.md-view .md-props__row--draft .md-props__kind {
+  grid-column: 1;
+  color: var(--color-text-muted);
+}
+
+.md-view .md-props__row--draft .md-props__key {
+  grid-column: 2 / -1;
+}
+
+.md-view .md-props__add {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  margin-top: var(--space-1);
+  padding: var(--space-1);
+  color: var(--color-text-faint) !important;
+  border-radius: var(--radius-sm);
+}
+
+.md-view .md-props__add:hover {
+  color: var(--color-text) !important;
+  background-color: var(--color-surface-hover) !important;
 }
 
 /* The `[[` list (CodeMirror's completion tooltip). */
@@ -342,4 +620,9 @@
   border-top: var(--ui-rule);
   background: var(--color-bg);
   color: var(--color-text-faint);
+}
+
+/* Word count, tokens and Ln/Col all turned off in Settings: no empty strip. */
+.md-view .cm-panels.cm-panels-bottom:not(:has(> :not([hidden]))) {
+  display: none;
 }

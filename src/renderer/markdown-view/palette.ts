@@ -4,6 +4,8 @@ import type { ViewServices } from '../../contracts/view-renderers';
 import { toggleChecked } from './commands';
 import { focusedSurface } from './surface';
 import { addColumn, addRow, deleteColumn, deleteRow, inTable, insertTable } from './tables';
+import { addPropertyCommand } from './properties-widget';
+import { tidyAllTables } from './table-tidy';
 
 /**
  * Block: markdown-view. Palette commands for the Markdown editor that last
@@ -35,6 +37,8 @@ const COMMANDS: readonly Command[] = [
   entry('markdown.columnLeft', 'Table: Insert Column Left', addColumn(false), true),
   entry('markdown.deleteRow', 'Table: Delete Row', deleteRow, true),
   entry('markdown.deleteColumn', 'Table: Delete Column', deleteColumn, true),
+  entry('markdown.tidyTables', 'Table: Line Up All Tables in Note', tidyAllTables, false),
+  entry('markdown.addProperty', 'Properties: Add Property', addPropertyCommand, false),
   entry('markdown.toggleChecked', 'Checklist: Toggle Item', toggleChecked, false),
 ];
 

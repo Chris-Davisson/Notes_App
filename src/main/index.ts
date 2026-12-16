@@ -14,6 +14,7 @@ import { AppState } from './app-state';
 import { registerPrivilegedSchemes } from './schemes';
 import { emit, handle, onSend, setIpcWindow } from './ipc';
 import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
+import { currentPdfPage, goToPdfPage } from './media-protocol/pdf-place';
 import { findSelfSourceRoot, inspectSelfStatus, runSelfBuild } from './self-host';
 import { SettingsStore } from './settings';
 import { chooseShell, createTerminalHost, ensureSpawnHelper, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
@@ -76,6 +77,9 @@ function registerAppHandlers(): void {
     caseInsensitivePaths: caseInsensitive,
     selfSourceAvailable: selfSourceRoot !== null,
   }));
+  const appWindow = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+  handle('pdf:currentPage', (src) => currentPdfPage(appWindow(), String(src), workspaceIdNow()));
+  handle('pdf:goToPage', (src, page) => goToPdfPage(appWindow(), String(src), workspaceIdNow(), Number(page)));
   handle('app:selfStatus', () => inspectSelfStatus(selfSourceRoot, workspaceRootNow(), caseInsensitive));
   handle('app:selfBuild', (mode) => runSelfBuild(selfSourceRoot, mode));
   handle('app:reloadRenderer', async () => {

@@ -302,6 +302,8 @@ async function regression(app) {
     assert.equal(await disk('Letter original.rtf'), letter);
     console.log('OK  Native document preview, edit a copy and verified original-byte backup');
 
+    // The mode switch shows only with both modes offered (Settings → Display).
+    await page.evaluate(() => window.notesApi.invoke('settings:set', { viewModes: 'both' }));
     await by('shell-mode-toggle').click();
     await by('binder-sidebar').waitFor();
     for (let i = 1; i <= 5; i++) {

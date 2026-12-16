@@ -180,6 +180,21 @@
   cursor: pointer;
 }
 
+/* Note cards: the Article switch shows the note as a wiki page (article-view's ArticleCard). */
+.wb-file__view {
+  color: var(--color-text-muted);
+  border-radius: var(--radius-sm);
+}
+
+.wb-file__view[aria-pressed='true'] {
+  color: var(--color-accent-strong);
+  background-color: var(--ui-active);
+}
+
+.wb-file__body.wb-file__article {
+  padding: var(--space-3) var(--space-4);
+}
+
 .wb-file__body {
   flex: 1;
   min-height: 0;

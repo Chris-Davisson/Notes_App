@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { AGENT_GUIDE } from '../../shared/agent-guide';
+import { articleHead, isArticleMarkdown, readFrontmatter } from '../../shared/article';
 import { agentDocument, agentPath } from '../../shared/agent-path';
 import { parseCanvas } from '../../shared/canvas-format';
 import { toWsPath } from '../../shared/workspace-path';
@@ -131,4 +132,19 @@ it('groups wiki entries and escapes Markdown labels and relative paths', () => {
   const text = wikiIndex(index, 'Wiki', 'Intro', [first, page]);
   expect(text).toBe('# Wiki\n\nIntro\n\n## Work\n\n- [Plan \\[2\\]](../Plan%20%232.md) — Schedule\n- [Map](./Map.page)\n');
   expect(() => wikiIndex(index, 'Wiki', undefined, [first, first])).toThrow('only once');
+});
+
+it('teaches wiki articles: a guide example the Article view opens, and article actions with checked input', () => {
+  const example = AGENT_GUIDE.split('```markdown\n')[1]!.split('\n```')[0]!;
+  expect(isArticleMarkdown(example)).toBe(true);
+  expect(articleHead(readFrontmatter(example)).facts.map((f) => f.key)).toEqual(['type', 'location']);
+  expect(discover({ topic: 'wiki' }, 'read')).toMatchObject({ workflow: expect.stringContaining('create_article') });
+  expect(allowed('read', 'preview_article')).toBe(true);
+  expect(allowed('create', 'create_article')).toBe(false);
+  expect(allowed('edit', 'create_article')).toBe(true);
+  const schema = actions.create_article.schema;
+  expect(schema.safeParse({ path: 'Tidal bore.md', title: 'Tidal bore', lead: 'A **tidal bore** is a wave.', facts: [{ label: 'Type', value: 'Wave' }] }).success).toBe(true);
+  expect(schema.safeParse({ path: 'a.md', title: 'A', lead: '   ' }).success).toBe(false);
+  expect(schema.safeParse({ path: 'a.md', title: 'A', lead: 'x', layout: 'other' }).success).toBe(false);
+  expect(schema.safeParse({ path: 'a.md', title: 'A', lead: 'x', facts: [{ label: 'Bad\nlabel', value: 'v' }] }).success).toBe(false);
 });

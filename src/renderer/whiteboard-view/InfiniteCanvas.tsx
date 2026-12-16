@@ -85,6 +85,7 @@ export interface InfiniteCanvasProps {
   renderCardEditor(path: WsPath): ReactNode;
   renderTextEditor(props: RichTextEditorProps): ReactNode;
   renderPage(path: WsPath): ReactNode;
+  renderArticle?(path: WsPath, text: string): ReactNode;
   colorizeCode(path: WsPath, text: string): Promise<string[]>;
   readPreview(path: WsPath): Promise<Preview>;
   /** A PDF's page sizes in points, or null when they cannot be read. */
@@ -1165,15 +1166,19 @@ export function InfiniteCanvas(props: InfiniteCanvasProps) {
       onOpen: props.onOpen,
       onLocate: setLocate,
       onFit: (id) => void fitToContentRef.current(id),
+      onCardView: (id, view) => {
+        if (!readOnlyRef.current) doc.apply({ type: 'style', nodeIds: [id], patch: { 'x-view': view } });
+      },
       boardPath: props.path,
       renderCardEditor: props.renderCardEditor,
       renderTextEditor: props.renderTextEditor,
       renderPage: props.renderPage,
+      renderArticle: props.renderArticle,
       mountInlineWeb: props.mountInlineWeb,
       unmountInlineWeb: props.unmountInlineWeb,
       colorizeCode: props.colorizeCode,
     }),
-    [workspaceId, files, props.readPreview, props.onOpen, props.path, props.renderCardEditor, props.renderTextEditor, props.renderPage, props.mountInlineWeb, props.unmountInlineWeb, props.colorizeCode],
+    [workspaceId, files, doc, props.readPreview, props.onOpen, props.path, props.renderCardEditor, props.renderTextEditor, props.renderPage, props.renderArticle, props.mountInlineWeb, props.unmountInlineWeb, props.colorizeCode],
   );
 
   const single = selected.size === 1 && !overrides;

@@ -20,6 +20,10 @@ export interface BoardServices {
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor an entered text card mounts (Phase 4 decision 12). */
   renderTextEditor(props: RichTextEditorProps): ReactNode;
+  /** A note card as a wiki article (article-view through view-renderers); absent when the host offers none. */
+  renderArticle?(path: WsPath, text: string): ReactNode;
+  /** Shows a note card as an article or as Markdown, saved on the card as `x-view`. Ignored on read-only boards. */
+  onCardView(nodeId: string, view: CardView): void;
   /** A live HTML card's page (Phase 5 decision 30). */
   renderPage(path: WsPath): ReactNode;
   /** Mounts self-contained inline HTML/CSS/JS inside an offline sandbox frame (`web:mountInline`). */
@@ -29,6 +33,9 @@ export interface BoardServices {
   /** A code card's lines coloured by Monaco (Phase 5 decision 32). */
   colorizeCode(path: WsPath, text: string): Promise<string[]>;
 }
+
+/** How a note card shows its note: `article` (wiki page) or `markdown`. Unset: an article when the note has `layout: article`. */
+export type CardView = 'article' | 'markdown';
 
 export type Preview = { ok: true; text: string; truncated: boolean } | { ok: false; reason: string };
 

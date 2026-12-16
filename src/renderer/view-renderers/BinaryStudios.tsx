@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { mediaUrl } from '../../contracts/media-protocol';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
@@ -18,6 +18,8 @@ import { extensionOf } from '../../shared/mime';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
 import { api } from '../ipc';
 import { lengthToken } from '../tokens';
+import { ReadingBar } from './ReadingBar';
+import { readingPlaces } from './reading-places';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -618,6 +620,13 @@ export function ArchiveOfficeStudio({ path, services }: { path: WsPath; services
   const [slideIdx, setSlideIdx] = useState(0);
   const [chapterIdx, setChapterIdx] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  // EPUB: reopen at the chapter and scroll you left, and keep bookmarks (reading-places.ts).
+  const places = readingPlaces(services.workspaceId);
+  const place = useSyncExternalStore(places.subscribe, () => places.get(path));
+  const chapterScroll = useRef<HTMLDivElement>(null);
+  /** Fraction of the chapter to scroll to once it renders. */
+  const pendingScroll = useRef<number | null>(null);
+  const [readFrac, setReadFrac] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -631,15 +640,43 @@ export function ArchiveOfficeStudio({ path, services }: { path: WsPath; services
     void api.invoke('fs:inspectArchive', path).then((res) => {
       if (!live) return;
       if (!res.ok) setError(res.message ?? res.reason);
-      else {
+      else if (res.office?.type === 'ebook') {
+        const chapters = res.office.chapters.length;
+        void places.ready().then(() => {
+          if (!live) return;
+          const saved = places.get(path);
+          const chapter = Math.min(saved.chapter ?? 0, Math.max(0, chapters - 1));
+          pendingScroll.current = chapter === saved.chapter ? saved.scroll ?? 0 : 0;
+          setChapterIdx(chapter);
+          setData({ archive: res.archive, office: res.office });
+          setTab('reader');
+        });
+      } else {
         setData({ archive: res.archive, office: res.office });
         setTab(res.office ? 'reader' : 'files');
       }
     });
     return () => {
       live = false;
+      places.flush();
     };
-  }, [path]);
+  }, [path, places]);
+
+  // Scroll a newly shown chapter to where it was left (0 for a chapter picked from the list).
+  useLayoutEffect(() => {
+    const el = chapterScroll.current;
+    const frac = pendingScroll.current;
+    if (!el || frac === null) return;
+    pendingScroll.current = null;
+    el.scrollTop = frac * Math.max(0, el.scrollHeight - el.clientHeight);
+    setReadFrac(frac);
+  });
+
+  const goToChapter = (chapter: number, scroll = 0) => {
+    pendingScroll.current = scroll;
+    setChapterIdx(chapter);
+    places.setSpot(path, { chapter, scroll });
+  };
 
   useEffect(() => {
     if (!selectedEntry) {
@@ -732,6 +769,22 @@ export function ArchiveOfficeStudio({ path, services }: { path: WsPath; services
           </button>
         )}
       </div>
+      {office?.type === 'ebook' && tab === 'reader' && (
+        <div className="studio__subbar">
+          <ReadingBar
+            place={place}
+            here={office.chapters[chapterIdx] ? `${office.chapters[chapterIdx]!.title} · ${Math.round(readFrac * 100)}%` : null}
+            describe={(m) => `Ch. ${(m.chapter ?? 0) + 1} · ${Math.round((m.scroll ?? 0) * 100)}%`}
+            onAdd={() => office.chapters[chapterIdx] && places.addBookmark(path, {
+              chapter: chapterIdx,
+              scroll: readFrac,
+              label: `${office.chapters[chapterIdx]!.title}${readFrac > 0.01 ? ` (${Math.round(readFrac * 100)}%)` : ''}`,
+            })}
+            onJump={(m) => goToChapter(Math.min(m.chapter ?? 0, office.chapters.length - 1), m.scroll ?? 0)}
+            onRemove={(m) => places.removeBookmark(path, m.id)}
+          />
+        </div>
+      )}
       {notice && <div className="studio__banner">{notice}</div>}
 
       {tab === 'reader' && office ? (
@@ -837,13 +890,23 @@ export function ArchiveOfficeStudio({ path, services }: { path: WsPath; services
                   key={ch.id}
                   type="button"
                   className={`studio__list-item${chapterIdx === idx ? ' is-active' : ''}`}
-                  onClick={() => setChapterIdx(idx)}
+                  onClick={() => goToChapter(idx)}
                 >
                   {ch.title}
                 </button>
               ))}
             </aside>
-            <div className="studio__scroll">
+            <div
+              className="studio__scroll"
+              ref={chapterScroll}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const room = el.scrollHeight - el.clientHeight;
+                const frac = room > 0 ? Math.round((el.scrollTop / room) * 1000) / 1000 : 0;
+                setReadFrac(frac);
+                places.setSpot(path, { chapter: chapterIdx, scroll: frac });
+              }}
+            >
               {office.chapters[chapterIdx] && (
                 <article className="office-doc">
                   <h2>{office.chapters[chapterIdx]!.title}</h2>

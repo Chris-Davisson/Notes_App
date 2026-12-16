@@ -13,5 +13,5 @@ export async function statOrNull(absolute: string): Promise<Stats | null> {
 }
 
 export function toFileStat(path: WsPath, s: Stats): FileStat {
-  return { path, kind: s.isDirectory() ? 'dir' : 'file', size: s.isDirectory() ? 0 : s.size, mtimeMs: s.mtimeMs };
+  return { path, kind: s.isDirectory() ? 'dir' : 'file', size: s.isDirectory() ? 0 : s.size, mtimeMs: s.mtimeMs, ...(s.birthtimeMs > 0 ? { birthtimeMs: s.birthtimeMs } : {}) };
 }

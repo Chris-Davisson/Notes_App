@@ -121,6 +121,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `detailCardBudget` | 100 | A board with fewer cards keeps full detail and mounts cards further out: `lowDetailZoom` and `liveCardZoom` scale by cards ÷ 100, `cullingMarginPx` by its inverse |
 | `minPaneSizePx` | 160 px | Smallest a pane can be dragged to in a split |
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
+| `readingPlacePollMs` | 1500 ms | How often an open PDF's current page is read, so it reopens where you left off |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
 | `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |
@@ -183,9 +184,10 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 ### Clarification 3: Decoupling Buffers from Viewports (Workspace & Notebook Modes)
 - **The Architecture:** Split the app into **three clean layers**:
   1. **Workspace & File Buffer Store:** Owns the folder tree, file watching, and one shared in-memory `FileBuffer` per open file path. Buffers live in the renderer; watching, writing, and history live in main.
-  2. **Viewport Shell (`app-shell` + `pane-layout`):** Supports two toggleable modes (`AppSettings.shellMode`) over the same buffers and files: **Workspace mode** (recursive split panes, tabs per pane, Zen mode, file tree, terminal, Recent Operations, Links) and **Notebook / Binder mode** (2-column Sections → Pages binder over real folders with one focused pane).
+  2. **Viewport Shell (`app-shell` + `pane-layout`):** Supports two modes over the same buffers and files, Workspace by default; Settings can offer Notebook instead or both with a switch (`AppSettings.viewModes`, `shellMode`): **Workspace mode** (recursive split panes, tabs per pane, Zen mode, file tree, terminal, Recent Operations, Links) and **Notebook / Binder mode** (2-column Sections → Pages binder over real folders with one focused pane).
   3. **View Renderers (`src/renderer/view-renderers/rules.ts`):** Any Viewport renders `(filePath, viewMode)`:
-     - **Markdown View** (`.md`, `.markdown`, `.mdx` default; switchable on `.docx`, `.rtf`, `.kanban`): CodeMirror live preview directly over file text
+     - **Markdown View** (`.md`, `.markdown`, `.mdx` default; switchable on `.docx`, `.rtf`, `.kanban`): CodeMirror live preview directly over file text, with a Properties form for frontmatter
+     - **Article View** (switchable on `.md`, `.markdown`, `.mdx`; default for notes with `layout: article`): the note read as a wiki page with an info box, Contents and backlinks; writes nothing
      - **Code / Text View**: Monaco editor — sole view for `.txt` and code files; raw `Text` toggle on `.md`; raw `Code` toggle on `.html`, `.canvas`, `.page`, `.kanban`, and text-backed media files
      - **Rich Note View** (`.docx`, `.rtf` default via `rich-docs`, plus whiteboard inline text cards): ProseMirror editor over `md-bridge`
      - **Notebook Page View** (`.page` default; switchable on `.canvas`): OneNote-style paper sheet with click-anywhere text columns and live embeds over JSON Canvas 1.0
@@ -273,23 +275,23 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 | `history` | main | Content-addressed versions, JSONL logs, baseline seeding, coalescing, retention |
 | `operation-stack` | main | Workspace-level undoable operations with `mtime`-checked undo/redo |
 | `buffer-store` | renderer | One `FileBuffer` per open path; dirty state; auto-save or manual save/revert; reload and conflict events |
-| `file-tree` | renderer | Virtualized tree state, expansion memory, multi-selection, keyboard shortcuts; CRUD via `write-path` / `operation-stack` |
+| `file-tree` | renderer | Virtualized tree state, expansion memory, sort order and manual order, pins, multi-selection, keyboard shortcuts; CRUD via `write-path` / `operation-stack` |
 | `code-view` | renderer | Monaco editor bound to a buffer (sole view for `.txt` and code, raw `Text`/`Code` switching, board code cards) |
 | `conflict-bar` | renderer | Accept Disk / Keep Mine, fatigue collapse, whole-file normalization diffs |
 | `history-view` | renderer | Version list, Monaco diff, Restore, Deleted Files |
 | `app-shell` | renderer | Composition root: Workspace tree/split-panes or Notebook Binder sidebar, pane views, commands, context menus, and dialogs |
-| `media-protocol` | main | `canvas-file://` streaming with HTTP Range for images, video, audio, fonts, and PDFs (granted paths only) |
+| `media-protocol` | main | `canvas-file://` streaming with HTTP Range for images, video, audio, fonts, and PDFs (granted paths only); PDF viewer page for reading places |
 | `canvas-document` | renderer | `.canvas` and `.page` JSON Canvas 1.0 load/save and per-document command-object undo |
 | `whiteboard-view` | renderer | Infinite Whiteboard (`WhiteboardView`) and OneNote-style Notebook Page (`NotebookPageView`) over a `canvas-document` |
 | `reference-index` | main | Target path → referencing locations (`.md`, `.markdown`, `.kanban`, `.canvas`, `.page`, `.html`); move/rename rewrites; tombstones |
 | `broken-references` | renderer | Broken References panel: broken/ambiguous links and board file nodes, suggestions, one-click repair |
 | `md-bridge` | shared | mdast ↔ ProseMirror schema, serializer handlers, block-range patcher, link extraction |
 | `pane-layout` | renderer | Split/tab layout model, Zen mode, session restore |
-| `view-renderers` | renderer | `(filePath, viewMode)` → renderer registry, view routing/labels (`rules.ts`), `KanbanView`, `FormatToolbar`, `active-format`, and Data/Media studios |
-| `theme-engine` | renderer | `tokens.json` → CSS custom properties; presets, custom themes, shell/save modes, keymaps, and Settings view |
+| `view-renderers` | renderer | `(filePath, viewMode)` → renderer registry, view routing/labels (`rules.ts`), `KanbanView`, `FormatToolbar`, `active-format`, Data/Media studios, and PDF/EPUB reading places and bookmarks |
+| `theme-engine` | renderer | `tokens.json` → CSS custom properties; presets, custom themes, shell/save modes, optional interface parts, keymaps, and the Settings view (Display and General) |
 | `command-palette` | renderer | Commands, runtime keymap overrides, and command/file palettes |
 | `rich-editor` | renderer | ProseMirror surface over `md-bridge` (for `.docx`, `.rtf`, and whiteboard inline text cards), with `md-bridge` in a worker |
-| `markdown-view` | renderer | CodeMirror live preview over a note's buffer (default for `.md`/`.markdown`/`.mdx`, switchable on `.docx`/`.rtf`/`.kanban`, plus entered note cards) |
+| `markdown-view` | renderer | CodeMirror live preview over a note's buffer (default for `.md`/`.markdown`/`.mdx`, switchable on `.docx`/`.rtf`/`.kanban`, plus entered note cards), Properties form, table tidying |
 | `web-sandbox` | main | `workspace-web://` handler, token map, folder/inline scope, `WEB_PAGE_CSP`/`WEB_INLINE_CSP`, unsaved-text overlays, frame guards |
 | `web-view` | renderer | Live Web View pane and board HTML cards: one sandboxed frame per mount, hot-reload on change |
 | `text-index` | main | In-memory full-text BM25 index in a worker thread, fed by `workspace-scanner`, `watcher`, and `write-path` |
@@ -297,6 +299,7 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections |
 | `search-view` | renderer | Search tab: results grouped by file with highlighted matching lines |
 | `links-panel` | renderer | Sidebar Links section: incoming links, outgoing links, and board edges |
+| `article-view` | renderer | A Markdown note read as a wiki article: properties info box, contents, backlinks |
 | `terminal-host` | main | Shells for terminal tabs on `node-pty`: shell choice, start, input, resize, kill |
 | `terminal-view` | renderer | Terminal tabs: session registry and `xterm.js` view |
 

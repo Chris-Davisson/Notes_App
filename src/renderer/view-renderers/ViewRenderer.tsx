@@ -15,6 +15,7 @@ const loaders = {
   board: () => import('../whiteboard-view/WhiteboardView'),
   page: () => import('../whiteboard-view/NotebookPageView'),
   kanban: () => import('./KanbanView'),
+  article: () => import('../article-view/ArticleView'),
   monaco: () => import('../code-view/monaco'),
 };
 /** Board code cards colour through Monaco, loaded with the first one (Phase 5 decision 32). */
@@ -25,6 +26,8 @@ const RichNoteView = lazy(() => loaders.rich().then((m) => ({ default: m.RichNot
 const WhiteboardView = lazy(() => loaders.board().then((m) => ({ default: m.WhiteboardView })));
 const NotebookPageView = lazy(() => loaders.page().then((m) => ({ default: m.NotebookPageView })));
 const KanbanView = lazy(() => loaders.kanban().then((m) => ({ default: m.KanbanView })));
+const ArticleView = lazy(() => loaders.article().then((m) => ({ default: m.ArticleView })));
+const ArticleCard = lazy(() => import('../article-view/ArticleCard').then((m) => ({ default: m.ArticleCard })));
 
 /** Starts loading a view's chunk early (the restored session's views, while the tree lists); the rich view also starts its worker. */
 export function preloadView(view: ViewMode): Promise<unknown> {
@@ -32,6 +35,7 @@ export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'markdown') return loaders.markdown();
   if (view === 'page') return Promise.all([loaders.page(), import('../rich-editor/worker-client').then((m) => m.warmWorker())]);
   if (view === 'kanban') return loaders.kanban();
+  if (view === 'article') return loaders.article();
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();
 }
 
@@ -44,11 +48,19 @@ export function preloadView(view: ViewMode): Promise<unknown> {
 export function ViewRenderer(props: ViewRendererProps) {
   const { path, view, services, viewKey, autoFocus, onReady } = props;
   const binary =
-    (view === 'code' || view === 'markdown' || view === 'rich' || view === 'kanban') &&
+    (view === 'code' || view === 'markdown' || view === 'rich' || view === 'kanban' || view === 'article') &&
     services.buffers.get(path)?.readOnlyReason === 'binary';
   // A board's live HTML card (Phase 5 decision 30): the same Live Web frame, unfocused; nothing waits on it.
   const { buffers } = services;
   const renderPage = useCallback((page: WsPath) => <LiveWebView path={page} buffers={buffers} autoFocus={false} onReady={noop} />, [buffers]);
+  const renderArticle = useCallback(
+    (note: WsPath, text: string) => (
+      <Suspense fallback={null}>
+        <ArticleCard path={note} text={text} workspaceId={services.workspaceId} files={services.files} />
+      </Suspense>
+    ),
+    [services.workspaceId, services.files],
+  );
 
   switch (view) {
     case 'markdown':
@@ -99,6 +111,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             renderCardEditor={services.renderCardEditor}
             renderTextEditor={services.renderTextEditor}
             renderPage={renderPage}
+            renderArticle={renderArticle}
             colorizeCode={colorizeCode}
             onReady={onReady}
           />
@@ -122,6 +135,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             renderCardEditor={services.renderCardEditor}
             renderTextEditor={services.renderTextEditor}
             renderPage={renderPage}
+            renderArticle={renderArticle}
             colorizeCode={colorizeCode}
             onReady={onReady}
           />
@@ -135,6 +149,16 @@ export function ViewRenderer(props: ViewRendererProps) {
       ) : (
         <Suspense fallback={null}>
           <KanbanView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
+        </Suspense>
+      );
+    case 'article':
+      return binary ? (
+        <Suspense fallback={null}>
+          <HexBinaryStudio path={path} onReady={onReady} />
+        </Suspense>
+      ) : (
+        <Suspense fallback={null}>
+          <ArticleView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} onEdit={() => props.onSwitchView('markdown')} />
         </Suspense>
       );
     case 'media':

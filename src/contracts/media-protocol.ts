@@ -35,3 +35,14 @@ export function parseMediaUrl(url: string): { workspaceId: string; path: string 
     return null;
   }
 }
+
+/**
+ * Where a PDF is being read. Chromium's viewer runs in its own frames, so
+ * main asks the viewer frame inside the app's `<iframe src>` for its page.
+ * Pages count from 1. Null or false when no viewer for that source answers
+ * (still loading, or the viewer changed).
+ */
+export interface MediaProtocolInvoke {
+  'pdf:currentPage': { args: [src: string]; result: number | null };
+  'pdf:goToPage': { args: [src: string, page: number]; result: boolean };
+}

@@ -1,9 +1,9 @@
 import type { TreeRow } from '../../contracts/file-tree';
 import type { FileStat, WsPath, WsPathKey } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
+import type { TreeSort } from '../../contracts/theme-engine';
 import { wsBasename, wsDirname, wsPathKey } from '../../shared/workspace-path';
-
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+import { childOrder, type ManualOrder } from './arrange';
 
 /**
  * Tree state as flat maps: entries, children per folder, expanded folders.
@@ -16,6 +16,8 @@ export class TreeModel {
   private readonly sorted = new Set<WsPathKey>();
   readonly expanded = new Set<WsPathKey>();
   private cache: TreeRow[] | null = null;
+  private sort: TreeSort = 'name';
+  private manual: ManualOrder = {};
 
   constructor(private readonly caseInsensitive: boolean) {}
 
@@ -49,7 +51,11 @@ export class TreeModel {
     for (const c of changes) {
       if (c.type === 'delete') this.remove(c.path);
       else if (!this.entries.has(this.key(c.stat.path))) this.add(c.stat);
-      else this.entries.set(this.key(c.stat.path), c.stat);
+      else {
+        this.entries.set(this.key(c.stat.path), c.stat);
+        // A newer modification time moves a file under a date order.
+        if (this.sort !== 'name' && this.sort !== 'manual') this.sorted.delete(this.key(wsDirname(c.stat.path)));
+      }
     }
     this.cache = null;
   }
@@ -76,15 +82,19 @@ export class TreeModel {
     if (list) this.children.set(parent, list.filter((p) => this.key(p) !== k));
   }
 
-  /** Folders first, then natural, case-insensitive order. */
-  private childrenOf(dir: WsPathKey): WsPath[] {
+  /** The order setting and the dragged order; every folder re-sorts on next view. */
+  setArrangement(sort: TreeSort, manual: ManualOrder): void {
+    this.sort = sort;
+    this.manual = manual;
+    this.sorted.clear();
+    this.cache = null;
+  }
+
+  /** A folder's children in the current order (`arrange.ts`): folders first, then natural, case-insensitive names unless sorted otherwise. */
+  childrenOf(dir: WsPathKey): WsPath[] {
     const list = this.children.get(dir) ?? [];
     if (!this.sorted.has(dir)) {
-      list.sort((a, b) => {
-        const da = this.entries.get(this.key(a))?.kind === 'dir';
-        const db = this.entries.get(this.key(b))?.kind === 'dir';
-        return da === db ? collator.compare(wsBasename(a), wsBasename(b)) : da ? -1 : 1;
-      });
+      list.sort(childOrder(this.sort, (p) => this.entries.get(this.key(p)), this.manual[dir], this.caseInsensitive));
       this.sorted.add(dir);
     }
     return list;

@@ -6,6 +6,7 @@ import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
+import { isArticleMarkdown } from '../../shared/article';
 import { isObsidianKanbanMarkdown } from '../../shared/kanban-format';
 import { wsDirname } from '../../shared/workspace-path';
 import { Icon } from '../styles/Icon';
@@ -30,6 +31,7 @@ const SourceFallback = lazy(() => import('../code-view/SourceFallback'));
 const HistoryView = lazy(() => import('../history-view/HistoryView').then((m) => ({ default: m.HistoryView })));
 const DeletedFilesView = lazy(() => import('../history-view/DeletedFilesView').then((m) => ({ default: m.DeletedFilesView })));
 const BrokenReferencesView = lazy(() => import('../broken-references/BrokenReferencesView').then((m) => ({ default: m.BrokenReferencesView })));
+import { useShows } from '../theme-engine/context';
 const SettingsView = lazy(() => import('../theme-engine/SettingsView').then((m) => ({ default: m.SettingsView })));
 const SearchView = lazy(() => import('../search-view/SearchView').then((m) => ({ default: m.SearchView })));
 const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -66,6 +68,13 @@ export interface PaneViewProps {
   notebookMode?: boolean;
 }
 
+/** Paths whose next opening stays in Markdown even when the note asks for Article view (a just-created article). */
+const editOnOpen = new Set<WsPath>();
+
+export function openForEditing(path: WsPath) {
+  editOnOpen.add(path);
+}
+
 /**
  * One pane's header and its active tab's view: the file and its view-mode
  * switch, undo/redo, save/revert controls, History, and the conflict bar.
@@ -90,6 +99,8 @@ export function PaneView(props: PaneViewProps) {
   const undoRedo = useUndoRedo(tab?.id);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
   const collapsed = useSyncExternalStore(fatigue.subscribe, () => (path ? fatigue.isCollapsed(path) : false));
+  const showMakeTask = useShows('showMakeTask');
+  const showContext = useShows('showContextButton');
 
   useEffect(() => {
     setConflict(null);
@@ -111,8 +122,8 @@ export function PaneView(props: PaneViewProps) {
 
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
-  // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view once per tab+path,
-  // while still letting the user manually switch that tab back to Markdown / Text.
+  // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view, and articles
+  // (`layout: article`) in Article view, once per tab+path, while still letting the user switch that tab back.
   const checkedKanbanRef = useRef(new Set<string>());
   useEffect(() => {
     if (!tab || content?.type !== 'file' || !buffer) return;
@@ -120,9 +131,9 @@ export function PaneView(props: PaneViewProps) {
     const key = `${tab.id}:${content.path}`;
     if (checkedKanbanRef.current.has(key)) return;
     checkedKanbanRef.current.add(key);
-    if (content.view === 'markdown' && isObsidianKanbanMarkdown(buffer.text)) {
-      dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
-    }
+    if (content.view !== 'markdown' || editOnOpen.delete(content.path)) return;
+    if (isObsidianKanbanMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
+    else if (isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
   }, [tab, content, buffer, pane.id, dispatch]);
 
   const bar = (isCollapsed: boolean) =>
@@ -167,14 +178,14 @@ export function PaneView(props: PaneViewProps) {
           </button>
         </span>
       )}
-      {tab && canMakeTask(tab) && buffer && buffer.state !== 'readOnly' && (
+      {showMakeTask && tab && canMakeTask(tab) && buffer && buffer.state !== 'readOnly' && (
         <button type="button" className="pane-action" aria-label="Make task" data-testid="make-task"
           title={`Create a linked task from the selection or view linked tasks (${props.registry?.bindingOf('makeTask') ?? ''})`}
           onMouseDown={(event) => event.preventDefault()} onClick={() => props.onMakeTask(tab)}>
           <Icon name="makeTask" /><span>Make task</span>
         </button>
       )}
-      {content?.type === 'file' && buffer && content.view !== 'board' && (
+      {showContext && content?.type === 'file' && buffer && content.view !== 'board' && (
         <button type="button" className="pane-action" aria-label="Context" data-testid="open-context"
           title="Preview and copy context" onClick={() => props.services.bundle({ kind: 'files', paths: [content.path] })}>
           <Icon name="context" /><span>Context</span>

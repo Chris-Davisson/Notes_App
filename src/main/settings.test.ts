@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { shellModeOf, shows } from '../contracts/theme-engine';
 import { getConfig } from '../shared/config';
 import { SettingsStore, validTheme } from './settings';
 
@@ -13,6 +14,24 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe('app settings', () => {
+  it('stores only interface parts turned off, and the modes offered', async () => {
+    const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    await open().set({ showWordCount: false, showContextButton: true, showExternalChanges: false, viewModes: 'both', shellMode: 'notebook' });
+    const saved = await open().get();
+    expect(saved).toMatchObject({ showWordCount: false, showExternalChanges: false, viewModes: 'both' });
+    expect(saved).not.toHaveProperty('showContextButton');
+    expect(shellModeOf(saved)).toBe('notebook');
+    expect(shows(saved, 'showWordCount')).toBe(false);
+    expect(shows(saved, 'showLinksPanel')).toBe(true);
+    // Only one mode offered: that one is in force, whatever was last chosen.
+    expect(shellModeOf({ ...saved, viewModes: undefined })).toBe('workspace');
+    expect(shellModeOf({ ...saved, viewModes: 'notebook', shellMode: undefined })).toBe('notebook');
+    await open().set({ viewModes: 'sideways' as never, showWordCount: undefined });
+    const reset = await open().get();
+    expect(reset).not.toHaveProperty('viewModes');
+    expect(reset).not.toHaveProperty('showWordCount');
+  });
+
   it('remembers file icon themes and falls back for unknown themes', async () => {
     const file = join(dir, 'settings.json');
     const open = () => new SettingsStore(file, join(dir, 'themes'));

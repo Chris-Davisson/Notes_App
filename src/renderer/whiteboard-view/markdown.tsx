@@ -21,6 +21,8 @@ export interface CardMarkdownContext {
   files: WhiteboardFiles;
   /** Preserve single Enter line breaks and extra blank lines between blocks (Notebook Page cells). */
   preserveLineBreaks?: boolean;
+  /** Links and wikilinks open on a plain click (articles), rather than Ctrl/Cmd+Click (Notebook Page cells). */
+  links?: boolean;
 }
 
 const rendered = new Map<string, ReactNode>();
@@ -31,7 +33,7 @@ let ctx: CardMarkdownContext | null = null;
 let definitions = new Map<string, string>();
 
 export function renderMarkdown(text: string, context?: CardMarkdownContext): ReactNode {
-  const key = context ? `${context.workspaceId}\u0000${context.boardPath}\u0000${context.preserveLineBreaks ? '1' : '0'}\u0000${text}` : text;
+  const key = context ? `${context.workspaceId}\u0000${context.boardPath}\u0000${context.preserveLineBreaks ? '1' : '0'}${context.links ? '1' : '0'}\u0000${text}` : text;
   const hit = rendered.get(key);
   if (hit !== undefined) {
     // Refresh its place, so the cache drops the least recently used text.
@@ -104,6 +106,13 @@ function wikiStatus(target: string): string | null {
   let n = 0;
   for (const p of ctx.files.files()) if (wikiKeys(p).includes(key) && ++n > 1) break;
   return n === 0 ? 'broken' : n === 1 ? 'resolved' : 'ambiguous';
+}
+
+/** Link attributes for views that open links: the target, and a hint naming the gesture. */
+function linkAttrs(attr: 'data-href' | 'data-wiki', target: string | undefined, label: string | undefined) {
+  if (!target || !(ctx?.preserveLineBreaks || ctx?.links)) return {};
+  const title = label === undefined ? undefined : ctx.links ? `Open ${label}` : `Ctrl/Cmd+Click to open ${label}`;
+  return { [attr]: target, title };
 }
 
 function children(nodes: readonly RootContent[] | readonly Nodes[]): ReactNode {
@@ -183,20 +192,14 @@ function render(node: Nodes): ReactNode {
       return <br />;
     case 'link':
       return (
-        <span
-          className="rich-link"
-          {...(ctx?.preserveLineBreaks ? { 'data-href': node.url, title: `Ctrl/Cmd+Click to open ${node.url}` } : {})}
-        >
+        <span className="rich-link" {...linkAttrs('data-href', node.url, node.url)}>
           {children(node.children)}
         </span>
       );
     case 'linkReference': {
       const href = definitions.get(node.identifier);
       return (
-        <span
-          className="rich-link"
-          {...(ctx?.preserveLineBreaks && href ? { 'data-href': href, title: `Ctrl/Cmd+Click to open ${href}` } : {})}
-        >
+        <span className="rich-link" {...linkAttrs('data-href', href, href)}>
           {children(node.children)}
         </span>
       );
@@ -216,7 +219,7 @@ function render(node: Nodes): ReactNode {
       return (
         <span
           className={`rich-wikilink${status ? ` is-${status}` : ''}`}
-          {...(ctx?.preserveLineBreaks ? { 'data-wiki': target, title: status === 'resolved' ? `Ctrl/Cmd+Click to open ${base}` : undefined } : {})}
+          {...linkAttrs('data-wiki', target, status === 'resolved' ? base : undefined)}
         >
           {alias ?? target}
         </span>

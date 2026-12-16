@@ -1,6 +1,6 @@
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AppSettings, CustomTheme, TokenOverrides } from '../contracts/theme-engine';
+import { type AppSettings, type CustomTheme, INTERFACE_PARTS, type TokenOverrides } from '../contracts/theme-engine';
 import { getConfig } from '../shared/config';
 import { readJson, writeJsonAtomic } from './app-data';
 
@@ -127,8 +127,11 @@ export class SettingsStore {
       ...(v.fileIconTheme === 'color' || v.fileIconTheme === 'minimal' || v.fileIconTheme === 'none'
         ? { fileIconTheme: v.fileIconTheme } : {}),
       ...(v.fileExtensions === 'hidden' || v.fileExtensions === 'tag' ? { fileExtensions: v.fileExtensions } : {}),
+      ...(v.treeSort === 'modified' || v.treeSort === 'created' || v.treeSort === 'manual' ? { treeSort: v.treeSort } : {}),
       ...(v.vimKeybindings === true ? { vimKeybindings: true } : {}),
-      ...(v.showTokenCount === false ? { showTokenCount: false } : {}),
+      ...(v.formatTables === true ? { formatTables: true } : {}),
+      ...Object.fromEntries(INTERFACE_PARTS.filter((part) => v[part] === false).map((part) => [part, false])),
+      ...(v.viewModes === 'notebook' || v.viewModes === 'both' ? { viewModes: v.viewModes } : {}),
       ...(autoSave === false ? { autoSave: false } : {}),
       ...(shellMode ? { shellMode } : {}),
       ...(Object.keys(keymap).length > 0 ? { keymap } : {}),

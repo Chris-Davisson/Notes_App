@@ -5,6 +5,9 @@
   height: 100%;
   min-height: 0;
   font-size: var(--font-size-sm);
+  /* Every row shares one icon column. A level indents by one icon plus its gap, so a child's icon sits under its parent's name. */
+  --tree-icon: max(var(--size-ui-icon), 1em);
+  --tree-indent: calc(var(--tree-icon) + var(--ui-gap));
 }
 
 .file-tree__selection-bar {
@@ -51,7 +54,7 @@
   display: flex;
   align-items: center;
   gap: var(--ui-gap);
-  padding-left: min(48%, calc(var(--ui-gap) + var(--depth) * var(--ui-gutter)));
+  padding-left: min(48%, calc(var(--ui-gap) + var(--depth) * var(--tree-indent)));
   border-radius: var(--radius-md);
   padding-right: var(--space-2);
   white-space: nowrap;
@@ -60,7 +63,26 @@
   user-select: none;
 }
 
+/* Indent guides: one hairline per ancestor, dropped from the middle of that ancestor's icon. */
+.file-tree__row::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: var(--ui-gap);
+  width: calc(var(--depth) * var(--tree-indent));
+  max-width: calc(48% - var(--ui-gap));
+  background-image: linear-gradient(to right,
+    transparent calc(var(--tree-icon) / 2),
+    var(--color-border) calc(var(--tree-icon) / 2),
+    var(--color-border) calc(var(--tree-icon) / 2 + var(--size-hairline)),
+    transparent calc(var(--tree-icon) / 2 + var(--size-hairline)));
+  background-size: var(--tree-indent) 100%;
+  background-repeat: repeat-x;
+  pointer-events: none;
+}
+
 .file-tree__row:hover {
+  color: var(--color-text);
   background-color: var(--color-surface-hover);
 }
 
@@ -92,31 +114,53 @@
   opacity: 0.5;
 }
 
+.file-tree__row.is-drop-before {
+  box-shadow: inset 0 var(--size-edge-width) 0 var(--color-accent);
+}
+
+.file-tree__row.is-drop-after {
+  box-shadow: inset 0 calc(-1 * var(--size-edge-width)) 0 var(--color-accent);
+}
+
 .file-tree__row.is-drop-target {
   background-color: color-mix(in srgb, var(--color-accent) 28%, transparent);
   outline: var(--size-hairline) dashed var(--color-accent);
   outline-offset: calc(-1 * var(--size-hairline));
 }
 
-.file-tree__twisty {
+.file-tree__icon {
+  display: grid;
   flex: none;
+  width: var(--tree-icon);
   color: var(--color-text-faint);
 }
 
-.file-tree__twisty:empty {
-  display: none;
+.file-tree__icon > .ui-icon {
+  grid-area: 1 / 1;
 }
 
-.file-tree__twisty.is-closed .ui-icon {
-  transform: rotate(-90deg);
-}
-
-.file-tree__twisty:is(.is-open, .is-closed) {
+.file-tree__icon:is(.is-open, .is-closed) {
   cursor: pointer;
 }
 
-.file-tree__twisty:is(.is-open, .is-closed) .ui-icon {
-  width: var(--space-3);
+/* Folders show their open or closed icon, and the chevron under the pointer (always, with no folder icon). */
+.file-tree__icon .ui-icon--down {
+  visibility: hidden;
+  color: var(--color-text-muted);
+  transition: transform var(--motion-fast) var(--motion-easing);
+}
+
+.file-tree__icon.is-closed .ui-icon--down {
+  transform: rotate(-90deg);
+}
+
+.file-tree__row:hover .file-tree__icon > .ui-icon:not(.ui-icon--down) {
+  visibility: hidden;
+}
+
+.file-tree__row:hover .file-tree__icon .ui-icon--down,
+.file-tree__icon:not(:has(.ui-icon--folder, .ui-icon--open)) .ui-icon--down {
+  visibility: visible;
 }
 
 .file-tree__name {
@@ -212,4 +256,69 @@
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   color: var(--color-text-faint);
+}
+
+/* Pinned: the same rows as the tree, above it, with the Links panel's group label. */
+.file-tree__pins {
+  flex: none;
+  padding: var(--space-1) var(--ui-gap) var(--ui-gap);
+  border-bottom: var(--ui-rule);
+}
+
+.file-tree__pins-title {
+  padding: var(--space-1) var(--ui-gap);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-faint);
+}
+
+.file-tree__pin {
+  display: flex;
+  gap: var(--ui-gap);
+  align-items: center;
+  height: var(--size-nav-row);
+  padding: 0 var(--space-1) 0 var(--ui-gap);
+  white-space: nowrap;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-md);
+  cursor: default;
+  user-select: none;
+}
+
+.file-tree__pin:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
+}
+
+.file-tree__pin.is-active {
+  color: var(--color-text);
+  font-weight: var(--font-weight-medium);
+  background: var(--ui-active);
+}
+
+.file-tree__pin.is-active .file-tree__icon .ui-icon {
+  color: var(--color-accent);
+}
+
+.file-tree__unpin {
+  display: grid;
+  flex: none;
+  place-items: center;
+  margin-left: auto;
+  padding: var(--space-1);
+  color: var(--color-text-faint);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  visibility: hidden;
+}
+
+.file-tree__pin:is(:hover, :focus-within) .file-tree__unpin {
+  visibility: visible;
+}
+
+.file-tree__unpin:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-raised);
 }

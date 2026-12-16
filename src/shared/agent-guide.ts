@@ -15,6 +15,40 @@ A .canvas file alone does not establish that Obsidian or its plugins are install
 
 - For a wiki, inspect backlinks and search for existing notes first. Preview drafts with draft_note or preview_wiki. Use exact target paths and verify the saved links.
 - Markdown notes use .md, .markdown or .mdx. Plain text uses .txt.
+
+## Wiki articles
+
+A wiki article is an ordinary Markdown note that opens as an encyclopedia-style page. Use one for a page about a single subject: a person, place, concept, project or thing. Use a plain note for meetings, logs and to-do lists.
+
+- \`layout: article\` in the frontmatter makes the note open as an article. Add it to turn an existing note into one.
+- \`summary\` shows under the title. \`aliases\` lists other names. \`tags\` show as chips. \`image\` is a relative path to an image in the info box.
+- Every other property becomes an info box row; \`first-observed: 1880\` shows as *First observed*. Keep values short.
+- Start with \`# Title\`, then a lead that names the subject in bold and says what it is in the first sentence.
+- Use \`##\` sections for one aspect each. Two or more give the page a Contents list. End with \`## See also\` and \`## Sources\` link lists.
+- With notes_app MCP, use preview_article, then create_article. They write this layout and check every link.
+
+\`\`\`markdown
+---
+layout: article
+summary: A wave that travels upstream against a river's current
+aliases: [Bore wave]
+tags: [oceanography]
+type: Natural phenomenon
+location: "[[Estuaries]]"
+---
+
+# Tidal bore
+
+A **tidal bore** is a wave that travels up a river against the current when the incoming tide meets the outflow.
+
+## Formation
+
+…
+
+## See also
+
+- [Estuaries](Estuaries.md)
+\`\`\`
 - For a Notebook Page, use the create_page action if enabled, or create a new file such as Projects/Plan.page. Never overwrite an existing file. A blank Page contains {"nodes":[],"edges":[]}.
 - For a Page with one editable column, use this JSON Canvas 1.0 example.
 

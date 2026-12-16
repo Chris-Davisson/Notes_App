@@ -102,6 +102,19 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
   const [drop, setDrop] = useState<SplitEdge | 'center' | null>(null);
   const body = useRef<HTMLDivElement>(null);
 
+  // A view may take the drop itself and stop it (an image into a note, a file onto a Page or Canvas), and a drag
+  // can end anywhere: clear the overlay on any drop or drag end, not only on the pane's own drop.
+  useEffect(() => {
+    if (!drop) return;
+    const clear = () => setDrop(null);
+    document.addEventListener('drop', clear, true);
+    document.addEventListener('dragend', clear, true);
+    return () => {
+      document.removeEventListener('drop', clear, true);
+      document.removeEventListener('dragend', clear, true);
+    };
+  }, [drop]);
+
   const edgeAt = (e: DragEvent): SplitEdge | null => {
     const r = body.current!.getBoundingClientRect();
     return dropEdge((e.clientX - r.left) / Math.max(r.width, 1), (e.clientY - r.top) / Math.max(r.height, 1), EDGE_BAND);

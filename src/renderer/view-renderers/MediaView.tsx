@@ -5,7 +5,10 @@ import type { ViewRendererProps } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
 import { extensionOf } from '../../shared/mime';
 import { wsBasename } from '../../shared/workspace-path';
+import { behavior } from '../../shared/config';
 import { api } from '../ipc';
+import { ReadingBar } from './ReadingBar';
+import { readingPlaces } from './reading-places';
 
 const SpreadsheetView = lazy(() => import('./SpreadsheetView').then((m) => ({ default: m.SpreadsheetView })));
 const StructuredDataView = lazy(() => import('./StructuredDataView').then((m) => ({ default: m.StructuredDataView })));
@@ -96,12 +99,7 @@ export function MediaView({ path, services, viewKey, onReady }: Pick<ViewRendere
     case 'audio':
       return <AudioStudio path={path} url={url} />;
     case 'pdf':
-      // No `sandbox` attribute: a sandboxed frame cannot host the viewer.
-      return (
-        <div className="media-view media-view--pdf" data-testid="media-view">
-          <iframe src={url} title={wsBasename(path)} referrerPolicy="no-referrer" data-testid="pdf-frame" />
-        </div>
-      );
+      return <PdfReader path={path} url={url} workspaceId={services.workspaceId} />;
     default:
       return (
         <Suspense fallback={null}>
@@ -109,6 +107,83 @@ export function MediaView({ path, services, viewKey, onReady }: Pick<ViewRendere
         </Suspense>
       );
   }
+}
+
+/**
+ * A PDF in Chromium's viewer, reopened at the page you were on, with
+ * bookmarks. Main reads the viewer's page every `readingPlacePollMs`
+ * (`pdf:currentPage`); a jump asks the viewer to go there, or reloads the
+ * frame at `#page=N` if the viewer does not answer.
+ */
+function PdfReader({ path, url, workspaceId }: { path: WsPath; url: string; workspaceId: string }) {
+  const store = readingPlaces(workspaceId);
+  const place = useSyncExternalStore(store.subscribe, () => store.get(path));
+  const [ready, setReady] = useState(false);
+  const [page, setPage] = useState<number | null>(null);
+  /** The page the frame was opened at; a new value reloads the frame there. */
+  const [start, setStart] = useState<number | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setReady(false);
+    setPage(null);
+    void store.ready().then(() => {
+      if (!live) return;
+      setStart(store.get(path).page ?? 1);
+      setReady(true);
+    });
+    return () => {
+      live = false;
+      store.flush();
+    };
+  }, [store, path]);
+
+  useEffect(() => {
+    if (!ready || start === null) return;
+    let live = true;
+    let polls = 0;
+    // The viewer reports page 1 until it has scrolled to `#page`; record nothing until it gets there or the reader moves on.
+    let settled = start <= 1;
+    const poll = async () => {
+      const now = await api.invoke('pdf:currentPage', url);
+      if (!live || now === null) return;
+      polls += 1;
+      if (!settled && (now === start || polls > 2)) settled = true;
+      if (!settled) return;
+      setPage(now);
+      store.setSpot(path, { page: now });
+    };
+    const timer = setInterval(() => void poll(), behavior('readingPlacePollMs'));
+    void poll();
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [ready, start, url, path, store]);
+
+  const jump = async (to: number) => {
+    setPage(to);
+    store.setSpot(path, { page: to });
+    if (!(await api.invoke('pdf:goToPage', url, to))) setStart(to);
+  };
+
+  if (!ready || start === null) return <div className="media-view media-view--pdf" data-testid="media-view" />;
+  return (
+    <div className="media-view media-view--pdf media-view--reader" data-testid="media-view">
+      <div className="studio__toolbar">
+        <ReadingBar
+          place={place}
+          here={page === null ? null : `Page ${page}`}
+          describe={(m) => `p. ${m.page ?? 1}`}
+          onAdd={() => page !== null && store.addBookmark(path, { page, label: `Page ${page}` })}
+          onJump={(m) => void jump(m.page ?? 1)}
+          onRemove={(m) => store.removeBookmark(path, m.id)}
+        />
+      </div>
+      {/* No `sandbox` attribute: a sandboxed frame cannot host the viewer. The key reloads it at a new start page. */}
+      <iframe key={start} src={start > 1 ? `${url}#page=${start}` : url} title={wsBasename(path)} referrerPolicy="no-referrer" data-testid="pdf-frame" />
+    </div>
+  );
 }
 
 function ImageStudio({ path, url, sizeBytes }: { path: WsPath; url: string; sizeBytes: number }) {

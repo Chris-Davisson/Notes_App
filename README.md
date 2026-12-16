@@ -23,28 +23,36 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 - **External changes** groups recent file activity. Compare a file in History and mark it reviewed without changing the file or resolving a conflict.
 - On folder switch, reload or quit, the app checks that pending edits were saved or copied to the original workspace’s History. **Review draft** opens the latest unsaved version beside the current file. Failed saves offer **Retry** and **Save a copy**.
 - If Code fails to load, choose **Open Page** to return to the Page or **Reload app** to retry after a save check. If the editor stops responding during quit, the wait dialog closes when it replies. **Quit Anyway** requires a second confirmation and can lose unsaved edits.
-- **Two shell modes:** **Workspace mode** (virtualized live file tree, split panes, tabs, terminal tabs, Recent Operations, Links panel) and **Notebook / Binder mode** (OneNote-style 2-column Sections → Pages binder over plain folders, single focused pane, persistent Settings gear).
+- **Two shell modes:** **Workspace mode** (virtualized live file tree, split panes, tabs, terminal tabs, Recent Operations, Links panel) and **Notebook / Binder mode** (OneNote-style 2-column Sections → Pages binder over plain folders, single focused pane, persistent Settings gear). Workspace is the default; Settings → Display → *Sidebar modes* offers Notebook only, or both with a switch.
+- **Choose what shows:** Settings → Display → Interface turns off the word count, token count, line and column, Context and Make task buttons, terminal button, Recent Operations, Links panel and External changes counter.
 - **Notes, plain text & Office docs:**
-  - `.md` / `.markdown` / `.mdx` open in **Markdown** (CodeMirror live preview over the file's raw text with formatting toolbar and `[[` link completion) and switch to raw **Text** (Monaco).
+  - `.md` / `.markdown` / `.mdx` open in **Markdown** (CodeMirror live preview over the file's raw text with formatting toolbar and `[[` link completion) and switch to **Article** or raw **Text** (Monaco).
   - `.txt` renders strictly as plain text in Monaco — no Markdown or Rich modes offered.
   - Existing Word and RTF documents open in a read-only Rich preview. Choose **Edit a copy** or **Back up & edit original**. The latter creates and verifies a byte-for-byte sibling before allowing edits. Conversion can lose pictures, comments, formatting and tracked changes. History stores converted text.
 - **OneNote-style `.page` & infinite `.canvas` boards:** Both store standard JSON Canvas 1.0 (`nodes` + `edges`). `.page` opens as a 100%-scale paper sheet with click-anywhere plain-text → Markdown columns, interactive checkboxes, VS Code-style keyboard editing, local undo/redo, hover drag bars, and live media/YouTube/PDF/HTML embeds; `.canvas` opens as an infinite zoomable whiteboard with connectors, shapes, auto-layout, minimap, and presentation mode. Both switch between `Page`, `Board`, and `Code` views, and render self-contained inline HTML/CSS/JS text nodes live in sandboxed frames.
+- **Wiki articles:** any Markdown note can switch to **Article**, a read-first page with an info box built from its properties, a contents list, real tables and a *Linked from* section. Notes with `layout: article` in their properties open that way; **New → Wiki article** starts one. On a Page or Canvas, a note card's **Article** switch shows the note the same way. The file stays plain Markdown.
+- **Properties form:** a note's properties (frontmatter) show as fields: text, numbers, checkboxes, dates and tag-style lists, with **Add property**. The file stays plain YAML; **Edit as text** shows the source.
+- **Move images by dragging:** in Markdown, drag a picture to a new spot; a line shows where it will land, and Escape cancels.
+- **Tidy tables:** turn on *Tidy Markdown tables* in Settings → General and tables line up (pipes and dashes) when you leave them, so the raw file reads as a grid too.
+- **Pins and file order:** right-click → **Pin to Top** keeps files and folders above the tree. Settings → Display → **Sort files** orders by name, date modified, date created, or **Manual** (drag rows where you want them).
+- **Reading places:** PDFs and EPUBs reopen where you left off, with bookmarks in the reader toolbar.
 - **Kanban boards:** `.kanban` files (and `.md` files carrying Obsidian `kanban-plugin:` YAML frontmatter) open as drag-and-drop Kanban boards with Board/List layouts, `#tag` filters, due dates, WIP limits, and archives, switching cleanly to `Markdown` or `Code`/`Text`.
 - **Live Web & Data/Media studios:** Sandboxed offline `workspace-web://` preview with hot-reload for `.html`/`.css`/`.js`, plus built-in viewers/editors for PDF, images/SVG, video/audio, CSV/TSV/JSONL spreadsheets, JSON/GeoJSON, Jupyter `.ipynb`, Mermaid/Excalidraw diagrams, 3D meshes, archives/Office/EPUB, read-only SQLite, fonts, and WASM/hex.
 - **Safe co-editing with AI agents:** Mtime-checked atomic writes (`Auto-Save` or `Manual Save`), content-addressed local file history with Monaco diff & Restore, conflict-bar fatigue collapse, undoable cross-file moves with link rewriting, worker-thread full-text search, and editable context previews.
 
 ## Using Codex or Claude Code in a notes folder
 
-Open **Settings → AI agents** in the workspace you want to share.
+Open **Settings → General → AI agents** in the workspace you want to share.
 
 1. **Create AGENTS.md** installs a short guide at the workspace root. It explains Notebook sections, Markdown, Pages, Canvas and Kanban, and includes a working Page example. Existing files are preserved. Use **Copy guide** to merge instructions yourself. If you use `CLAUDE.md`, include `@AGENTS.md` there or paste the guide. Start a new agent session in this folder.
 2. **Enable local MCP** if you want the agent to see the active document path or use Notes App search. Use **Copy Codex config** for the [Codex TOML configuration](https://developers.openai.com/codex/mcp/) or **Copy Claude Code config** for [Claude Code MCP JSON](https://code.claude.com/docs/en/mcp). Merge the server entry into your existing client configuration. Keep machine-specific paths local. The client needs `node` on PATH. Restart the client after adding the server.
-3. Choose **Agent access**. Start with **Read only** to search, inspect links and preview drafts. **Read + create Pages** also permits new Notebook Pages. **Read, create and edit** allows immediate saves to Markdown, Pages and canvases, new wiki indexes and linked Kanban tasks.
+3. Choose **Agent access**. Start with **Read only** to search, inspect links and preview drafts. **Read + create Pages** also permits new Notebook Pages. **Read, create and edit** allows immediate saves to Markdown, Pages and canvases, new wiki indexes, wiki articles and linked Kanban tasks.
 
 The guide works with the app closed. MCP sharing starts off and ends on folder switch, window close, reload or quit. Re-enable it when you return. The same client configuration works for the same folder and app location. Other local processes under your account can use enabled access. MCP settings do not limit separate filesystem or terminal permissions.
 
 ### Things to try
 
+- “Use notes_app to write a wiki article on the Severn bore from my field notes. Fill the info box, link related notes under See also, and show me the preview before saving.”
 - “Use notes_app to find the launch notes. Show me a proposed wiki index grouped by topic, cite the source files, and flag broken links. Wait for me to review it before saving.”
 - “Read the Decisions section of our meeting note. Update just the release date and add a linked review task to the To Do list on Tasks.kanban.”
 - “Inspect Roadmap.canvas. Place a file card for the launch plan beside Milestones and connect them. Keep the existing layout.”
@@ -59,6 +67,7 @@ For example, after finding `Plan.md`, preview and save an index with the same in
 notes_read({"action":"outline","input":{"path":"Plan.md"}})
 notes_read({"action":"preview_wiki","input":{"path":"Index.md","title":"Project","items":[{"path":"Plan.md","section":"Launch"}]}})
 notes_write({"action":"create_wiki","input":{"path":"Index.md","title":"Project","items":[{"path":"Plan.md","section":"Launch"}]}})
+notes_read({"action":"preview_article","input":{"path":"Severn bore.md","title":"Severn bore","summary":"A tidal bore on the River Severn","facts":[{"label":"Location","value":"Gloucestershire"}],"lead":"The **Severn bore** is a tidal bore on the River Severn.","sections":[{"heading":"Formation","body":"…"}],"seeAlso":[{"path":"Tides.md"}]}})
 notes_read({"action":"links","input":{"path":"Index.md"}})
 ```
 

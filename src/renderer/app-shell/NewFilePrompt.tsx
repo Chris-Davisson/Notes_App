@@ -6,12 +6,14 @@ import './task-prompt.css';
 interface Props {
   parent: WsPath;
   note: boolean;
+  /** A wiki article: a note that starts from the article template. */
+  article?: boolean;
   exists(path: WsPath): boolean;
   create(path: WsPath): Promise<void>;
   close(): void;
 }
 
-export function NewFilePrompt({ parent, note, exists, create, close }: Props) {
+export function NewFilePrompt({ parent, note, article = false, exists, create, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -41,12 +43,12 @@ export function NewFilePrompt({ parent, note, exists, create, close }: Props) {
           setSaving(false);
         });
       }}>
-        <h2 id="new-file-title">{note ? 'New note' : 'New file'}</h2>
-        <label>{note ? 'Note name' : 'File name'}
-          <input data-testid="new-file-name" placeholder={note ? 'Meeting notes' : 'example.txt'} value={name}
+        <h2 id="new-file-title">{article ? 'New article' : note ? 'New note' : 'New file'}</h2>
+        <label>{article ? 'Article title' : note ? 'Note name' : 'File name'}
+          <input data-testid="new-file-name" placeholder={article ? 'Tidal bore' : note ? 'Meeting notes' : 'example.txt'} value={name}
             readOnly={saving} onChange={(e) => { setName(e.target.value); setError(''); }} />
         </label>
-        {warning ? <p role="alert">{warning}</p> : <p>{path || 'In ' + (parent || 'workspace') + (note ? ' · Markdown (.md)' : ' · Defaults to .txt')}</p>}
+        {warning ? <p role="alert">{warning}</p> : <p>{path || 'In ' + (parent || 'workspace') + (article ? ' · Article in Markdown (.md)' : note ? ' · Markdown (.md)' : ' · Defaults to .txt')}</p>}
         <div className="move-prompt__actions">
           <button type="button" disabled={saving} onClick={close}>Cancel</button>
           <button className="is-primary" type="submit" disabled={!path || !!warning || saving}>Create</button>

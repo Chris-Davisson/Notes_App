@@ -11,6 +11,11 @@
   user-select: none;
 }
 
+.writing-status[hidden],
+.writing-status [hidden] {
+  display: none;
+}
+
 .writing-status span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -28,5 +33,9 @@
 
 .app-shell.is-zen .code-writing > .writing-status,
 .app-shell.is-zen .md-view:not(.md-view--card) .cm-panels-bottom {
+  display: none;
+}
+
+.code-writing > .writing-status[hidden] {
   display: none;
 }

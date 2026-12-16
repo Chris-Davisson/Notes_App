@@ -1,6 +1,8 @@
 import { linkText } from '../../shared/references/resolve';
 import { wsBasename, wsDirname } from '../../shared/workspace-path';
 import { hasImageDrop, mayHaveImage } from '../view-renderers/image-drop';
+import { imageDrag } from './image-drag';
+import { tablePreference } from './table-tidy';
 import { vimPreference } from '../view-renderers/vim';
 import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
@@ -57,6 +59,7 @@ export class MarkdownSurface {
   destroyed = false;
   private readonly pendingDrops = new Set<{ pos: number }>();
   private readonly stopVim: (() => void) | undefined;
+  private readonly stopTables: (() => void) | undefined;
   private readonly unsubscribeFiles: () => void;
 
   constructor(private readonly opts: MarkdownSurfaceOptions) {
@@ -72,8 +75,10 @@ export class MarkdownSurface {
       image: (src) => imageUrl(ctx, src),
     };
     const vim = vimPreference(opts.engine ?? null);
+    const tables = tablePreference(opts.kind === 'md' && !opts.readOnly ? opts.engine ?? null : null);
     const extensions: Extension[] = [
       vim.extension,
+      tables.extension,
       history(),
       drawSelection(),
       EditorView.lineWrapping,
@@ -139,16 +144,18 @@ export class MarkdownSurface {
         ]),
         markdownSyntax(),
         livePreview(links),
+        imageDrag,
         wikiCompletion({ basePath: ctx.basePath, files: () => ctx.files.files() }),
       );
     }
     extensions.push(keymap.of([...historyKeymap, ...defaultKeymap]));
     const state = EditorState.create({ doc: opts.text, extensions });
-    // A note opened fresh starts below its frontmatter, so the Properties strip stays folded.
+    // A note opened fresh starts below its frontmatter, so the Properties form shows rather than its source.
     const fm = opts.kind === 'md' ? frontmatterEnd(state.doc) : -1;
     const start = fm >= 0 ? Math.min(state.doc.length, fm + 1) : 0;
     this.view = new EditorView({ parent: opts.parent, state: start ? state.update({ selection: EditorSelection.cursor(start) }).state : state });
     this.stopVim = vim.watch(this.view);
+    this.stopTables = tables.watch(this.view);
     // A file that appears or goes changes how links show.
     this.unsubscribeFiles = ctx.files.subscribe(() => {
       if (!this.destroyed) this.view.dispatch({ effects: refreshLinks.of(null) });
@@ -226,6 +233,7 @@ export class MarkdownSurface {
   destroy() {
     this.destroyed = true;
     this.stopVim?.();
+    this.stopTables?.();
     this.unsubscribeFiles();
     this.view.destroy();
     if (last === this) markFocused(null);

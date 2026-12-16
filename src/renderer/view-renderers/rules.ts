@@ -15,7 +15,7 @@ import { extensionOf } from '../../shared/mime';
  * PDF → Data/Media (`Preview`); code and `.json` → Code/Raw (with `Preview`
  * switchable on `.json` for the interactive tree/GeoJSON explorer).
  */
-const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'code'] };
+const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'article', 'code'] };
 /** Word documents keep the read-only Office preview as a third view. */
 const WORD: ViewRule = { default: 'rich', allowed: ['rich', 'markdown', 'media'] };
 const RTF: ViewRule = { default: 'rich', allowed: ['rich', 'markdown'] };
@@ -64,7 +64,7 @@ export function viewRuleFor(path: WsPath | string): ViewRule {
 
 /** Views that read the file's text through its buffer, so the pane holds the buffer while the tab is open. */
 export function needsBuffer(path: WsPath | string, view: ViewMode): boolean {
-  if (view === 'code' || view === 'markdown' || view === 'rich' || view === 'board' || view === 'page' || view === 'kanban') return true;
+  if (view === 'code' || view === 'markdown' || view === 'rich' || view === 'board' || view === 'page' || view === 'kanban' || view === 'article') return true;
   if (view !== 'media') return false;
   const kind = fileKindOf(path);
   const ext = extensionOf(path) ?? '';
@@ -74,12 +74,12 @@ export function needsBuffer(path: WsPath | string, view: ViewMode): boolean {
 /**
  * Views switchable for `path`, accounting for loaded text: `.md` notes only
  * offer Kanban when they carry Obsidian `kanban-plugin:` frontmatter (or are
- * already open in Kanban view).
+ * already open in Kanban view). Article sits between Markdown and Text.
  */
 export function allowedViewsFor(path: WsPath | string, text?: string, currentView?: ViewMode): readonly ViewMode[] {
   const { allowed } = viewRuleFor(path);
   if (fileKindOf(path) === 'note' && (currentView === 'kanban' || (text !== undefined && isObsidianKanbanMarkdown(text)))) {
-    return ['kanban', ...allowed];
+    return ['kanban', ...allowed.filter((v) => v !== 'article')];
   }
   return allowed;
 }
@@ -93,6 +93,7 @@ export const VIEW_LABELS: Record<ViewMode, string> = {
   board: 'Board',
   page: 'Page',
   kanban: 'Kanban',
+  article: 'Article',
 };
 
 /** Pane-header button label for `view` on `path` (`Text` for raw `.md`, `Code` elsewhere). */

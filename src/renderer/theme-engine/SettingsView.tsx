@@ -2,12 +2,13 @@ import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, 
 import { AUTO_UPDATE_LINKS_KEY, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
-import type { AppSettings, CustomTheme } from '../../contracts/theme-engine';
+import { type AppSettings, type CustomTheme, type InterfacePart, shows, type ViewModes } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
 import { AgentSettings } from './AgentSettings';
 import { ThemeContext } from './context';
+import type { ThemeEngine } from '.';
 import './theme-engine.css';
 
 const FILE_ICON_THEMES = [
@@ -105,6 +106,11 @@ export function SettingsView({
   const [buildResult, setBuildResult] = useState<SelfBuildResult | null>(null);
   const [recordingCmd, setRecordingCmd] = useState<string | null>(null);
   const [editingTheme, setEditingTheme] = useState<CustomTheme | null>(null);
+  const [page, setPageState] = useState<SettingsPage>(lastPage);
+  const setPage = (next: SettingsPage) => {
+    lastPage = next;
+    setPageState(next);
+  };
 
   useEffect(() => {
     let live = true;
@@ -189,8 +195,17 @@ export function SettingsView({
 
   return (
     <div className="settings" data-testid="settings-view">
-      {/* 1. Self-Editing & Live App Studio */}
-      {selfStatus && (
+      <div className="settings__tabs" role="tablist" aria-label="Settings">
+        {(['display', 'general'] as const).map((id) => (
+          <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={page === id} aria-controls="settings-page"
+            data-testid={`settings-tab-${id}`} onClick={() => setPage(id)}>
+            {id === 'display' ? 'Display' : 'General'}
+          </button>
+        ))}
+      </div>
+      <div id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`}>
+      {/* General: self-editing studio */}
+      {page === 'general' && selfStatus && (
         <section className="settings__section settings__section--wide">
           <div className="settings__banner-head">
             <h2 className="settings__heading">Self-Editing & Live App Studio</h2>
@@ -245,7 +260,8 @@ export function SettingsView({
         </section>
       )}
 
-      {/* 2. Theme Gallery & Live Custom Theme Builder */}
+      {page === 'display' && <>
+      {/* Display: theme gallery and custom theme builder */}
       <section className="settings__section settings__section--wide">
         <h2 className="settings__heading">Theme & Visual Tokens</h2>
         <label className="settings__row">
@@ -380,6 +396,36 @@ export function SettingsView({
         </div>
       </section>
 
+      <section className="settings__section" data-testid="settings-interface">
+        <h2 className="settings__heading">Interface</h2>
+        <label className="settings__row">
+          <span>Sidebar modes</span>
+          <select data-testid="settings-view-modes" value={settings.viewModes ?? 'workspace'}
+            onChange={(e) => void engine.set({ viewModes: e.target.value as ViewModes })}>
+            <option value="workspace">Workspace only</option>
+            <option value="notebook">Notebook only</option>
+            <option value="both">Workspace and Notebook, with a switch</option>
+          </select>
+        </label>
+        <p className="settings__note">Workspace is the file tree, tabs and splits. Notebook is a quiet two-column binder with one page at a time.</p>
+        <h3 className="settings__subheading">Editor footer</h3>
+        <PartToggle settings={settings} engine={engine} part="showWordCount" label="Word count" />
+        <PartToggle settings={settings} engine={engine} part="showTokenCount" label="Token count (o200k_base, counted locally; other models count differently)" />
+        <PartToggle settings={settings} engine={engine} part="showCursorPosition" label="Line and column (Ln, Col)" />
+        <h3 className="settings__subheading">Pane header</h3>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
+            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
+          <span>Markdown formatting toolbar</span>
+        </label>
+        <PartToggle settings={settings} engine={engine} part="showContextButton" label="Context button (preview and copy a file as context)" />
+        <PartToggle settings={settings} engine={engine} part="showMakeTask" label="Make task button" />
+        <h3 className="settings__subheading">Sidebar</h3>
+        <PartToggle settings={settings} engine={engine} part="showTerminalButton" label="New terminal button" />
+        <PartToggle settings={settings} engine={engine} part="showRecentOperations" label="Recent Operations" />
+        <PartToggle settings={settings} engine={engine} part="showLinksPanel" label="Links panel" />
+        <PartToggle settings={settings} engine={engine} part="showExternalChanges" label="External changes counter" />
+      </section>
       <section className="settings__section">
         <h2 className="settings__heading">File tree</h2>
         <FileIconPicker value={settings.fileIconTheme ?? 'default'} onChange={(fileIconTheme) => void engine.set({ fileIconTheme })} />
@@ -395,6 +441,16 @@ export function SettingsView({
             <option value="inline">In filename (filename.txt)</option>
             <option value="hidden">Hidden (filename)</option>
             <option value="tag">Right-aligned tag (filename [txt])</option>
+          </select>
+        </label>
+        <label className="settings__row">
+          <span>Sort files</span>
+          <select data-testid="settings-tree-sort" value={settings.treeSort ?? 'name'}
+            onChange={(e) => void engine.set({ treeSort: e.target.value as AppSettings['treeSort'] })}>
+            <option value="name">By name (A to Z)</option>
+            <option value="modified">Date modified (newest first)</option>
+            <option value="created">Date created or added (newest first)</option>
+            <option value="manual">Manual (drag to arrange)</option>
           </select>
         </label>
       </section>
@@ -416,11 +472,6 @@ export function SettingsView({
           <input type="range" data-testid="settings-heading-scale" min={min} max={max} step={SCALE_STEP}
             value={settings.headingScale ?? 1} onChange={(e) => void engine.set({ headingScale: Number(e.target.value) })} />
           <span className="settings__value">{Math.round((settings.headingScale ?? 1) * 100)}%</span>
-        </label>
-        <label className="settings__row">
-          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
-            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
-          <span>Show Markdown formatting toolbar</span>
         </label>
         <label className="settings__row">
           <span>Canvas border thickness</span>
@@ -447,13 +498,20 @@ export function SettingsView({
         </label>
       </section>
 
-      {/* 4. Saving & Editing + Workspace Preferences */}
+      </>}
+      {page === 'general' && <>
+      {/* General: saving, editing and this workspace */}
       <section className="settings__section">
         <h2 className="settings__heading">Saving & Editing</h2>
         <label className="settings__row">
           <input type="checkbox" data-testid="settings-vim" checked={settings.vimKeybindings === true}
             onChange={(e) => void engine.set({ vimKeybindings: e.target.checked })} />
           <span>Use Vim keybindings in Markdown, plain text and code editors</span>
+        </label>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-format-tables" checked={settings.formatTables === true}
+            onChange={(e) => void engine.set({ formatTables: e.target.checked })} />
+          <span>Tidy Markdown tables: line up pipes and dashes in the file when you leave a table, so it reads as a grid in Text view too</span>
         </label>
         <label className="settings__row">
           <span>Save mode</span>
@@ -471,12 +529,6 @@ export function SettingsView({
             ? 'Manual Save active: edits stay in memory until you press Save (Mod+S) or Save All (Mod+Alt+S). Revert and unsaved-close warnings are enabled.'
             : 'Auto-Save active: edits write atomically after quiet typing, checking mtime and recording History first.'}
         </p>
-        <label className="settings__row">
-          <input type="checkbox" data-testid="settings-token-count" checked={settings.showTokenCount !== false}
-            onChange={(e) => void engine.set({ showTokenCount: e.target.checked })} />
-          <span>Show token count after words in Markdown and text files</span>
-        </label>
-        <p className="settings__note">Counts use o200k_base locally. Other models may tokenize text differently.</p>
         <h2 className="settings__heading">This workspace</h2>
         <label className="settings__row">
           <input
@@ -560,7 +612,24 @@ export function SettingsView({
           </div>
         </section>
       )}
+      </>}
+      </div>
     </div>
+  );
+}
+
+type SettingsPage = 'display' | 'general';
+/** The page Settings last showed, so reopening it lands there. */
+let lastPage: SettingsPage = 'display';
+
+/** A checkbox for an optional interface part (on unless turned off). */
+function PartToggle({ settings, engine, part, label }: { settings: AppSettings; engine: ThemeEngine; part: InterfacePart; label: string }) {
+  return (
+    <label className="settings__row">
+      <input type="checkbox" data-testid={`settings-${part}`} checked={shows(settings, part)}
+        onChange={(e) => void engine.set({ [part]: e.target.checked ? undefined : false })} />
+      <span>{label}</span>
+    </label>
   );
 }
 

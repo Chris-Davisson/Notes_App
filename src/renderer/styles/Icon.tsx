@@ -7,6 +7,8 @@ export const FileIconTheme = createContext<NonNullable<AppSettings['fileIconThem
 const paths = {
   file: 'M6 3h8l5 5v13H6z M14 3v5h5',
   note: 'M6 3h8l5 5v13H5V3z M14 3v6h5 M9 13h6 M9 17h4',
+  /** Lines of text beside an info box: a wiki article. */
+  article: 'M3 4h18v16H3z M6 8h6 M6 12h5 M6 16h5 M14 8h4v8h-4z',
   page: 'M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5V3z M9 3v18 M3 7h4 M3 12h4 M3 17h4 M12 8h5',
   board: 'M3 5h7v7H3z M14 12h7v7h-7z M10 8h7v4 M14 16H7v-4',
   kanban: 'M3 4h18v16H3z M9 4v16 M15 4v16 M3 10h6 M15 13h6',
@@ -17,7 +19,11 @@ const paths = {
   open: 'M3 18V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v2 M3 19l3-8h16l-3 8H3z',
   settings: 'M10 3h4l.6 2.2 2 .9 2.1-1.1 2.1 3.5-1.7 1.8v3.4l1.7 1.8-2.1 3.5-2.1-1.1-2 .9L14 21h-4l-.6-2.2-2-.9-2.1 1.1-2.1-3.5 1.7-1.8v-3.4L3.2 8.5 5.3 5l2.1 1.1 2-.9z M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   down: 'm6 9 6 6 6-6',
+  pin: 'M9 3h6 M10 3v6l-3 4h10l-3-4V3 M12 13v8',
   close: 'M6 6l12 12 M6 18 18 6',
+  bookmark: 'M6 3h12v18l-6-4-6 4z',
+  calendar: 'M4 5h16v16H4z M4 10h16 M8 3v4 M16 3v4',
+  hash: 'M5 9h14 M5 15h14 M10 4 8 20 M16 4l-2 16',
   history: 'M4 11a8 8 0 1 1 2.3 6.6 M4 5v6h6 M12 8v5l3 2',
   undo: 'M4 10h10a6 6 0 0 1 6 6v2 M9 5l-5 5 5 5',
   redo: 'M20 10H10a6 6 0 0 0-6 6v2 M15 5l5 5-5 5',
@@ -53,6 +59,24 @@ export function Icon({ name, color = false }: { name: IconName; color?: boolean 
     stroke="currentColor" strokeWidth={name === 'bold' ? 2.8 : name === 'more' ? 3.5 : 1.75} strokeLinecap="round" strokeLinejoin="round">
     <path d={paths[name]} />
   </svg>;
+}
+
+/** The same icon as a DOM element, for widgets built outside React (CodeMirror). */
+export function iconElement(name: IconName): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', `ui-icon ui-icon--${name}`);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', paths[name]);
+  svg.append(path);
+  return svg;
 }
 
 export function FolderIcon({ expanded = false }: { expanded?: boolean }) {

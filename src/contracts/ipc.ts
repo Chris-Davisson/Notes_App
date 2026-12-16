@@ -20,8 +20,9 @@ import type { TerminalEvents, TerminalInvoke, TerminalSends } from './terminal';
 import type { WebSandboxEvents, WebSandboxInvoke, WebSandboxSends } from './web-sandbox';
 import type { TextIndexEvents, TextIndexInvoke } from './text-index';
 import type { ContextBundlerInvoke } from './context-bundler';
+import type { MediaProtocolInvoke } from './media-protocol';
 
-export type InvokeMap = AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke;
+export type InvokeMap = AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke;
 export type EventMap = AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
 export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
@@ -55,6 +56,8 @@ export const INVOKE_CHANNELS = {
   'fs:readText': true,
   'fs:readPreview': true,
   'fs:pdfPages': true,
+  'pdf:currentPage': true,
+  'pdf:goToPage': true,
   'fs:readBytes': true,
   'fs:inspectArchive': true,
   'fs:readArchiveEntry': true,

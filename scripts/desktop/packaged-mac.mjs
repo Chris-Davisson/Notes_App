@@ -50,6 +50,8 @@ try {
     console.log('OK  Packaged terminal helper starts and exits');
   }
   await checkCodeEditors(page, workspace);
+  // The mode switch shows only with both modes offered (Settings → Display).
+  await page.evaluate(() => window.notesApi.invoke('settings:set', { viewModes: 'both' }));
   await by('shell-mode-toggle').click();
   await by('binder-add-page').click();
   await by('notebook-page-title-input').fill('Meeting');

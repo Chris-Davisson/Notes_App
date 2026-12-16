@@ -18,6 +18,8 @@ export interface FileStat {
   kind: EntryKind;
   size: number;
   mtimeMs: number;
+  /** When the file was created (or copied in), where the file system records it; absent or 0 otherwise. */
+  birthtimeMs?: number;
 }
 
 export type LineEnding = 'lf' | 'crlf' | 'mixed' | 'none';

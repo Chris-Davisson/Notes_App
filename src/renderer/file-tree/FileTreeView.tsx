@@ -24,7 +24,7 @@ import type { WsPath } from '../../contracts/paths';
 import { behavior } from '../../shared/config';
 import type { AppSettings } from '../../contracts/theme-engine';
 import { fileLabel, isHiddenPath } from './display';
-import { wsDirname, wsIsWithin } from '../../shared/workspace-path';
+import { wsBasename, wsDirname, wsIsWithin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
 import {
   EMPTY_SELECTION,
@@ -42,6 +42,7 @@ import {
 import './file-tree.css';
 
 const ROOT = '' as WsPath;
+const NO_PINS: readonly WsPath[] = [];
 
 type Editing = { mode: 'rename'; path: WsPath; name: string } | { mode: 'createFolder'; parent: WsPath } | null;
 
@@ -78,6 +79,10 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
   const prevRowsRef = useRef<readonly TreeRow[]>(rows);
   const [clipboard, setClipboard] = useState<TreeClipboard | null>(null);
   const [dropTarget, setDropTarget] = useState<WsPath | null>(null);
+  /** Manual order: where a dragged row would land, between two rows. */
+  const [dropPlace, setDropPlace] = useState<{ path: WsPath; where: 'before' | 'after' } | null>(null);
+  const pinned = useSyncExternalStore(tree.subscribe, () => tree.pinned?.() ?? NO_PINS);
+  const manualOrder = tree.sortMode?.() === 'manual' && !!tree.reorder;
   const [menu, setMenu] = useState<{ x: number; y: number; row: TreeRow | null } | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [error, setError] = useState<string | null>(null);
@@ -473,6 +478,7 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
 
   const drop = (event: DragEvent, target: WsPath) => {
     setDropTarget(null);
+    setDropPlace(null);
     const paths = topLevelPaths(draggedPathsFrom(event), rows, caseInsensitive);
     event.preventDefault();
     if (paths.length === 0) {
@@ -486,6 +492,36 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
       }
     }
     void runSequential(moves);
+  };
+
+  /** Manual order: a tree row dropped between rows moves there, into that row's folder if it came from another. */
+  const dropBetween = (event: DragEvent, place: { path: WsPath; where: 'before' | 'after' }) => {
+    setDropTarget(null);
+    setDropPlace(null);
+    event.preventDefault();
+    const paths = topLevelPaths(draggedPathsFrom(event), rows, caseInsensitive).filter((p) => p !== place.path);
+    if (!paths.length || !tree.reorder) return;
+    const dir = wsDirname(place.path);
+    const moves: TreeCommand[] = paths
+      .filter((p) => wsDirname(p) !== dir && !wsIsWithin(dir, p, caseInsensitive))
+      .map((p) => ({ type: 'move', path: p, newParent: dir }));
+    const names = paths.filter((p) => !wsIsWithin(dir, p, caseInsensitive) || wsDirname(p) === dir).map(wsBasename);
+    void runSequential(moves).then(() => tree.reorder?.(dir, names, wsBasename(place.path), place.where));
+  };
+
+  /** Where in a row a manual-order drag would land: the top or bottom edge, or null for into a folder. */
+  const placeIn = (event: DragEvent, row: TreeRow): 'before' | 'after' | null => {
+    const r = event.currentTarget.getBoundingClientRect();
+    const y = (event.clientY - r.top) / Math.max(1, r.height);
+    if (row.kind !== 'dir') return y < 0.5 ? 'before' : 'after';
+    return y < 0.25 ? 'before' : !row.expanded && y > 0.75 ? 'after' : null;
+  };
+
+  const togglePinned = (row: TreeRow | null) => {
+    const targets = actionablePaths(row);
+    if (!targets.length || !tree.setPinned) return;
+    const pinnedKeys = new Set(pinned);
+    tree.setPinned(targets, !targets.every((p) => pinnedKeys.has(p)));
   };
 
   const submit = (value: string) => {
@@ -525,6 +561,13 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
       ...(clipboard
         ? [{ label: `Paste ${clipboard.paths.length} ${clipboard.paths.length === 1 ? 'Item' : 'Items'} Here`, hint: '⌘V', run: () => pasteInto(folderFor(row)) }]
         : []),
+      ...(multiCount > 0 && tree.setPinned
+        ? [{
+            label: targets.every((p) => pinned.includes(p)) ? (multiCount > 1 ? `Unpin ${multiCount} Items` : 'Unpin') : multiCount > 1 ? `Pin ${multiCount} Items to Top` : 'Pin to Top',
+            hint: undefined as string | undefined,
+            run: () => togglePinned(row),
+          }]
+        : []),
       ...(multiCount > 0
         ? [{ label: multiCount > 1 ? `Move ${multiCount} Items to Trash` : 'Move to Trash', hint: '⌘⌫', run: () => trashSelected(row) }]
         : []),
@@ -555,6 +598,48 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
       {error && (
         <div className="file-tree__error" role="alert" onClick={() => setError(null)}>
           {error}
+        </div>
+      )}
+      {pinned.length > 0 && (
+        <div className="file-tree__pins" role="group" aria-label="Pinned" data-testid="tree-pins">
+          <div className="file-tree__pins-title">Pinned</div>
+          {pinned.map((path) => {
+            const kind = tree.kindOf?.(path);
+            const { label, tag } = fileLabel(wsBasename(path), kind === 'file' ? fileExtensions : 'inline');
+            return (
+              <div
+                key={path}
+                className={`file-tree__pin${path === activePath ? ' is-active' : ''}`}
+                title={path}
+                data-path={path}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(DRAG_TYPE, path);
+                  e.dataTransfer.setData(MULTI_DRAG_TYPE, path);
+                }}
+                onClick={() => {
+                  if (kind === 'dir') {
+                    tree.reveal(path);
+                    if (!rowMap.get(path)?.expanded) tree.toggle(path);
+                    setSelection(selectSingle(path));
+                    requestAnimationFrame(() => scrollToPath(path));
+                  } else onOpen(path);
+                }}
+                onDoubleClick={() => kind === 'file' && onOpenInNewTab(path)}
+              >
+                <span className="file-tree__icon">{kind === 'dir' ? <FolderIcon /> : <FileIcon path={path} />}</span>
+                <span className="file-tree__name">{label}</span>
+                {tag && <span className="file-tree__tag">{tag}</span>}
+                <button type="button" className="file-tree__unpin" aria-label={`Unpin ${wsBasename(path)}`} title="Unpin"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    tree.setPinned?.([path], false);
+                  }}>
+                  <Icon name="pin" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
       <div
@@ -590,7 +675,9 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
           setDropTarget(ROOT);
         }}
         onDragLeave={(e) => {
-          if (!scrollRef.current?.contains(e.relatedTarget as Node | null)) setDropTarget(null);
+          if (scrollRef.current?.contains(e.relatedTarget as Node | null)) return;
+          setDropTarget(null);
+          setDropPlace(null);
         }}
         onDrop={(e) => drop(e, ROOT)}
       >
@@ -610,6 +697,7 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
               isFocused && 'is-focused',
               isCut && 'is-cut',
               isDropDir && 'is-drop-target',
+              dropPlace?.path === row.path && `is-drop-${dropPlace.where}`,
             ]
               .filter(Boolean)
               .join(' ');
@@ -631,6 +719,15 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
                   e.dataTransfer.setData(MULTI_DRAG_TYPE, bundle.join('\n'));
                 }}
                 onDragOver={(e) => {
+                  const where = manualOrder && e.dataTransfer.types.includes(DRAG_TYPE) ? placeIn(e, row) : null;
+                  if (where) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setDropTarget(null);
+                    setDropPlace((cur) => (cur?.path === row.path && cur.where === where ? cur : { path: row.path, where }));
+                    return;
+                  }
+                  setDropPlace(null);
                   if (row.kind !== 'dir' && !e.dataTransfer.types.includes('Files')) return;
                   if (e.dataTransfer.types.includes('Files')) e.dataTransfer.dropEffect = 'copy';
                   e.preventDefault();
@@ -638,9 +735,18 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
                   setDropTarget(folderFor(row));
                 }}
                 onDrop={(e) => {
+                  if (dropPlace?.path === row.path) {
+                    e.stopPropagation();
+                    dropBetween(e, dropPlace);
+                    return;
+                  }
                   if (row.kind !== 'dir' && !e.dataTransfer.types.includes('Files')) return;
                   e.stopPropagation();
                   drop(e, folderFor(row));
+                }}
+                onDragEnd={() => {
+                  setDropPlace(null);
+                  setDropTarget(null);
                 }}
                 onClick={(e) => onRowClick(e, row)}
                 onDoubleClick={(e) => {
@@ -667,8 +773,9 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
                   setMenu({ x: e.clientX, y: e.clientY, row });
                 }}
               >
+                {/* One icon slot for every row, so names line up at each depth; a folder's icon turns into its chevron on hover. */}
                 <span
-                  className={`file-tree__twisty ${row.kind === 'dir' ? (row.expanded ? 'is-open' : 'is-closed') : ''}`}
+                  className={`file-tree__icon${row.kind === 'dir' ? (row.expanded ? ' is-open' : ' is-closed') : ''}`}
                   onClick={(e) => {
                     if (row.kind !== 'dir' || e.shiftKey || e.metaKey || e.ctrlKey) return;
                     e.stopPropagation();
@@ -676,9 +783,8 @@ export function FileTreeView({ tree, importDrop, showHiddenFiles, fileExtensions
                     tree.toggle(row.path);
                   }}
                 >
-                  {row.kind === 'dir' ? <Icon name="down" /> : <FileIcon path={row.path} />}
+                  {row.kind === 'dir' ? <><FolderIcon expanded={row.expanded === true} /><Icon name="down" /></> : <FileIcon path={row.path} />}
                 </span>
-                {row.kind === 'dir' && <FolderIcon expanded={row.expanded === true} />}
                 {isEditing ? <NameInput initial={editing.name} onDone={submit} /> : <>
                   <span className="file-tree__name">{label}</span>
                   {tag && <span className="file-tree__tag">{tag}</span>}

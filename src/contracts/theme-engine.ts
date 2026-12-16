@@ -27,6 +27,38 @@ export interface Typography {
 
 export type ShellMode = 'workspace' | 'notebook';
 
+/** Which modes the sidebar offers: one alone, or both with a switch between them. */
+export type ViewModes = 'workspace' | 'notebook' | 'both';
+
+/**
+ * Optional interface parts (Settings → Display → Interface). Each shows
+ * unless set to `false`; the settings file stores only the ones turned off.
+ */
+export const INTERFACE_PARTS = [
+  'showWordCount',
+  'showTokenCount',
+  'showCursorPosition',
+  'showContextButton',
+  'showMakeTask',
+  'showTerminalButton',
+  'showRecentOperations',
+  'showLinksPanel',
+  'showExternalChanges',
+] as const;
+export type InterfacePart = (typeof INTERFACE_PARTS)[number];
+
+/** Whether an optional interface part shows. */
+export const shows = (settings: AppSettings | null | undefined, part: InterfacePart): boolean => settings?.[part] !== false;
+
+/** The mode in force: the one offered, or with both offered, the one last chosen. */
+export function shellModeOf(settings: AppSettings | null | undefined): ShellMode {
+  const offered = settings?.viewModes ?? 'workspace';
+  return offered === 'both' ? settings?.shellMode ?? 'workspace' : offered;
+}
+
+/** File tree order within each folder: by name, newest modified or created first, or as dragged. */
+export type TreeSort = 'name' | 'modified' | 'created' | 'manual';
+
 export interface AppSettings {
   /** A preset id from `config/tokens.json` or a custom theme id. */
   theme: string;
@@ -38,8 +70,23 @@ export interface AppSettings {
   showHiddenFiles?: boolean;
   fileIconTheme?: 'default' | 'color' | 'minimal' | 'none';
   fileExtensions?: 'inline' | 'hidden' | 'tag';
+  /** `'name'` when absent. */
+  treeSort?: TreeSort;
   vimKeybindings?: boolean;
+  /** Line up a Markdown table's pipes and dashes in the file when the caret leaves it (`false` by default). */
+  formatTables?: boolean;
   showTokenCount?: boolean;
+  showWordCount?: boolean;
+  /** Ln and Col in the editor footer. */
+  showCursorPosition?: boolean;
+  showContextButton?: boolean;
+  showMakeTask?: boolean;
+  showTerminalButton?: boolean;
+  showRecentOperations?: boolean;
+  showLinksPanel?: boolean;
+  showExternalChanges?: boolean;
+  /** `'workspace'` when absent. */
+  viewModes?: ViewModes;
   headerSize?: 'compact' | 'standard' | 'large';
   headingScale?: number;
   showMarkdownToolbar?: boolean;

@@ -259,7 +259,7 @@ export function applyLayout(layout: Layout, command: LayoutCommand, newId: NewId
 
 /* --------------------------------------------------------- session restore */
 
-const VIEWS = new Set<ViewMode>(['markdown', 'rich', 'web', 'code', 'media', 'board', 'page', 'kanban']);
+const VIEWS = new Set<ViewMode>(['markdown', 'rich', 'web', 'code', 'media', 'board', 'page', 'kanban', 'article']);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function validContent(v: unknown): TabContent | null {

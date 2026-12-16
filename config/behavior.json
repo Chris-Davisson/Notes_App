@@ -35,6 +35,7 @@
   "detailCardBudget": 100,
   "minPaneSizePx": 160,
   "treeDoubleClickMs": 600,
+  "readingPlacePollMs": 1500,
   "sidebarWidthRange": [180, 640],
   "fontScaleRange": [0.75, 1.5],
   "keymap": {
