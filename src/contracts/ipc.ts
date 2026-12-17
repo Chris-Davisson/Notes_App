@@ -6,6 +6,7 @@
  * - Events: main → renderer push.
  * - Sends: renderer → main fire-and-forget.
  */
+import type { SyncEvents, SyncInvoke } from './sync';
 import type { AgentEvents, AgentInvoke, AgentSends } from './agent-support';
 import type { AppEvents, AppInvoke, AppSends } from './app';
 import type { AccessEvents, AccessInvoke } from './access';
@@ -22,8 +23,8 @@ import type { TextIndexEvents, TextIndexInvoke } from './text-index';
 import type { ContextBundlerInvoke } from './context-bundler';
 import type { MediaProtocolInvoke } from './media-protocol';
 
-export type InvokeMap = AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke;
-export type EventMap = AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
+export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke;
+export type EventMap = SyncEvents & AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
 export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
 export type InvokeChannel = keyof InvokeMap;
@@ -34,6 +35,12 @@ export type InvokeResult<C extends InvokeChannel> = InvokeMap[C]['result'];
 
 /* Runtime allowlists. `satisfies` makes the compiler reject a missing or extra channel. */
 export const INVOKE_CHANNELS = {
+  'nearby:status': true,
+  'nearby:discover': true,
+  'nearby:send': true,
+  'sync:clone': true,
+  'sync:status': true,
+  'sync:action': true,
   'agents:copyConfig': true,
   'agents:guide': true,
   'agents:status': true,
@@ -107,6 +114,8 @@ export const INVOKE_CHANNELS = {
 
 export const EVENT_CHANNELS = {
   'app:flushBeforeClose': true,
+  'nearby:changed': true,
+  'sync:changed': true,
   'agents:changed': true,
   'agents:saved': true,
   'agents:check': true,

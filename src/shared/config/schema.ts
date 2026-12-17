@@ -13,6 +13,8 @@ export const behaviorSchema = z
     tokenCountDebounceMs: ms,
     richSaveDebounceMs: ms,
     closeFlushTimeoutMs: ms,
+    syncTimeoutMs: count,
+    syncFileLimitBytes: count,
     updateCheckTimeoutMs: ms,
     textSizeLimitBytes: bytes,
     watcherIgnoreGlobs: z.array(z.string().min(1)),

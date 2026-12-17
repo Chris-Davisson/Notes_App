@@ -226,7 +226,7 @@
   display: flex;
   flex-direction: column;
   flex: none;
-  max-height: min(42%, calc(100% - var(--ui-header) * 3 - var(--ui-strip) * 3));
+  max-height: min(calc(42% + var(--ui-strip)), calc(100% - var(--ui-header) * 3 - var(--ui-strip) * 2));
   overflow-y: auto;
   font-size: var(--font-size-sm);
 }

@@ -18,11 +18,11 @@ Notes App is a standalone application separate from **StrataCanvas** (`graph_app
 6. **Simple, Complete File Operations:** Full create, move, rename, update, delete (to OS Trash), and copy/duplicate directly from the workspace file tree—no SSH, cloud sync daemons, or bloated automation pipelines.
 7. **Live File Tree:** Unrestricted folder hierarchy that updates automatically when external tools or LLMs add, move, or edit files.
 8. **Plain-File Storage & Relationships (No SQLite App Store):** Store notes, pages, whiteboards, Kanban boards, and links in plain human- and AI-readable files that preserve relationships on disk without locking anything inside SQLite or binary blobs.
-9. **Single Source of Truth, Trusted Edits:** Single-user + local AI agents. No multiplayer CRDTs, no read-only lock hoops on external files, and no over-engineered diff/merge knots—files on disk are trusted truth. Two rules replace the lock: the app never writes a file you did not edit, and it never overwrites a disk change it has not seen.
+9. **Single Source of Truth, Trusted Edits:** Single-user + local AI agents. No multiplayer CRDTs, no read-only lock hoops on external files, and no over-engineered diff/merge knots—files on disk are trusted truth. Two rules replace the lock: writes require an edit or an explicitly enabled operation such as sync, and the app checks for intervening disk changes before overwriting.
 10. **AI-Readable Spatial Boards & Pages:** `.canvas` whiteboards and `.page` notebooks supporting notes, workspace files, live web pages, PDFs, images, labeled arrows, sections, shapes, and colors, stored in clean JSON Canvas 1.0 that an LLM can both read and generate.
 
 **Non-Goals:** Agents working on this app do not build any of the following, and treat a design that drifts toward them as wrong:
-- **Sync or cloud storage.** The folder is the storage. Moving it between machines is the user's business (git, a sync tool, a USB stick).
+- **A hosted storage service.** Sync is optional per workspace. The user supplies a main computer or a locally available provider folder. Files stay usable offline.
 - **Mobile or web versions.** Desktop Electron only.
 - **Multi-user collaboration.** No CRDTs, presence, sharing, or accounts.
 - **A plugin system or marketplace.** Extensibility comes from building blocks and open file formats, not third-party code loaded at runtime.
@@ -93,10 +93,12 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `autosaveDebounceMs` | 500 ms | Quiet time after the last edit before autosave |
 | `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
+| `syncTimeoutMs` | 30 s | Timeout for a local network sync request. |
+| `syncFileLimitBytes` | 128 MiB | Maximum sync file or network payload. |
 | `updateCheckTimeoutMs` | 10 s | Timeout for the manual GitHub build check in Settings. |
 | `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
-| `watcherIgnoreGlobs` | `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
+| `watcherIgnoreGlobs` | `.notes-sync.json`, `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
 | `renameRetryCount` / `renameRetryBackoffMs` | 5 / 50 ms, doubling | Windows atomic-rename retry |
 | `conflictFatigueCount` / `conflictFatigueWindowMs` | 3 / 60 s | Conflicts on one file within the window collapse the bar to the header indicator |
 | `externalReviewLimit` / `externalReviewGroupMs` | 250 paths / 2 s | Changes keeps the latest external edits per workspace session and groups nearby events |
@@ -296,6 +298,7 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 | `web-sandbox` | main | `workspace-web://` handler, token map, folder/inline scope, `WEB_PAGE_CSP`/`WEB_INLINE_CSP`, unsaved-text overlays, frame guards |
 | `web-view` | renderer | Live Web View pane and board HTML cards: one sandboxed frame per mount, hot-reload on change |
 | `text-index` | main | In-memory full-text BM25 index in a worker thread, fed by `workspace-scanner`, `watcher`, and `write-path` |
+| `sync` | main | Optional paired local network or cloud folder sync of saved workspace files |
 | `agent-support` | main | Workspace instructions and optional session-scoped MCP tools |
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections |
 | `search-view` | renderer | Search tab: results grouped by file with highlighted matching lines |
@@ -306,12 +309,12 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 
 ### Process Rules
 
-The optional update check runs in main only when requested from General settings. It reads public release metadata from GitHub without workspace content. There is no background polling or automatic installation.
+The optional update check runs in main only when requested from General settings. It reads public release metadata from GitHub without workspace content. The updater never checks in the background or installs automatically.
 
 1. **The renderer is untrusted and offline.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`; IPC answers only the app's top-level frame; `APP_CSP` allows bundle scripts only, no `eval`, no network, plus `frame-src workspace-web: canvas-file: http: https:` (the web schemes exist only so main's frame guard intercepts and cancels navigations instead of Chromium replacing the frame with an error page). The sole renderer network exception is a board/page YouTube embed from `youtube-nocookie.com`.
 2. **Web pages are a lower trust tier.** Workspace `.html` pages run only in `workspace-web://` frames with folder scope and `WEB_PAGE_CSP`; inline HTML/CSS/JS nodes run under `WEB_INLINE_CSP` with zero disk access.
 3. **A whiteboard card is inert until entered.** Exactly one card takes input at a time. Live cards render live without being entered, but take pointer input only when entered.
-4. **Every file opens editable.** The app writes only files you edited, only after the `mtime` check passes, and records the previous version in History first.
+4. **Every file opens editable.** Editor writes check `mtime` and record the previous version in History. Enabled sync checks the expected file hash and delivers incoming writes as external changes.
 5. **Buffers live in the renderer; disk lives in main.** The renderer never touches `fs`. Reads, writes, watching, history, and indexing happen in main behind contracts.
 6. **One `registerSchemesAsPrivileged` call** in `src/main/schemes.ts` registers every custom scheme.
 7. **Main decides what a terminal runs.** The renderer can start a shell for a terminal tab, type into it, resize it, and close it; main chooses the program, arguments, environment, and working directory.

@@ -22,7 +22,7 @@
     "lint": "eslint . && stylelint \"src/**/*.css\"",
     "test": "vitest run",
     "test:layout": "npm run build && node scripts/desktop/layout.mjs",
-    "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs && node scripts/desktop/agents.mjs && node scripts/desktop/preferences.mjs && node scripts/desktop/source-views.mjs",
+    "test:desktop": "npm run build && node scripts/desktop/run.mjs && node scripts/desktop/editor-recovery.mjs && node scripts/desktop/agents.mjs && node scripts/desktop/preferences.mjs && node scripts/desktop/source-views.mjs && node scripts/desktop/sync.mjs",
     "test:packaged:mac": "npm run package:mac && node scripts/desktop/packaged-mac.mjs && node scripts/desktop/agents.mjs \"release/mac-arm64/Notes App.app\"",
     "demo:gif": "npm run build && node scripts/desktop/record-demo.mjs",
     "corpus:report": "tsx scripts/md-corpus/report.ts",
@@ -121,6 +121,6 @@
     "files": ["dist/**", "dist-electron/**", "package.json", "!node_modules/monaco-editor/{esm,min,dev}/**", "!node_modules/node-pty/build/**", "!node_modules/@parcel/watcher/build/**"],
     "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs", "dist-electron/notes-mcp.cjs"],
     "win": { "target": "dir" },
-    "mac": { "target": "dir", "category": "public.app-category.productivity", "identity": "-" }
+    "mac": { "target": "dir", "category": "public.app-category.productivity", "identity": "-", "extendInfo": { "NSLocalNetworkUsageDescription": "Find nearby Notes App computers, send files and text, and sync workspaces you pair." } }
   }
 }

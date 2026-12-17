@@ -1,3 +1,5 @@
+import { Nearby } from './Nearby';
+import { CloneWorkspace } from '../theme-engine/CloneWorkspace';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
@@ -124,6 +126,8 @@ export function Welcome({ open, selfEdit }: { open(): void; selfEdit?: () => voi
         <h1><Icon name="page" />Open a workspace</h1>
         <p>Choose a folder on your computer. Your notes, pages and boards stay in that folder as ordinary files.</p>
         <button type="button" className="app-shell__button" onClick={open}>Open Folder…</button>
+        <Nearby sessionId={null} />
+        <CloneWorkspace sessionId={null} />
         {selfEdit && <details><summary>Developer tools</summary><button type="button" className="app-shell__link" onClick={selfEdit}>Self-Edit Notes App Source</button></details>}
       </section>
     </main>

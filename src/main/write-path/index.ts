@@ -50,6 +50,8 @@ export interface WritePathOptions {
   ignored?: IgnoreMatcher;
   fs?: WriteFs;
   sleep?: (ms: number) => Promise<void>;
+  /** Report inbound sync as external edits, including any new parent folders. */
+  onSynced?: (changes: FileChange[]) => void;
   /** Every successful mutation, so the scanner's entry list stays current. */
   onMutated?: (changes: FileChange[]) => void;
 }
@@ -575,6 +577,25 @@ export function createWritePath(options: WritePathOptions) {
       );
     },
 
+    /** Exact bytes from a paired folder, never converted through a text editor. */
+    syncFile(path: WsPath, bytes: Uint8Array, expected: string | null): Promise<MutationResult> {
+      return locked([path], () => guard(async () => {
+        const absolute = await options.access.resolve(path, 'new');
+        const current = await stat(absolute);
+        if (current ? !current.isFile() || !expected || digest(await fs.readFile(absolute)) !== expected : expected !== null) {
+          throw new WriteConflict(current && toFileStat(path, current));
+        }
+        if (current) await hooks.beforeOverwrite(path);
+        const parents = current ? [] : await ensureParentDirs(path, absolute);
+        const result = await atomicWrite(path, absolute, bytes, current);
+        options.onSynced?.([
+          ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
+          { type: current ? 'update' : 'create', stat: result },
+        ]);
+        return { ok: true, stat: result };
+      }));
+    },
+
     writeText(request: WriteTextRequest): Promise<MutationResult> {
       const { path } = request;
       return locked([path], () =>
@@ -643,15 +664,16 @@ export function createWritePath(options: WritePathOptions) {
       );
     },
 
-    createFolder(path: WsPath): Promise<MutationResult> {
+    createFolder(path: WsPath, sync = false): Promise<MutationResult> {
       return locked([path], () =>
         guard(async () => {
           const absolute = await options.access.resolve(path, 'new');
           if (await stat(absolute)) return { ok: false, reason: 'exists' };
+          const parents = sync ? await ensureParentDirs(path, absolute) : [];
           await fs.mkdir(absolute);
           const s = toFileStat(path, (await stat(absolute))!);
           options.watcher.expectSelfChange({ type: 'present', path, mtimeMs: s.mtimeMs, size: 0 });
-          changed([{ type: 'create', stat: s }]);
+          (sync ? options.onSynced : changed)?.([...parents, s].map(stat => ({ type: 'create', stat })));
           return { ok: true, stat: s };
         }),
       );
@@ -730,7 +752,20 @@ export function createWritePath(options: WritePathOptions) {
       );
     },
 
-    trash(path: WsPath, expectedHash?: string): Promise<MutationResult> {
+    /** Never recursively remove a directory that may have acquired new or excluded children. */
+    syncRemoveEmpty(path: WsPath): Promise<MutationResult> {
+      return locked([path], () => guard(async () => {
+        const absolute = await options.access.resolve(path);
+        const s = await fs.lstat(absolute);
+        if (!s.isDirectory()) throw new WriteConflict(toFileStat(path, s));
+        options.watcher.expectSelfChange({ type: 'absent', path });
+        await nodeFs.rmdir(absolute);
+        options.onSynced?.([{ type: 'delete', path }]);
+        return { ok: true, stat: toFileStat(path, s) };
+      }));
+    },
+
+    trash(path: WsPath, expectedHash?: string, sync = false): Promise<MutationResult> {
       return locked([path], () =>
         guard(async () => {
           const absolute = await options.access.resolve(path);
@@ -744,7 +779,7 @@ export function createWritePath(options: WritePathOptions) {
           }
           options.watcher.expectSelfChange({ type: 'absent', path });
           await options.trash(absolute);
-          changed([{ type: 'delete', path }]);
+          (sync ? options.onSynced : changed)?.([{ type: 'delete', path }]);
           return { ok: true, stat: toFileStat(path, s) };
         }),
       );

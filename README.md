@@ -44,6 +44,25 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 - **Live Web & Data/Media studios:** Switch `.html` and `.htm` between **Web** and **Code** to edit the source and preview unsaved changes. Code switches to a backup editor if the primary editor fails to load or render. Sandboxed offline `workspace-web://` preview with hot-reload for `.html`/`.css`/`.js`, plus built-in viewers/editors for PDF, images/SVG, video/audio, CSV/TSV/JSONL spreadsheets, JSON/GeoJSON, Jupyter `.ipynb`, Mermaid/Excalidraw diagrams, 3D meshes, archives/Office/EPUB, read-only SQLite, fonts, and WASM/hex.
 - **Safe co-editing with AI agents:** Mtime-checked atomic writes (`Auto-Save` or `Manual Save`), content-addressed local file history with Monaco diff & Restore, conflict-bar fatigue collapse, undoable cross-file moves with link rewriting, worker-thread full-text search, and editable context previews.
 
+## Sync a workspace
+
+Sync is manual. Set it up in **Settings → Sync**. After the first copy, press **Sync now** beside the workspace name or in Settings whenever you want to exchange saved changes. Opening or editing a note never starts a sync. Resolve outstanding drafts first.
+
+- **Different networks, such as work and home** — Choose **Create cloud copy** and pick a location managed by iCloud Drive, Dropbox, OneDrive or Google Drive. Keep the copy downloaded on both computers, including its hidden `.notes-sync.json` marker. Before leaving work, sync and wait for your provider to upload the copy. At home, let your provider finish downloading, then sync. Repeat in reverse when leaving home. Your provider controls replication and any conflicts between its own replicas.
+- **Same private IPv4 subnet** — Choose **Make this the main computer**, then **Copy pairing code**. Keep the main workspace open. Only share the code with trusted computers as it grants read, write and deletion access. Press **Sync now** on the paired computer to push and pull in one pass. If the main computer’s address changes, disconnect and pair again.
+
+On a second computer choose **Clone from cloud folder** or **Clone from network** on the welcome screen or in **Settings → Sync**. Select the cloud copy or enter the pairing code. Pick a local parent folder. Choosing Documents for a workspace named Work Notes creates and opens `Documents/Work Notes`. Other files in Documents stay separate. Cloning refuses an existing destination. **Advanced → Link this existing workspace** deliberately merges both folders after confirmation.
+
+Saved files, folders and deletions travel both ways. Hidden paths, symbolic links, ignored build and dependency folders, drafts, app settings and History stay local. A file over 128 MiB pauses sync. Keep backups, especially for binary files that History cannot restore.
+
+If both sides changed a file since the last check, the shared version keeps its name and the local version gets a sibling with “conflict” in the name. An edit wins over a concurrent deletion. Open **Settings → Sync** for status and **External changes** to review incoming edits. **Disconnect** keeps all copies. Disconnecting the main computer revokes its pairing code for everyone.
+
+## Send a file or text with Nearby
+
+Open **Nearby** in the sidebar or welcome screen on both computers and enable it once. While Notes App is open it shares the computer name and a temporary device identifier on private local networks. Opening Nearby or choosing **Refresh** looks for other enabled copies of Notes App. Discovery requires local multicast and never shares workspace contents.
+
+Choose a computer, check its displayed ID against the receiving screen, then send the currently open saved file or selected, pasted or typed text. The recipient can decline, save the file under a new name or copy accepted text to the clipboard. This one-time transfer leaves the workspaces independent. Turn off Nearby to stop discovery and receiving.
+
 ## Using Codex or Claude Code in a notes folder
 
 Open **Settings → General → AI agents** in the workspace you want to share.

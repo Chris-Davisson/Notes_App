@@ -371,6 +371,7 @@ export function PaneView(props: PaneViewProps) {
           {content?.type === 'settings' && (
             <Suspense fallback={null}>
               <SettingsView
+                buffers={buffers}
                 sessionId={props.sessionId}
                 workspaceId={props.workspaceId}
                 registry={props.registry}

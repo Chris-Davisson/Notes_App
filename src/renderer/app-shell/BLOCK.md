@@ -20,6 +20,8 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 
 ## Notes
 
+- The sidebar offers manual sync on paired and cloud workspaces. `Nearby.tsx` opens a dialog to discover devices and send one saved file or selected or typed text. Welcome also offers Nearby and cloning into a new workspace.
+
 - The shell reports the active file path to `agent-support` and answers session-scoped checks with a clean-editor flag. Agent saves refresh the affected buffer, show a notice and refresh the tree for new files. Settings receives the current session ID.
 
 - **Append to Markdown Note** (`appendNote` in the command palette) filters the workspace file list by path. `note-actions.ts` checks for unsaved edits before and after reading, rejects Kanban frontmatter, and sends a session-bound, hash-checked write with source `rewrite` to preserve a separate History version. It refreshes the open buffer after commit. Covered by `note-actions.test.ts` and the desktop regression.

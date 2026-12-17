@@ -1,3 +1,5 @@
+import { Nearby } from './Nearby';
+import { syncAction, syncSummary, useSyncStatus } from '../sync';
 import { createDropHandler } from './drops';
 import { preferredView } from '../../shared/file-kind/views';
 import { fileKindOf } from '../../shared/file-kind';
@@ -198,6 +200,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   );
   /** Only a tab the user opens takes focus; tabs restored at startup do not. */
   const [focusTab, setFocusTab] = useState<string | null>(null);
+  const sync = useSyncStatus(workspace.sessionId);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [taskPrompt, setTaskPrompt] = useState<TaskSource | null>(null);
@@ -1060,6 +1063,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             <span className="app-shell__title">{workspace.label}</span>
             <Icon name="down" />
           </button>
+          {(sync?.mode === 'pair' || sync?.mode === 'cloud') && <button type="button" className="app-shell__icon" data-testid="sync-now"
+            title={sync.busy ? 'Syncing…' : 'Sync now'} aria-label="Sync workspace now" disabled={sync.busy}
+            onClick={() => void syncAction(workspace.sessionId, { kind: 'now' }, buffers)
+              .then(result => setNotice(syncSummary(result))).catch(error => setNotice(String(error)))}>
+            <Icon name="sync" />
+          </button>}
           <button type="button" className="app-shell__icon" data-testid="open-settings" title="Settings"
             aria-label="Settings" onClick={() => openContent({ type: 'settings' })}>
             <Icon name="settings" />
@@ -1134,6 +1143,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             />}
             {shows(settings, 'showLinksPanel') && <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />}
           </>}
+          <Nearby sessionId={workspace.sessionId} file={current?.content.type === 'file' ? current.content.path : null} buffers={buffers} />
           {shows(settings, 'showExternalChanges') && <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
         </div>
       </aside>

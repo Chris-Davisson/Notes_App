@@ -1,8 +1,9 @@
 import { BrowserWindow, clipboard, dialog, shell } from 'electron';
+import { cloneSource, createSync, type Clone } from './sync';
 import { importDrop } from './import-drop';
 import { openFolder } from './open-folder';
 import { toWsPath } from '../shared/workspace-path';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { AGENT_GUIDE } from '../shared/agent-guide';
 import { createAgentSupport } from './agent-support';
 import type { WorkspaceInfo } from '../contracts/access';
@@ -35,6 +36,7 @@ import { createWritePath, type WritePath } from './write-path';
  * blocks through their contracts.
  */
 interface Session {
+  sync: ReturnType<typeof createSync> | null;
   agents: ReturnType<typeof createAgentSupport> | null;
   /** Resolves once the watcher has subscribed; subscribing can take seconds on a large workspace. */
   watcher: Promise<WatcherHandle | null>;
@@ -52,6 +54,7 @@ interface Session {
 
 export interface WorkspaceHost {
   open(folder: string): Promise<WorkspaceInfo>;
+  clone(source: Clone, parent: string): Promise<WorkspaceInfo>;
   close(): Promise<void>;
   disconnectAgents(): void;
   /** The open session's history, for tests. */
@@ -63,6 +66,7 @@ export interface WorkspaceHost {
 export interface WorkspaceHostOptions {
   /** `history/` in app data; each workspace keeps `history/<workspace-id>/` (VISION Clarification 6). */
   historyRoot: string;
+  syncRoot?: string;
   agents?: { profile: string; bridge: string };
   /**
    * Hold the scanner's content pass and history's index load until
@@ -87,6 +91,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     hostOptions.onClosed?.();
     access.close();
     if (!s) return;
+    await s.sync?.close();
     await s.agents?.close().catch((error) => console.error('Agent cleanup failed', error));
     await (await s.watcher)?.close();
     s.refs.close();
@@ -95,7 +100,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     await s.history.close();
   };
 
-  const open = async (folder: string) => {
+  const open = async (folder: string, cloned?: Awaited<ReturnType<Clone['download']>>) => {
     performance.mark('workspace:open');
     const info = await access.open(folder, close);
     const root = access.root!;
@@ -167,7 +172,17 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         await refs.hooks.afterMove(from, to);
       },
     };
+    const external = (changes: FileChange[]) => {
+      if (session?.scanner !== scanner) return;
+      scanner.apply(changes);
+      emit('watcher:externalChanges', changes);
+      void history.recordExternal(changes);
+      refs.applyChanges(changes, 'external');
+      text?.applyChanges(changes);
+      hostOptions.onFilesChanged?.(changes);
+    };
     const writePath = createWritePath({
+      onSynced: external,
       access: grant,
       hooks,
       watcher: selfChanges,
@@ -202,14 +217,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
           return null;
         }
         performance.mark('watcher:live');
-        handle.onExternalChanges((changes) => {
-          scanner.apply(changes);
-          emit('watcher:externalChanges', changes);
-          void history.recordExternal(changes);
-          refs.applyChanges(changes, 'external');
-          text?.applyChanges(changes);
-          hostOptions.onFilesChanged?.(changes);
-        });
+        handle.onExternalChanges(external);
         void background
           .then(() => (session?.scanner === scanner ? scanner.reconcile() : []))
           .then((changes) => {
@@ -241,7 +249,19 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       saved: (path, created) => emit('agents:saved', info.sessionId, path, created),
       changed: (status) => emit('agents:changed', info.sessionId, status),
     }) : null;
-    session = { agents, watcher, scanner, writePath, history, refs, text, ops, scan, startBackground };
+    const sync = hostOptions.syncRoot ? createSync({
+      root, cloned, file: join(hostOptions.syncRoot, info.id + '.json'), writer: writePath,
+      trash: path => shell.trashItem(path),
+      copy: code => clipboard.writeText(code),
+      changed: status => emit('sync:changed', info.sessionId, status),
+    }) : null;
+    session = { sync, agents, watcher, scanner, writePath, history, refs, text, ops, scan, startBackground };
+    if (sync && cloned) {
+      const result = await sync.restore();
+      if (result.error) dialog.showErrorBox('The copy opened without sync', result.error);
+    } else if (sync) void scanner.listed.then(() => {
+      if (session?.sync === sync) return sync.restore();
+    }).catch(error => console.error('Sync startup failed', error));
     // The idleCpu probe waits for this: idle starts once the open-time pass is done, the text index included.
     void Promise.all([scan, history.ready, reconcileDone, text?.ready])
       .then(() => refs.settled())
@@ -255,6 +275,50 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     if (sessionId !== undefined && sessionId !== access.workspace?.sessionId) throw new Error('Workspace session has ended');
     return session;
   };
+
+  function syncSession(id: string) {
+    const sync = current(id ?? '').sync;
+    if (!sync) throw new Error('Sync unavailable.');
+    return sync;
+  }
+  handle('sync:status', id => syncSession(id).status());
+  handle('sync:action', async (id, action) => {
+    const sync = syncSession(id);
+    const win = BrowserWindow.getFocusedWindow();
+    if (action.kind === 'createCloud' || action.kind === 'joinCloud') {
+      const create = action.kind === 'createCloud';
+      const options: Electron.OpenDialogOptions = {
+        title: create ? 'Choose a cloud location for a new workspace copy' : 'Select an existing Notes App cloud copy',
+        buttonLabel: create ? 'Create cloud copy' : 'Join cloud copy',
+        properties: ['openDirectory', 'createDirectory'],
+      };
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      if (picked.canceled || !picked.filePaths[0]) return sync.status();
+      if (!create) {
+        syncSession(id);
+        const confirm: Electron.MessageBoxOptions = {
+          type: 'warning', buttons: ['Cancel', 'Link and sync'], defaultId: 0, cancelId: 0,
+          message: `Merge “${access.workspace!.label}” with this cloud copy?`,
+          detail: 'Existing files from this workspace will be sent to the cloud copy. Choose Clone instead to keep this workspace separate.',
+        };
+        const choice = win ? await dialog.showMessageBox(win, confirm) : await dialog.showMessageBox(confirm);
+        if (choice.response !== 1) return sync.status();
+      }
+      return syncSession(id).action(action, picked.filePaths[0]);
+    }
+    if (action.kind === 'host' || action.kind === 'pair') {
+      const options: Electron.MessageBoxOptions = {
+        type: 'question', buttons: ['Cancel', 'Enable sync'], defaultId: 0, cancelId: 0,
+        message: `Share “${access.workspace!.label}” over the local network?`,
+        detail: action.kind === 'host'
+          ? 'Anyone with this pairing code on the same network can read, change and delete synced files while the workspace is open.'
+          : 'This merges existing files from this workspace with the main computer now. Choose Clone instead to keep this workspace separate.',
+      };
+      const choice = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+      if (choice.response !== 1) return sync.status();
+    }
+    return syncSession(id).action(action);
+  });
 
   function agentSession(sessionId: string) {
     const agents = current(sessionId ?? '').agents;
@@ -425,6 +489,11 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
 
   return {
     open,
+    async clone(source, parent) {
+      if (!hostOptions.syncRoot) throw new Error('Sync unavailable.');
+      const cloned = await source.download(parent, dirname(hostOptions.syncRoot));
+      return open(cloned.root, cloned);
+    },
     close,
     disconnectAgents() {
       void session?.agents?.setMode('off').catch((error) => console.error('Agent cleanup failed', error));
@@ -452,6 +521,40 @@ export function registerAccessHandlers(
     const folder = benchWorkspace ?? (await access.lastWorkspacePath());
     return folder ? host.open(folder) : null;
   };
+  handle('sync:clone', async (id, source) => {
+    const check = () => {
+      if ((access.workspace?.sessionId ?? null) !== id) throw new Error('Workspace session has ended.');
+    };
+    check();
+    const win = BrowserWindow.getFocusedWindow();
+    const pick = async (title: string, buttonLabel: string) => {
+      const options: Electron.OpenDialogOptions = { title, buttonLabel, properties: ['openDirectory', 'createDirectory'] };
+      const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options);
+      check();
+      return picked.canceled ? undefined : picked.filePaths[0];
+    };
+    let clone: Clone;
+    if (source.kind === 'cloud') {
+      const folder = await pick('Choose the Notes App cloud copy', 'Select cloud copy');
+      if (!folder) return;
+      clone = await cloneSource({ folder });
+    } else if (source.kind === 'network') {
+      const options: Electron.MessageBoxOptions = {
+        type: 'question', buttons: ['Cancel', 'Connect'], defaultId: 0, cancelId: 0,
+        message: 'Connect to the main computer?', detail: 'Use a pairing code from a computer you trust. The new copy will open in its own workspace.',
+      };
+      const choice = win ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options);
+      check();
+      if (choice.response !== 1) return;
+      clone = await cloneSource({ code: source.code });
+    } else throw new Error('Unknown clone source.');
+    check();
+    const parent = await pick(`Choose where to create “${clone.name}”`, `Clone “${clone.name}” here`);
+    if (parent) await transition('switch', () => {
+      check();
+      return host.clone(clone, parent);
+    });
+  });
   handle('access:openWorkspaceDialog', async () => {
     const win = BrowserWindow.getFocusedWindow();
     const options: Electron.OpenDialogOptions = { properties: ['openDirectory'] };

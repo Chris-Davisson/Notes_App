@@ -1,3 +1,4 @@
+import type { BufferStore } from '../../contracts/buffer-store';
 import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AUTO_UPDATE_LINKS_KEY, type ReleaseDownload, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
@@ -9,6 +10,7 @@ import { api } from '../ipc';
 import { configurableExtensions, viewRuleFor } from '../../shared/file-kind/views';
 import { viewLabelFor } from '../view-renderers/rules';
 import type { ViewMode } from '../../contracts/view-renderers';
+import { SyncSettings } from './SyncSettings';
 import { AgentSettings } from './AgentSettings';
 import { ThemeContext } from './context';
 import type { ThemeEngine } from '.';
@@ -86,12 +88,14 @@ const isHex6 = (v: string) => /^#[0-9a-f]{6}$/i.test(v);
  * shortcut recorder, and live self-hosting / self-rebuild controls.
  */
 export function SettingsView({
+  buffers,
   sessionId,
   workspaceId,
   registry,
   onOpenFile,
   onRefreshTree,
 }: {
+  buffers: BufferStore;
   workspaceId: string;
   sessionId: string;
   registry?: CommandRegistry;
@@ -199,14 +203,15 @@ export function SettingsView({
   return (
     <div className="settings" data-testid="settings-view">
       <div className="settings__tabs" role="tablist" aria-label="Settings">
-        {(['display', 'general'] as const).map((id) => (
+        {(['display', 'general', 'sync'] as const).map((id) => (
           <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={page === id} aria-controls="settings-page"
             data-testid={`settings-tab-${id}`} onClick={() => setPage(id)}>
-            {id === 'display' ? 'Display' : 'General'}
+            {id === 'display' ? 'Display' : id === 'sync' ? 'Sync' : 'General'}
           </button>
         ))}
       </div>
       <div id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`}>
+      {page === 'sync' && <SyncSettings buffers={buffers} key={sessionId} sessionId={sessionId} />}
       {/* General: self-editing studio */}
       {page === 'general' && selfStatus && (
         <section className="settings__section settings__section--wide">
@@ -623,7 +628,7 @@ export function SettingsView({
   );
 }
 
-type SettingsPage = 'display' | 'general';
+type SettingsPage = 'display' | 'general' | 'sync';
 /** The page Settings last showed, so reopening it lands there. */
 let lastPage: SettingsPage = 'display';
 

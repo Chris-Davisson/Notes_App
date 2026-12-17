@@ -10,6 +10,7 @@ import { behavior, getConfig } from '../shared/config';
 import { createKeymapMatcher } from '../shared/keymap';
 import { isYoutubeOrigin, YOUTUBE_EMBED_ORIGIN } from '../shared/youtube';
 import { Access } from './access';
+import { registerNearby } from './sync/nearby-ipc';
 import { AppState } from './app-state';
 import { registerPrivilegedSchemes } from './schemes';
 import { emit, handle, onSend, setIpcWindow } from './ipc';
@@ -38,6 +39,7 @@ function benchWorkspaceArg(): string | null {
   return i >= 0 ? (process.argv[i + 1] ?? null) : null;
 }
 
+let nearby: ReturnType<typeof registerNearby> | undefined;
 let workspaceHost: WorkspaceHost | null = null;
 let webSandbox: WebSandbox | null = null;
 let workspaceIdNow: () => string | null = () => null;
@@ -143,6 +145,7 @@ function setMenu(): void {
 async function registerWorkspace(): Promise<void> {
   const userData = app.getPath('userData');
   const access = await Access.create({ registryFile: join(userData, 'workspaces.json'), caseInsensitive });
+  nearby = registerNearby(access, userData);
   workspaceIdNow = () => access.workspace?.id ?? null;
   workspaceRootNow = () => access.root;
   protocol.handle(MEDIA_SCHEME, createMediaHandler({ workspaceId: () => access.workspace?.id ?? null, resolve: (path) => access.resolve(path) }));
@@ -177,6 +180,7 @@ async function registerWorkspace(): Promise<void> {
   const historyRoot = join(userData, 'history');
   const host = createWorkspaceHost(access, caseInsensitive, {
     historyRoot,
+    syncRoot: join(userData, 'sync'),
     agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
     onFilesChanged: (changes) => sandbox.filesChanged(pathsOf(changes)),
@@ -291,6 +295,7 @@ function openWindow(): void {
     onFormatAction: (action) => emit('app:formatAction', action),
   });
   setIpcWindow(win);
+  void nearby?.restore();
   const sandbox = webSandbox;
   if (sandbox) {
     guardWebFrames(win.webContents, {
@@ -311,6 +316,7 @@ function openWindow(): void {
   });
   win.webContents.on('render-process-gone', disconnect);
   win.on('closed', () => {
+    nearby?.close();
     disconnect();
     setIpcWindow(null);
   });
@@ -385,6 +391,7 @@ app.on('before-quit', (event) => {
   quitting = true;
   const host = workspaceHost;
   const shutdown = async () => {
+    nearby?.close();
     await host.close();
     workspaceClosed = true;
     app.quit();
