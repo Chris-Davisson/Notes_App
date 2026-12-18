@@ -5,6 +5,8 @@
   "closeFlushTimeoutMs": 2000,
   "windowStateDebounceMs": 500,
   "rendererReloadWindowMs": 30000,
+  "indexRestartLimit": 3,
+  "indexRestartBackoffMs": 1000,
   "diagnosticsLogLimitBytes": 1048576,
   "syncTimeoutMs": 30000,
   "llmTimeoutMs": 120000,

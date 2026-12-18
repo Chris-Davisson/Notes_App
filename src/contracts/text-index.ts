@@ -24,6 +24,8 @@ export interface SearchResult {
   partial?: boolean;
   /** False while the open-time index is still being built: results may be missing files. */
   ready: boolean;
+  /** Search stopped working and gave up restarting: `search:retry` starts it again. */
+  unavailable?: boolean;
 }
 
 export interface SearchSnippet {
@@ -40,9 +42,13 @@ export interface TextIndexInvoke {
   'search:query': { args: [query: string, limit: number, verifyAll?: boolean]; result: SearchResult };
   /** Matching lines for files from a result, at most a few each. */
   'search:snippets': { args: [query: string, paths: WsPath[]]; result: Record<string, SearchSnippet[]> };
+  /** After `search:failed`: rebuild the index in a fresh worker. */
+  'search:retry': { args: []; result: void };
 }
 
 export interface TextIndexEvents {
-  /** The open-time index is built. */
+  /** The open-time index is built (again, after a restart). */
   'search:ready': [];
+  /** Search stopped and gave up restarting: results read as unavailable until `search:retry`. */
+  'search:failed': [];
 }

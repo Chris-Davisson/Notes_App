@@ -42,6 +42,7 @@ export function SearchView({ onOpen, autoFocus, workspaceId, hasUnsaved }: Searc
     if (autoFocus) input.current?.focus();
   }, [autoFocus]);
   useEffect(() => api.on('search:ready', () => setReadyTick((n) => n + 1)), []);
+  useEffect(() => api.on('search:failed', () => setReadyTick((n) => n + 1)), []);
 
   useEffect(() => {
     if (queries.get(workspaceId)?.query !== query) queries.set(workspaceId, { query, verifyAll });
@@ -105,10 +106,13 @@ export function SearchView({ onOpen, autoFocus, workspaceId, hasUnsaved }: Searc
           }}
         />
         <span className="search-view__count" data-testid="search-count" role="status">
-          {result ? `${result.total === 1 ? '1 file' : `${result.total.toLocaleString()} files`}${result.partial ? ' so far' : ''}${result.total > result.hits.length ? `, best ${result.hits.length}` : ''}${result.ready ? '' : ' (indexing…)'}` : query.trim() && !error ? 'Searching…' : ''}
+          {result?.unavailable ? 'Search unavailable' : result ? `${result.total === 1 ? '1 file' : `${result.total.toLocaleString()} files`}${result.partial ? ' so far' : ''}${result.total > result.hits.length ? `, best ${result.hits.length}` : ''}${result.ready ? '' : ' (indexing…)'}` : query.trim() && !error ? 'Searching…' : ''}
         </span>
       </div>
       {error && <div className="search-view__empty" role="alert">{error} <button className="app-shell__link" onClick={() => setReadyTick((n) => n + 1)}>Retry</button></div>}
+      {result?.unavailable && <div className="search-view__empty" role="alert" data-testid="search-unavailable">
+        Search stopped working and could not restart. <button className="app-shell__link" onClick={() => void api.invoke('search:retry').then(() => setReadyTick((n) => n + 1))}>Retry</button>
+      </div>}
       {hasUnsaved && <div className="search-view__empty">Search uses saved files. Unsaved edits are excluded.</div>}
       {result?.partial && <div className="search-view__empty">
         Some files still need a phrase check. <button className="app-shell__link" onClick={() => { setResult(null); setVerifyAll(true); }}>Check all files</button>

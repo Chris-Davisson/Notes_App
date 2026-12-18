@@ -167,7 +167,18 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     });
     scanner.register(refs.consumer);
     const text = hostOptions.textIndexChannel
-      ? createTextIndex({ root, caseInsensitive, textSizeLimitBytes, ignoreGlobs, channel: hostOptions.textIndexChannel(), onReady: () => emit('search:ready') })
+      ? createTextIndex({
+        root,
+        caseInsensitive,
+        textSizeLimitBytes,
+        ignoreGlobs,
+        channel: hostOptions.textIndexChannel(),
+        restart: hostOptions.textIndexChannel,
+        restartLimit: behavior('indexRestartLimit'),
+        restartBackoffMs: behavior('indexRestartBackoffMs'),
+        onReady: () => emit('search:ready'),
+        onFailed: () => emit('search:failed'),
+      })
       : null;
     if (text) scanner.register(text.consumer);
     // History records first; the reference index re-reads after.
@@ -478,6 +489,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     return s.text ? s.text.search(query, limit, verifyAll) : Promise.resolve({ hits: [], total: 0, ready: false });
   });
   handle('search:snippets', (query, paths) => current().text?.snippets(query, paths) ?? Promise.resolve({}));
+  handle('search:retry', () => current().text?.retry());
   handle('bundle:build', async (request, sessionId) => {
     const s = current(sessionId);
     s.startBackground();

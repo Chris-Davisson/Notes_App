@@ -15,6 +15,8 @@ export const behaviorSchema = z
     closeFlushTimeoutMs: ms,
     windowStateDebounceMs: ms,
     rendererReloadWindowMs: ms,
+    indexRestartLimit: count,
+    indexRestartBackoffMs: ms,
     diagnosticsLogLimitBytes: bytes,
     syncTimeoutMs: count,
     llmTimeoutMs: count,
