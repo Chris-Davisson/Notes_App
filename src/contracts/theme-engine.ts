@@ -33,8 +33,8 @@ export type ShellMode = 'workspace' | 'notebook';
 export type ViewModes = 'workspace' | 'notebook' | 'both';
 
 /**
- * Optional interface parts (Settings → Display → Interface). Each shows
- * unless set to `false`; the settings file stores only the ones turned off.
+ * Optional interface parts (Settings → Display → Interface). Which show comes
+ * from the interface preset; only `'custom'` stores each part's value.
  */
 export const INTERFACE_PARTS = [
   'showWordCount',
@@ -46,15 +46,43 @@ export const INTERFACE_PARTS = [
   'showRecentOperations',
   'showLinksPanel',
   'showExternalChanges',
+  'showNearby',
 ] as const;
 export type InterfacePart = (typeof INTERFACE_PARTS)[number];
 
-/** Whether an optional interface part shows. */
-export const shows = (settings: AppSettings | null | undefined, part: InterfacePart): boolean => settings?.[part] !== false;
+/**
+ * Calm (new installs) keeps writing and trust signals and hides specialist
+ * chrome; Power shows everything (settings files from before presets);
+ * Custom is any other mix, stored part by part.
+ */
+export type InterfacePreset = 'calm' | 'power' | 'custom';
+export const PRESET_PARTS: Readonly<Record<Exclude<InterfacePreset, 'custom'>, Readonly<Record<InterfacePart, boolean>>>> = {
+  calm: {
+    showWordCount: true,
+    showTokenCount: false,
+    showCursorPosition: false,
+    showContextButton: false,
+    showMakeTask: false,
+    showTerminalButton: false,
+    showRecentOperations: false,
+    showLinksPanel: true,
+    showExternalChanges: true,
+    showNearby: false,
+  },
+  power: Object.fromEntries(INTERFACE_PARTS.map((part) => [part, true])) as Record<InterfacePart, boolean>,
+};
 
-/** The mode in force: the one offered, or with both offered, the one last chosen. */
+/** Whether an optional interface part shows. Without a preset (settings not loaded yet), Power. */
+export function shows(settings: AppSettings | null | undefined, part: InterfacePart): boolean {
+  const preset = settings?.interfacePreset ?? 'power';
+  if (preset !== 'custom') return PRESET_PARTS[preset][part];
+  const stored = settings?.[part];
+  return typeof stored === 'boolean' ? stored : PRESET_PARTS.power[part];
+}
+
+/** The mode in force: the one offered, or with both offered (the default), the one last chosen. */
 export function shellModeOf(settings: AppSettings | null | undefined): ShellMode {
-  const offered = settings?.viewModes ?? 'workspace';
+  const offered = settings?.viewModes ?? 'both';
   return offered === 'both' ? settings?.shellMode ?? 'workspace' : offered;
 }
 
@@ -91,7 +119,11 @@ export interface AppSettings {
   showRecentOperations?: boolean;
   showLinksPanel?: boolean;
   showExternalChanges?: boolean;
-  /** `'workspace'` when absent. */
+  /** The Nearby row in the sidebar footer; it shows anyway while Nearby is on. */
+  showNearby?: boolean;
+  /** Which interface parts show (`PRESET_PARTS`); `'custom'` stores each part. New installs get `'calm'`, older settings files `'power'`. */
+  interfacePreset?: InterfacePreset;
+  /** `'both'` (with the sidebar switch) when absent. */
   viewModes?: ViewModes;
   headerSize?: 'compact' | 'standard' | 'large';
   headingScale?: number;

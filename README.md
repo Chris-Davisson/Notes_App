@@ -61,7 +61,7 @@ Pull and Push leave conflicting files untouched and list them in **Settings → 
 
 ## Send a file or text with Nearby
 
-Open **Nearby** in the sidebar or welcome screen on both computers and enable it once. While Notes App is open it shares the computer name and a temporary device identifier on private local networks. Opening Nearby or choosing **Refresh** looks for other enabled copies of Notes App. Discovery requires local multicast and never shares workspace contents.
+Open **Nearby** in the sidebar or under *Other ways to start* on the welcome screen on both computers and enable it once. The Calm interface hides the sidebar row until you show it in Settings → Display → Interface. While Notes App is open it shares the computer name and a temporary device identifier on private local networks. Opening Nearby or choosing **Refresh** looks for other enabled copies of Notes App. Discovery requires local multicast and never shares workspace contents.
 
 Choose a computer, check its displayed ID against the receiving screen, then send the currently open saved file or selected, pasted or typed text. The recipient can decline, save the file under a new name or copy accepted text to the clipboard. This one-time transfer leaves the workspaces independent. Turn off Nearby to stop discovery and receiving.
 

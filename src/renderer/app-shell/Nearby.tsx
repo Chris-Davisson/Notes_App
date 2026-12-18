@@ -11,9 +11,11 @@ interface Props {
   sessionId: string | null;
   file?: WsPath | null;
   buffers?: BufferStore;
+  /** Hidden by the interface preset: render nothing unless Nearby is on, so it is never on unseen. */
+  hideUnlessOn?: boolean;
 }
 
-export function Nearby({ sessionId, file, buffers }: Props) {
+export function Nearby({ sessionId, file, buffers, hideUnlessOn = false }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState<NearbyStatus>();
   const [selected, setSelected] = useState('');
@@ -54,6 +56,7 @@ export function Nearby({ sessionId, file, buffers }: Props) {
     } finally { setBusy(false); }
   }
 
+  if (hideUnlessOn && !status?.enabled) return null;
   return <>
     <button type="button" className={sessionId ? 'workspace-row' : 'app-shell__button'} data-testid="nearby" aria-label="Nearby"
       aria-haspopup="dialog"

@@ -19,6 +19,7 @@ import {
   renderTaskPrompt,
   systemPromptFor,
 } from '../../shared/llm/tasks';
+import { tasksWithModel } from '../../contracts/llm';
 import { readJson, writeJsonAtomic } from '../app-data';
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -161,9 +162,14 @@ export class LlmService {
     return this.cache;
   }
 
-  /** Returns the current task list synchronously once loaded (used by native context menu). */
+  /** Returns the current task list synchronously once loaded. */
   cachedTasks(): readonly LlmTask[] {
     return this.cache?.tasks ?? cloneBuiltinTasks();
+  }
+
+  /** The tasks the native context menu offers: only those with a model, and none before the config has loaded. */
+  runnableTasks(): readonly LlmTask[] {
+    return tasksWithModel(this.cache);
   }
 
   async getConfig(): Promise<LlmConfig> {

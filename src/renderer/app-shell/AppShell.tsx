@@ -249,7 +249,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   const settings = useSyncExternalStore(engine.subscribe, engine.settings);
   const autoSave = settings?.autoSave !== false;
   const notebookMode = shellModeOf(settings) === 'notebook';
-  const viewModes = settings?.viewModes ?? 'workspace';
+  const viewModes = settings?.viewModes ?? 'both';
   const toggleShellMode = useCallback(
     () => void engine.set({ shellMode: notebookMode ? 'workspace' : 'notebook' }),
     [engine, notebookMode],
@@ -1510,7 +1510,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
             />}
             {shows(settings, 'showLinksPanel') && <LinksPanel path={activePath} onOpen={(p) => openFile(p)} />}
           </>}
-          <Nearby sessionId={workspace.sessionId} file={current?.content.type === 'file' ? current.content.path : null} buffers={buffers} />
+          <Nearby sessionId={workspace.sessionId} file={current?.content.type === 'file' ? current.content.path : null} buffers={buffers}
+            hideUnlessOn={!shows(settings, 'showNearby')} />
           {shows(settings, 'showExternalChanges') && <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
         </div>
       </aside>

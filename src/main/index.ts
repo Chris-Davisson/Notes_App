@@ -82,7 +82,8 @@ function registerAppHandlers(): void {
     const downloads = published && installed !== published ? releaseDownloads(process.platform, process.arch) : [];
     return { installed, published, downloads };
   });
-  selfSourceRoot = findSelfSourceRoot([app.getAppPath(), __dirname, process.cwd()]);
+  // Self-editing is a developer tool: a packaged app never offers it (Welcome, palette, Settings).
+  selfSourceRoot = app.isPackaged ? null : findSelfSourceRoot([app.getAppPath(), __dirname, process.cwd()]);
   handle('app:getInfo', () => ({
     name: app.getName(),
     version: app.getVersion(),
@@ -107,7 +108,9 @@ function registerAppHandlers(): void {
     await leaveWorkspace(win, 'reload', () => win.webContents.reload());
   });
   const userData = app.getPath('userData');
-  const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'));
+  const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'), [
+    join(userData, 'workspaces.json'), join(userData, 'workspace-state'), join(userData, 'history'),
+  ]);
   handle('settings:get', () => settings.get());
   handle('settings:set', async (patch) => {
     const next = await settings.set(patch);
@@ -345,7 +348,7 @@ function openWindow(): void {
     isDev,
     backgroundColor: String(defaultTheme?.color?.bg ?? 'black'),
     onFormatAction: (action) => emit('app:formatAction', action),
-    getLlmTasks: () => llm?.cachedTasks() ?? [],
+    getLlmTasks: () => llm?.runnableTasks() ?? [],
     onLlmTask: (taskId) => emit('app:llmTask', taskId),
   });
   setIpcWindow(win);

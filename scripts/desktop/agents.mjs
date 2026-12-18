@@ -26,6 +26,8 @@ try {
   await writeFile(join(workspace, '.secret.md'), 'Unicorns');
   await writeFile(join(workspace, 'code.js'), 'Unicorns');
   await writeFile(join(other, 'Plan.md'), 'Private');
+  // Drive the full Workspace interface, not a new Calm install (isolated.cjs does the same in development).
+  if (bundle) await writeFile(join(profile, 'settings.json'), JSON.stringify({ interfacePreset: 'power' }));
   app = await electron.launch(bundle ? {
     executablePath: join(bundle, 'Contents/MacOS/Notes App'),
     args: ['--user-data-dir=' + profile, '--bench-workspace', workspace],

@@ -126,8 +126,11 @@ export function Welcome({ open, selfEdit }: { open(): void; selfEdit?: () => voi
         <h1><Icon name="page" />Open a workspace</h1>
         <p>Choose a folder on your computer. Your notes, pages and boards stay in that folder as ordinary files.</p>
         <button type="button" className="app-shell__button" onClick={open}>Open Folder…</button>
-        <Nearby sessionId={null} />
-        <CloneWorkspace sessionId={null} />
+        <details className="start-pane__more" data-testid="start-more">
+          <summary>Other ways to start</summary>
+          <Nearby sessionId={null} />
+          <CloneWorkspace sessionId={null} />
+        </details>
         {selfEdit && <details><summary>Developer tools</summary><button type="button" className="app-shell__link" onClick={selfEdit}>Self-Edit Notes App Source</button></details>}
       </section>
     </main>

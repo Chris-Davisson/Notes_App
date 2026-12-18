@@ -7,6 +7,13 @@ const profile = process.env.NOTES_TEST_PROFILE;
 if (!profile) throw new Error('Use npm run test:desktop to create a temporary profile.');
 app.setPath('userData', profile);
 app.setPath('sessionData', profile);
+// The suites drive the full interface, so a profile starts as an existing
+// Power install rather than a new Calm one (packaged-mac.mjs checks first runs).
+const settingsFile = join(profile, 'settings.json');
+if (!existsSync(settingsFile)) {
+  require('node:fs').mkdirSync(profile, { recursive: true });
+  require('node:fs').writeFileSync(settingsFile, JSON.stringify({ interfacePreset: 'power' }));
+}
 // Fail only a named fixture's last rename, independently of History writes.
 // The marker lives outside the watched folders. No production hooks required.
 if (process.env.NOTES_TEST_FAILURES === '1') {

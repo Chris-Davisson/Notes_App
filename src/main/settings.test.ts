@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { shellModeOf, shows } from '../contracts/theme-engine';
+import { INTERFACE_PARTS, shellModeOf, shows } from '../contracts/theme-engine';
 import { getConfig } from '../shared/config';
 import { SettingsStore, validTheme } from './settings';
 
@@ -33,22 +33,80 @@ describe('app settings', () => {
     expect(await new SettingsStore(file, join(dir, 'themes')).get()).toMatchObject({ treeLocked: true, playVideoOnOpen: true, defaultViews: { md: 'article' } });
   });
 
-  it('stores only interface parts turned off, and the modes offered', async () => {
+  it('starts new installs Calm in Notebook, and reads older files as Power in Workspace', async () => {
+    const file = join(dir, 'settings.json');
+    const fresh = await new SettingsStore(file, join(dir, 'themes')).get();
+    expect(fresh).toMatchObject({ interfacePreset: 'calm', shellMode: 'notebook' });
+    expect(fresh).not.toHaveProperty('viewModes');
+    expect(shellModeOf(fresh)).toBe('notebook');
+    expect(INTERFACE_PARTS.filter((part) => shows(fresh, part))).toEqual(['showWordCount', 'showLinksPanel', 'showExternalChanges']);
+
+    // The new install's start is written down, so it lasts once a workspace has been opened.
+    const used = join(dir, 'workspaces.json');
+    await writeFile(used, '{}');
+    expect(await new SettingsStore(file, join(dir, 'themes'), [used]).get()).toEqual(fresh);
+
+    // No settings file, but the app was used before: not a new install.
+    await rm(file);
+    const returning = await new SettingsStore(file, join(dir, 'themes'), [used]).get();
+    expect(returning.interfacePreset).toBe('power');
+    expect(shellModeOf(returning)).toBe('workspace');
+
+    // A file from before presets: every part showed unless turned off.
+    await writeFile(file, JSON.stringify({ theme: 'light' }));
+    const legacy = await new SettingsStore(file, join(dir, 'themes')).get();
+    expect(legacy.interfacePreset).toBe('power');
+    expect(INTERFACE_PARTS.every((part) => shows(legacy, part))).toBe(true);
+    expect(shellModeOf(legacy)).toBe('workspace');
+    await writeFile(file, JSON.stringify({ showWordCount: false, showTerminalButton: false }));
+    const turnedOff = await new SettingsStore(file, join(dir, 'themes')).get();
+    expect(turnedOff.interfacePreset).toBe('custom');
+    expect(INTERFACE_PARTS.filter((part) => !shows(turnedOff, part))).toEqual(['showWordCount', 'showTerminalButton']);
+  });
+
+  it('switches presets, makes single changes Custom, and folds a matching mix back into its preset', async () => {
     const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
-    await open().set({ showWordCount: false, showContextButton: true, showExternalChanges: false, viewModes: 'both', shellMode: 'notebook' });
-    const saved = await open().get();
-    expect(saved).toMatchObject({ showWordCount: false, showExternalChanges: false, viewModes: 'both' });
-    expect(saved).not.toHaveProperty('showContextButton');
-    expect(shellModeOf(saved)).toBe('notebook');
-    expect(shows(saved, 'showWordCount')).toBe(false);
-    expect(shows(saved, 'showLinksPanel')).toBe(true);
-    // Only one mode offered: that one is in force, whatever was last chosen.
-    expect(shellModeOf({ ...saved, viewModes: undefined })).toBe('workspace');
-    expect(shellModeOf({ ...saved, viewModes: 'notebook', shellMode: undefined })).toBe('notebook');
-    await open().set({ viewModes: 'sideways' as never, showWordCount: undefined });
-    const reset = await open().get();
-    expect(reset).not.toHaveProperty('viewModes');
-    expect(reset).not.toHaveProperty('showWordCount');
+    expect((await open().get()).interfacePreset).toBe('calm');
+    const custom = await open().set({ showTokenCount: true });
+    expect(custom).toMatchObject({ interfacePreset: 'custom', showTokenCount: true, showTerminalButton: false, showWordCount: true });
+    expect(await open().get()).toEqual(custom);
+    const calm = await open().set({ showTokenCount: false });
+    expect(calm.interfacePreset).toBe('calm');
+    for (const part of INTERFACE_PARTS) expect(calm).not.toHaveProperty(part);
+    const power = await open().set({ interfacePreset: 'power' });
+    expect(INTERFACE_PARTS.every((part) => shows(power, part))).toBe(true);
+    for (const part of INTERFACE_PARTS) expect(power).not.toHaveProperty(part);
+    const chosen = await open().set({ interfacePreset: 'custom' });
+    expect(chosen.interfacePreset).toBe('power');
+    expect((await open().set({ showNearby: false, interfacePreset: 'custom' })).showNearby).toBe(false);
+  });
+
+  it('stores the modes offered, with both by default', async () => {
+    const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    expect(shellModeOf(await open().set({ viewModes: 'workspace', shellMode: 'notebook' }))).toBe('workspace');
+    expect((await open().get()).viewModes).toBe('workspace');
+    expect(shellModeOf(await open().set({ viewModes: 'notebook', shellMode: undefined }))).toBe('notebook');
+    const both = await open().set({ viewModes: 'both', shellMode: 'notebook' });
+    expect(both).not.toHaveProperty('viewModes');
+    expect(shellModeOf(both)).toBe('notebook');
+    expect(await open().set({ viewModes: 'sideways' as never })).not.toHaveProperty('viewModes');
+  });
+
+  it('keeps a damaged settings file aside and reads it as an older file, not a new install', async () => {
+    const file = join(dir, 'settings.json');
+    await writeFile(file, '{ "theme": "light", ');
+    const store = new SettingsStore(file, join(dir, 'themes'));
+    // Overlapping first reads must share one read: a second would find the file gone.
+    const [first, second] = await Promise.all([store.get(), store.get()]);
+    expect(first).toBe(second);
+    expect(first.interfacePreset).toBe('power');
+    expect(shellModeOf(first)).toBe('workspace');
+    // Read as an older file from now on, even with no other sign of earlier use.
+    expect((await new SettingsStore(file, join(dir, 'themes')).get()).interfacePreset).toBe('power');
+    await store.set({ theme: 'light' });
+    const backups = (await readdir(dir)).filter((name) => name.startsWith('settings.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(join(dir, backups[0]!), 'utf8')).toBe('{ "theme": "light", ');
   });
 
   it('remembers file icon themes and falls back for unknown themes', async () => {
@@ -76,10 +134,11 @@ describe('app settings', () => {
 
   it('defaults, merges, clamps and persists', async () => {
     const store = new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
-    expect(await store.get()).toEqual({ theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null });
+    const newInstall = { interfacePreset: 'calm', shellMode: 'notebook' };
+    expect(await store.get()).toEqual({ theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null, ...newInstall });
     const [, max] = getConfig().behavior.fontScaleRange;
     const next = await store.set({ theme: 'light', typography: { uiFont: 'Inter', monoFont: null, scale: 99 } });
-    expect(next).toEqual({ theme: 'light', typography: { uiFont: 'Inter', monoFont: null, scale: max }, sidebarWidth: null });
+    expect(next).toEqual({ theme: 'light', typography: { uiFont: 'Inter', monoFont: null, scale: max }, sidebarWidth: null, ...newInstall });
     expect(await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).toEqual(next);
     expect((await store.set({ theme: 'nope' })).theme).toBe(getConfig().tokens.defaultTheme);
     const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
@@ -87,12 +146,13 @@ describe('app settings', () => {
     expect((await store.set({ sidebarWidth: 0 })).sidebarWidth).toBe(narrowest);
     expect((await store.set({ sidebarWidth: null })).sidebarWidth).toBeNull();
     expect((await store.set({ typography: { uiFont: 'x; } body { color: red', monoFont: null, scale: 1 } })).typography.uiFont).toBeNull();
-    expect((await store.set({ showTokenCount: false })).showTokenCount).toBe(false);
-    expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).showTokenCount).toBe(false);
-    expect((await store.set({ showTokenCount: true })).showTokenCount).toBeUndefined();
+    expect((await store.set({ showTokenCount: true })).showTokenCount).toBe(true);
+    expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).showTokenCount).toBe(true);
+    expect((await store.set({ showTokenCount: false })).showTokenCount).toBeUndefined();
     expect((await store.set({ autoSave: false })).autoSave).toBe(false);
     expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).autoSave).toBe(false);
     expect((await store.set({ autoSave: true })).autoSave).toBeUndefined();
+    expect((await store.set({ shellMode: 'workspace' })).shellMode).toBeUndefined();
     expect((await store.set({ shellMode: 'notebook' })).shellMode).toBe('notebook');
     expect((await new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes')).get()).shellMode).toBe('notebook');
     expect((await store.set({ shellMode: 'workspace' })).shellMode).toBeUndefined();

@@ -15,6 +15,20 @@ describe('main/llm', () => {
     if (dir) await rm(dir, { recursive: true, force: true });
   });
 
+  it('offers context-menu tasks only once a model is set, by default or per task', async () => {
+    const svc = new LlmService({ configFile: join(dir, 'llm.json'), timeoutMs: () => 5000 });
+    expect(svc.runnableTasks()).toEqual([]);
+    const config = await svc.getConfig();
+    expect(config.model).toBe('');
+    expect(config.tasks.length).toBeGreaterThan(1);
+    expect(svc.runnableTasks()).toEqual([]);
+    const [first, ...rest] = config.tasks;
+    await svc.saveConfig({ tasks: [{ ...first!, model: 'per-task' }, ...rest] });
+    expect(svc.runnableTasks().map((task) => task.id)).toEqual([first!.id]);
+    await svc.saveConfig({ model: 'local-model' });
+    expect(svc.runnableTasks()).toHaveLength(config.tasks.length);
+  });
+
   it('validates endpoint URLs and persists config with 0600 without exposing apiKey', async () => {
     const file = join(dir, 'llm.json');
     const svc = new LlmService({ configFile: file, timeoutMs: () => 5000 });

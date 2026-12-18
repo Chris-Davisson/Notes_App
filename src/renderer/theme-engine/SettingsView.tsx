@@ -3,7 +3,7 @@ import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, 
 import { AUTO_UPDATE_LINKS_KEY, type ReleaseDownload, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
-import { type AppSettings, type CustomTheme, type InterfacePart, shows, type ViewModes } from '../../contracts/theme-engine';
+import { type AppSettings, type CustomTheme, type InterfacePart, type InterfacePreset, shows, type ViewModes } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
@@ -217,7 +217,7 @@ export function SettingsView({
       {page === 'sync' && <SyncSettings buffers={buffers} key={sessionId} sessionId={sessionId} />}
       {page === 'ai' && <LlmSettings />}
       {/* General: self-editing studio */}
-      {page === 'general' && selfStatus && (
+      {page === 'general' && selfStatus?.available && (
         <section className="settings__section settings__section--wide">
           <div className="settings__banner-head">
             <h2 className="settings__heading">Self-Editing & Live App Studio</h2>
@@ -412,7 +412,7 @@ export function SettingsView({
         <h2 className="settings__heading">Interface</h2>
         <label className="settings__row">
           <span>Sidebar modes</span>
-          <select data-testid="settings-view-modes" value={settings.viewModes ?? 'workspace'}
+          <select data-testid="settings-view-modes" value={settings.viewModes ?? 'both'}
             onChange={(e) => void engine.set({ viewModes: e.target.value as ViewModes })}>
             <option value="workspace">Workspace only</option>
             <option value="notebook">Notebook only</option>
@@ -420,6 +420,16 @@ export function SettingsView({
           </select>
         </label>
         <p className="settings__note">Workspace is the file tree, tabs and splits. Notebook is a quiet two-column binder with one page at a time.</p>
+        <label className="settings__row">
+          <span>Interface</span>
+          <select data-testid="settings-interface-preset" value={settings.interfacePreset ?? 'power'}
+            onChange={(e) => void engine.set({ interfacePreset: e.target.value as InterfacePreset })}>
+            <option value="calm">Calm</option>
+            <option value="power">Power</option>
+            {settings.interfacePreset === 'custom' && <option value="custom">Custom</option>}
+          </select>
+        </label>
+        <p className="settings__note">Calm keeps word count, links and external changes and hides specialist controls. Power shows everything. Changing any control below makes it Custom.</p>
         <h3 className="settings__subheading">Editor footer</h3>
         <PartToggle settings={settings} engine={engine} part="showWordCount" label="Word count" />
         <PartToggle settings={settings} engine={engine} part="showTokenCount" label="Token count (o200k_base, counted locally; other models count differently)" />
@@ -437,6 +447,7 @@ export function SettingsView({
         <PartToggle settings={settings} engine={engine} part="showRecentOperations" label="Recent Operations" />
         <PartToggle settings={settings} engine={engine} part="showLinksPanel" label="Links panel" />
         <PartToggle settings={settings} engine={engine} part="showExternalChanges" label="External changes counter" />
+        <PartToggle settings={settings} engine={engine} part="showNearby" label="Nearby (always shown while Nearby is on)" />
       </section>
       <section className="settings__section">
         <h2 className="settings__heading">File tree</h2>
@@ -717,7 +728,7 @@ function PartToggle({ settings, engine, part, label }: { settings: AppSettings; 
   return (
     <label className="settings__row">
       <input type="checkbox" data-testid={`settings-${part}`} checked={shows(settings, part)}
-        onChange={(e) => void engine.set({ [part]: e.target.checked ? undefined : false })} />
+        onChange={(e) => void engine.set({ [part]: e.target.checked })} />
       <span>{label}</span>
     </label>
   );

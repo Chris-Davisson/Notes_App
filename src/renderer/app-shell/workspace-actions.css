@@ -219,6 +219,17 @@
   cursor: pointer;
 }
 
+/* Nearby and Clone, folded away on first run: full-size once opened. */
+.start-pane__more > :not(summary) {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-normal);
+  color: var(--color-text);
+}
+
+.start-pane__more > :not(summary) + :not(summary) {
+  margin-top: var(--space-3);
+}
+
 .start-pane svg {
   flex: none;
   color: var(--color-text-muted);

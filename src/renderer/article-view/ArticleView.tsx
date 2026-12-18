@@ -1,6 +1,6 @@
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { ArticlePartTarget, LlmConfig, LlmTask } from '../../contracts/llm';
+import { type ArticlePartTarget, type LlmConfig, type LlmTask, tasksWithModel } from '../../contracts/llm';
 import type { WsPath } from '../../contracts/paths';
 import type { Reference } from '../../contracts/reference-index';
 import type { ViewServices } from '../../contracts/view-renderers';
@@ -262,7 +262,8 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   };
 
   const onContextMenu = (e: MouseEvent) => {
-    if (!services.runLlmTask) return;
+    // Without a model there is nothing to offer: keep the native menu (Copy).
+    if (!services.runLlmTask || tasksWithModel(llmConfig).length === 0) return;
     e.preventDefault();
     e.stopPropagation();
     const targetEl = e.target as HTMLElement;
@@ -304,7 +305,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
     <Contents sections={article.sections} current={current} onJump={jump} />
   );
 
-  const tasks = llmConfig?.tasks ?? [];
+  const tasks = tasksWithModel(llmConfig);
   const primarySvgTask = tasks.find((t) => t.kind === 'svg-icon');
   const visibleTasks = tasks.filter((t) => t.kind !== 'replace-selection' || Boolean(menu?.selection));
 

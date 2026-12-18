@@ -42,6 +42,13 @@ export interface LlmConfig {
   tasks: LlmTask[];
 }
 
+/** Tasks that can run, with their own model or the default one. Menus offer only these, so none show before a model is set. */
+export function tasksWithModel(config: { model: string; tasks: readonly LlmTask[] } | null | undefined): LlmTask[] {
+  if (!config) return [];
+  const fallback = config.model.trim();
+  return config.tasks.filter((task) => Boolean(task.model?.trim() || fallback));
+}
+
 export interface LlmConfigPatch {
   provider?: LlmProvider;
   baseUrl?: string;

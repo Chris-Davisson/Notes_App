@@ -1,9 +1,12 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type AppSettings, type CustomTheme, INTERFACE_PARTS, type TokenOverrides } from '../contracts/theme-engine';
+import {
+  type AppSettings, type CustomTheme, INTERFACE_PARTS, type InterfacePart, type InterfacePreset, PRESET_PARTS, shows, type TokenOverrides,
+} from '../contracts/theme-engine';
 import { cleanViews } from '../shared/file-kind/views';
 import { getConfig } from '../shared/config';
-import { readJson, writeJsonAtomic } from './app-data';
+import { readJsonFile, writeJsonAtomic } from './app-data';
 
 /**
  * `settings:*` (src/contracts/theme-engine.ts): app-wide settings and custom
@@ -17,22 +20,59 @@ const SAFE_VALUE = /^[^;{}<>]*$/;
 const MAX_VALUE = 200;
 const MAX_FONT = 300;
 
+/**
+ * What a new install starts with: the Calm interface and the Notebook mode
+ * (with the Workspace switch, offered by default). Settings files from before
+ * presets read as Power in the Workspace mode, so nobody loses a control.
+ */
+const NEW_INSTALL: Partial<AppSettings> = { interfacePreset: 'calm', shellMode: 'notebook' };
+
 export class SettingsStore {
   private cache: AppSettings | null = null;
+  private loading: Promise<AppSettings> | null = null;
   private writes = Promise.resolve();
+  /** No settings file and no sign of earlier use when the app started. */
+  private readonly freshInstall: boolean;
 
+  /** `priorUse`: app data files whose presence means the app was used before (a settings file may never have been written). */
   constructor(
     private readonly file: string,
     readonly themesFolder: string,
-  ) {}
+    priorUse: readonly string[] = [],
+  ) {
+    this.freshInstall = !existsSync(file) && !priorUse.some((marker) => existsSync(marker));
+  }
 
   private defaults(): AppSettings {
     return { theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null };
   }
 
   async get(): Promise<AppSettings> {
-    if (!this.cache) this.cache = this.clean(await readJson<unknown>(this.file, {}), await this.themeIds());
-    return this.cache;
+    if (this.cache) return this.cache;
+    // One read at a time: a second would find a damaged file already moved aside.
+    this.loading ??= this.load().catch((error: unknown) => {
+      this.loading = null;
+      throw error;
+    });
+    return this.loading;
+  }
+
+  private async load(): Promise<AppSettings> {
+    const read = await readJsonFile<unknown>(this.file);
+    if (read.state === 'corrupt') {
+      console.warn(`settings.json could not be read; using defaults${read.backup ? ` (the damaged file is kept at ${read.backup})` : ''}`);
+    }
+    // A damaged file is not a new install: it reads as an older file, so Power.
+    const newInstall = read.state === 'missing' && this.freshInstall;
+    const raw = read.state === 'ok' ? read.value : newInstall ? NEW_INSTALL : {};
+    const settings = this.clean(raw, await this.themeIds());
+    // Write the starting preset down at once, so the next launch (by then with
+    // a workspace opened) does not take an untouched new install for an older one.
+    if (newInstall || (read.state === 'corrupt' && read.backup)) {
+      await writeJsonAtomic(this.file, settings).catch((error: unknown) => console.warn('settings.json could not be written', error));
+    }
+    this.cache = settings;
+    return settings;
   }
 
   // Overlapping controls must merge against the last successful save.
@@ -46,7 +86,13 @@ export class SettingsStore {
     const current = await this.get();
     const mergedKeymap = patch.keymap !== undefined ? patch.keymap : current.keymap;
     const next = this.clean(
-      { ...current, ...patch, typography: { ...current.typography, ...(patch.typography ?? {}) }, ...(mergedKeymap ? { keymap: mergedKeymap } : {}) },
+      {
+        ...current,
+        ...patch,
+        ...presetPatch(current, patch),
+        typography: { ...current.typography, ...(patch.typography ?? {}) },
+        ...(mergedKeymap ? { keymap: mergedKeymap } : {}),
+      },
       await this.themeIds(),
     );
     await writeJsonAtomic(this.file, next);
@@ -112,6 +158,7 @@ export class SettingsStore {
     const font = (f: unknown) => (typeof f === 'string' && f.trim() && f.length <= MAX_FONT && SAFE_VALUE.test(f) ? f.trim() : null);
     const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
     const sidebarWidth = typeof v.sidebarWidth === 'number' && Number.isFinite(v.sidebarWidth) ? Math.round(Math.min(Math.max(v.sidebarWidth, narrowest), widest)) : null;
+    const parts = cleanParts(v);
     const autoSave = v.autoSave === false ? false : undefined;
     const shellMode = v.shellMode === 'notebook' ? ('notebook' as const) : undefined;
     const rawKeymap = typeof v.keymap === 'object' && v.keymap !== null ? (v.keymap as Record<string, unknown>) : null;
@@ -144,13 +191,47 @@ export class SettingsStore {
       ...(Object.keys(defaultViews).length ? { defaultViews } : {}),
       ...(v.vimKeybindings === true ? { vimKeybindings: true } : {}),
       ...(v.formatTables === true ? { formatTables: true } : {}),
-      ...Object.fromEntries(INTERFACE_PARTS.filter((part) => v[part] === false).map((part) => [part, false])),
-      ...(v.viewModes === 'notebook' || v.viewModes === 'both' ? { viewModes: v.viewModes } : {}),
+      ...parts,
+      ...(v.viewModes === 'workspace' || v.viewModes === 'notebook' ? { viewModes: v.viewModes } : {}),
       ...(autoSave === false ? { autoSave: false } : {}),
       ...(shellMode ? { shellMode } : {}),
       ...(Object.keys(keymap).length > 0 ? { keymap } : {}),
     };
   }
+}
+
+/**
+ * A patch naming interface parts without a preset switches to Custom, from
+ * the parts in force; choosing Calm or Power drops the stored parts.
+ */
+function presetPatch(current: AppSettings, patch: Partial<AppSettings>): Partial<AppSettings> {
+  if (patch.interfacePreset === 'calm' || patch.interfacePreset === 'power') {
+    return Object.fromEntries(INTERFACE_PARTS.map((part) => [part, undefined]));
+  }
+  const named = INTERFACE_PARTS.filter((part) => typeof patch[part] === 'boolean');
+  if (patch.interfacePreset !== 'custom' && named.length === 0) return {};
+  return {
+    interfacePreset: 'custom',
+    ...Object.fromEntries(INTERFACE_PARTS.map((part) => [part, typeof patch[part] === 'boolean' ? patch[part] : shows(current, part)])),
+  };
+}
+
+/**
+ * The stored preset and, for Custom, every part. A file without a preset is
+ * from before presets, when each part showed unless turned off: Power, or
+ * Custom if it turned any off. A Custom mix equal to a preset becomes it.
+ */
+function cleanParts(v: Record<string, unknown>): Partial<AppSettings> {
+  const stored = v.interfacePreset;
+  const preset: InterfacePreset = stored === 'calm' || stored === 'power' || stored === 'custom'
+    ? stored
+    : INTERFACE_PARTS.some((part) => v[part] === false) ? 'custom' : 'power';
+  if (preset !== 'custom') return { interfacePreset: preset };
+  const values = Object.fromEntries(INTERFACE_PARTS.map((part) => [part, typeof v[part] === 'boolean' ? v[part] : PRESET_PARTS.power[part]])) as Record<InterfacePart, boolean>;
+  for (const named of ['calm', 'power'] as const) {
+    if (INTERFACE_PARTS.every((part) => values[part] === PRESET_PARTS[named][part])) return { interfacePreset: named };
+  }
+  return { interfacePreset: 'custom', ...values };
 }
 
 /** A custom theme file, kept only if every override names an existing token with a plain value. */

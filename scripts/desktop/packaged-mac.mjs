@@ -39,6 +39,16 @@ try {
   page.setDefaultTimeout(10000);
   const by = (id) => page.getByTestId(id);
   await by('start-pane').waitFor();
+  // A packaged first run: Calm, in Notebook, and no self-editing anywhere.
+  const first = await page.evaluate(() => window.notesApi.invoke('settings:get'));
+  assert.equal(first.interfacePreset, 'calm');
+  assert.equal(first.shellMode, 'notebook');
+  assert.equal((await page.evaluate(() => window.notesApi.invoke('app:selfStatus'))).available, false);
+  await by('shell-mode-toggle').waitFor();
+  assert.equal(await by('nearby').count(), 0);
+  console.log('OK  Packaged first run starts Calm in Notebook without self-editing');
+  // The rest drives the full interface.
+  await page.evaluate(() => window.notesApi.invoke('settings:set', { interfacePreset: 'power', shellMode: 'workspace' }));
   // Write after startup to prove the packaged watcher is alive.
   await writeFile(join(workspace, 'Watcher.md'), 'Created externally');
   await page.locator('.file-tree__row[data-path="Watcher.md"]').waitFor();
