@@ -84,8 +84,14 @@ export const behaviorSchema = z
     binaryChunkBytes: bytes,
     /** Largest uncompressed entry previewed inline from an archive or Office container. */
     archivePreviewLimitBytes: bytes,
+    archiveEntryLimit: count,
+    inspectFileLimitBytes: bytes,
+    inspectExpandedLimitBytes: bytes,
+    inspectTimeoutMs: ms,
+    inspectMemoryLimitMb: count,
     /** Default row limit returned per SQLite table or read-only query preview. */
     sqliteMaxRows: count,
+    sqliteCountLimit: count,
     /** Screen-pixel snap distance for smart alignment guides on boards. */
     canvasSnapPx: z.number().nonnegative(),
     /** World-unit offset applied when duplicating or pasting board cards. */

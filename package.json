@@ -119,7 +119,7 @@
     "icon": "public/icon.png",
     "directories": { "output": "release" },
     "files": ["dist/**", "dist-electron/**", "package.json", "!node_modules/monaco-editor/{esm,min,dev}/**", "!node_modules/node-pty/build/**", "!node_modules/@parcel/watcher/build/**"],
-    "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs", "dist-electron/notes-mcp.cjs"],
+    "asarUnpack": ["node_modules/@parcel/watcher*/**", "node_modules/node-pty/**", "dist-electron/text-index-worker.cjs", "dist-electron/inspect-worker.cjs", "dist-electron/notes-mcp.cjs"],
     "win": { "target": "dir" },
     "mac": { "target": "dir", "category": "public.app-category.productivity", "identity": "-", "extendInfo": { "NSLocalNetworkUsageDescription": "Find nearby Notes App computers, send files and text, and sync workspaces you pair." } }
   }

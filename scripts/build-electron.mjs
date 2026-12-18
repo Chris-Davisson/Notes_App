@@ -52,4 +52,6 @@ await Promise.all([
   build({ ...common, entryPoints: ['src/main/agent-support/bridge.ts'], outfile: 'dist-electron/notes-mcp.cjs' }),
   // The text index's worker thread (Phase 6 decision 1).
   build({ ...common, entryPoints: ['src/main/text-index/worker.ts'], outfile: 'dist-electron/text-index-worker.cjs' }),
+  // One worker per PDF, archive or SQLite read, ended on its time or memory limit (write-path/inspect.ts).
+  build({ ...common, entryPoints: ['src/main/write-path/inspect-worker.ts'], outfile: 'dist-electron/inspect-worker.cjs' }),
 ]);

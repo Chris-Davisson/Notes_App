@@ -24,6 +24,7 @@ import { workerChannel } from './text-index';
 import { createWebSandbox, guardWebFrames, WebAppGrantStore, type WebSandbox } from './web-sandbox';
 import { diagnosticsFile, logDiagnostic, setDiagnosticsFolder } from './diagnostics';
 import { createMainWindow } from './window';
+import { workerInspector } from './write-path/inspect';
 import { placeWindow, trackWindowPlacement } from './window-state';
 import { type DamagedFile, onDamaged, readJson } from './app-data';
 import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
@@ -306,6 +307,7 @@ async function registerWorkspace(): Promise<void> {
     },
     // Built beside main.cjs; unpacked from the asar archive, where a worker thread cannot load it.
     textIndexChannel: () => workerChannel(join(__dirname, 'text-index-worker.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')),
+    inspector: workerInspector(join(__dirname, 'inspect-worker.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')),
   });
   workspaceHost = host;
   onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));

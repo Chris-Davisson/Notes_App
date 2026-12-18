@@ -64,7 +64,7 @@ export type ReadPreviewResult =
 /** A PDF's page sizes in points, rotation applied, for a board's Fit to PDF (whiteboard-view). */
 export type PdfPagesResult =
   | { ok: true; pages: { width: number; height: number }[] }
-  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+  | { ok: false; reason: 'notFound' | 'tooLarge' | 'unreadable' | 'denied' | 'error'; message?: string };
 
 /** A bounded byte slice of any file, for the universal binary, hex, WASM and 3D mesh views. */
 export type ReadBytesResult =
@@ -101,7 +101,7 @@ export type OfficeSummary =
 
 export type InspectArchiveResult =
   | { ok: true; archive: ArchiveSummary; office: OfficeSummary | null }
-  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+  | { ok: false; reason: 'notFound' | 'tooLarge' | 'unreadable' | 'denied' | 'error'; message?: string };
 
 export type ReadArchiveEntryResult =
   | { ok: true; kind: 'text' | 'binary'; text?: string; bytes: Uint8Array }
@@ -118,17 +118,19 @@ export interface SqliteTableSummary {
   name: string;
   kind: 'table' | 'view';
   rowCount: number;
+  /** Counting stopped at `sqliteCountLimit`: there are more rows than `rowCount`. */
+  rowCountCapped?: boolean;
   sql: string;
   columns: SqliteColumnSummary[];
 }
 
 export type InspectSqliteResult =
   | { ok: true; tables: SqliteTableSummary[]; sizeBytes: number }
-  | { ok: false; reason: 'notFound' | 'unreadable' | 'denied' | 'error'; message?: string };
+  | { ok: false; reason: 'notFound' | 'tooLarge' | 'unreadable' | 'denied' | 'error'; message?: string };
 
 export type QuerySqliteResult =
   | { ok: true; columns: string[]; rows: string[][]; durationMs: number; truncated: boolean }
-  | { ok: false; reason: 'notFound' | 'denied' | 'error'; message?: string };
+  | { ok: false; reason: 'notFound' | 'tooLarge' | 'unreadable' | 'denied' | 'error'; message?: string };
 
 export const DROP_IMAGE_LIMIT = 32 * 1024 * 1024;
 

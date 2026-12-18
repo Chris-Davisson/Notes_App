@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
 import { testFileTree } from './file-tree.mjs';
+import { checkInspection } from './inspect-check.mjs';
 
 const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-text-'));
 const workspace = join(root, 'Workspace');
@@ -47,6 +48,8 @@ try {
     assert.equal(await disk(), expected);
   };
   await by('start-pane').waitFor();
+  await checkInspection(page, workspace);
+  console.log('OK  Inspect worker reads SQLite and archives and stops a gzip bomb');
   const originalSize = await page.evaluate(() => [innerWidth, innerHeight]);
   const switchView = async name => {
     const more = page.getByRole('button', { name: 'More pane actions' });

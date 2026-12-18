@@ -147,7 +147,13 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `webReloadDebounceMs` | 100 ms | Quiet time after a Live Web page's files change before it reloads, and before unsaved buffer text is pushed to it |
 | `binaryChunkBytes` | 64 KB | Chunk size read at a time by the binary and hex inspector |
 | `archivePreviewLimitBytes` | 1 MB | Largest uncompressed entry previewed inline from an archive or Office container |
+| `archiveEntryLimit` | 10000 | Archive entries listed in the container view; the total still counts every entry |
+| `inspectFileLimitBytes` | 512 MiB | PDFs and archives larger than this are not read for previews |
+| `inspectExpandedLimitBytes` | 256 MiB | Bytes decompressed in all while reading one PDF or archive, so a compression bomb stops early |
+| `inspectTimeoutMs` | 15 s | Reading a PDF, archive or SQLite file in its worker stops after this long |
+| `inspectMemoryLimitMb` | 512 MB | Heap limit for the worker that reads one PDF, archive or SQLite file |
 | `sqliteMaxRows` | 500 | Default row limit returned per SQLite table or read-only query preview |
+| `sqliteCountLimit` | 100000 | Rows counted per SQLite table before the count shows as that number with a plus |
 | `canvasSnapPx` | 8 px | Screen-pixel snap threshold for smart alignment guides on boards |
 | `canvasCloneOffsetPx` | 32 px | World-unit offset applied when duplicating or pasting board cards |
 | `presentationStepMs` | 280 ms | Camera flight duration when stepping between frames in Canvas Presentation Mode |

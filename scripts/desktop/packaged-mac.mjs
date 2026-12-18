@@ -1,5 +1,6 @@
 /** Smoke-test a local Mac build, including its unpacked native dependencies. */
 import { checkCodeEditors, codeSamples } from './code-editors.mjs';
+import { checkInspection } from './inspect-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -47,6 +48,8 @@ try {
   await by('shell-mode-toggle').waitFor();
   assert.equal(await by('nearby').count(), 0);
   console.log('OK  Packaged first run starts Calm in Notebook without self-editing');
+  await checkInspection(page, workspace);
+  console.log('OK  Packaged inspect worker reads SQLite and archives and stops a gzip bomb');
   // The rest drives the full interface.
   await page.evaluate(() => window.notesApi.invoke('settings:set', { interfacePreset: 'power', shellMode: 'workspace' }));
   await page.keyboard.press('Meta+Shift+p');

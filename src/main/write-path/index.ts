@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Dirent, Stats } from 'node:fs';
 import * as nodeFs from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { constants as zlibConstants, gunzipSync, inflateRawSync, inflateSync } from 'node:zlib';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import type { ExpectedSelfChange, FileChange } from '../../contracts/watcher';
 import type {
@@ -17,18 +16,15 @@ import type {
   ReadBytesResult,
   ReadPreviewResult,
   ReadTextResult,
-  SqliteTableSummary,
   WriteTextRequest,
 } from '../../contracts/write-path';
-import { extractArchiveEntry, listArchive, parseOfficeContainer } from '../../shared/binary-formats';
 import { type IgnoreMatcher, isWriteTemp, WRITE_TEMP_PREFIX } from '../../shared/ignore';
-import { extensionOf } from '../../shared/mime';
-import { pdfPageSizes } from '../../shared/pdf-pages';
 import { decode, encode } from '../../shared/text-codec';
 import { toWsPath, wsDirname, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { AccessError } from '../access';
 import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { toFileStat } from '../fs-stat';
+import { inProcessInspector, type Inspector } from './inspect';
 
 /**
  * Block: write-path (main). The only mutation funnel (VISION Clarification 4):
@@ -57,6 +53,8 @@ export interface WritePathOptions {
   onSynced?: (changes: FileChange[]) => void;
   /** Every successful mutation, so the scanner's entry list stays current. */
   onMutated?: (changes: FileChange[], info?: MutationInfo) => void;
+  /** Reads PDFs, archives and SQLite files under limits; the app runs each in a worker. In process by default. */
+  inspect?: Inspector;
 }
 
 /** What a mutation callback may need beyond the changes. */
@@ -208,6 +206,20 @@ export function createWritePath(options: WritePathOptions) {
     return { ok: false, reason: 'error', message: error instanceof Error ? error.message : String(error) };
   }
 
+  const inspect = options.inspect ?? inProcessInspector;
+  /** Access checks here; the reading itself, with its limits, in the inspector. */
+  async function inspectAt<T>(path: WsPath, run: (absolute: string) => Promise<T>): Promise<T | ReturnType<typeof inspectFailure>> {
+    try {
+      return await run(await options.access.resolve(path));
+    } catch (error) {
+      return inspectFailure(error);
+    }
+  }
+  function inspectFailure(error: unknown) {
+    const f = failure(error);
+    return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) } as const;
+  }
+
   /** A file's bytes for buffer text: UTF-8, or for a Word or RTF document its format, built over the file as it is now. */
   async function encodeFor(path: WsPath, text: string, bom: boolean, original: Uint8Array | null): Promise<Uint8Array> {
     const format = richDocFormat(path);
@@ -335,23 +347,7 @@ export function createWritePath(options: WritePathOptions) {
 
     /** A PDF's page sizes, read from its page dictionaries (src/shared/pdf-pages). */
     async pdfPages(path: WsPath): Promise<PdfPagesResult> {
-      try {
-        const absolute = await options.access.resolve(path);
-        const bytes = new Uint8Array(await nodeFs.readFile(absolute));
-        // A cut-off stream still gives what it decoded so far.
-        const inflate = (data: Uint8Array) => {
-          try {
-            return new Uint8Array(inflateSync(data, { finishFlush: zlibConstants.Z_SYNC_FLUSH }));
-          } catch {
-            return null;
-          }
-        };
-        const pages = pdfPageSizes(bytes, inflate);
-        return pages ? { ok: true, pages } : { ok: false, reason: 'unreadable' };
-      } catch (error) {
-        const f = failure(error);
-        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
-      }
+      return inspectAt(path, (absolute) => inspect({ kind: 'pdfPages', absolute }));
     },
 
     /** Reads `[offset, offset + length)` of any file (clamped to 512 KB) for hex, binary, 3D and WASM views. */
@@ -378,129 +374,17 @@ export function createWritePath(options: WritePathOptions) {
 
     /** Lists an archive (.zip, .tar, .tgz, .gz) and extracts structured Office/EPUB content when present. */
     async inspectArchive(path: WsPath, entryMaxBytes = 1048576): Promise<InspectArchiveResult> {
-      try {
-        const absolute = await options.access.resolve(path);
-        const bytes = new Uint8Array(await nodeFs.readFile(absolute));
-        const rawInflate = (c: Uint8Array) => {
-          try {
-            return new Uint8Array(inflateRawSync(c));
-          } catch {
-            return null;
-          }
-        };
-        const gunzip = (c: Uint8Array) => {
-          try {
-            return new Uint8Array(gunzipSync(c));
-          } catch {
-            return null;
-          }
-        };
-        const archive = listArchive(bytes, rawInflate, gunzip, basename(path));
-        if (!archive) return { ok: false, reason: 'unreadable', message: 'Not a supported archive or container' };
-
-        const ext = extensionOf(path) ?? '';
-        const textDec = new TextDecoder('utf-8', { fatal: false });
-        const office = parseOfficeContainer(
-          ext,
-          (entry) => {
-            const raw = extractArchiveEntry(bytes, entry, entryMaxBytes * 4, rawInflate, gunzip);
-            return raw ? textDec.decode(raw) : null;
-          },
-          () => archive.entries.filter((e) => !e.isDir).map((e) => e.path),
-          basename(path),
-        );
-        return { ok: true, archive, office };
-      } catch (error) {
-        const f = failure(error);
-        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
-      }
+      return inspectAt(path, (absolute) => inspect({ kind: 'inspectArchive', absolute, name: basename(path), entryMaxBytes }));
     },
 
     /** Extracts a single entry from an archive up to `maxBytes`. */
     async readArchiveEntry(path: WsPath, entryPath: string, maxBytes = 1048576): Promise<ReadArchiveEntryResult> {
-      try {
-        const absolute = await options.access.resolve(path);
-        const bytes = new Uint8Array(await nodeFs.readFile(absolute));
-        const rawInflate = (c: Uint8Array) => {
-          try {
-            return new Uint8Array(inflateRawSync(c));
-          } catch {
-            return null;
-          }
-        };
-        const gunzip = (c: Uint8Array) => {
-          try {
-            return new Uint8Array(gunzipSync(c));
-          } catch {
-            return null;
-          }
-        };
-        const listing = listArchive(bytes, rawInflate, gunzip, basename(path));
-        const meta = listing?.entries.find((e) => e.path === entryPath.replace(/^\/+/, ''));
-        if (meta && meta.uncompressedSize > maxBytes) return { ok: false, reason: 'tooLarge', message: 'Entry exceeds preview size limit' };
-        const extracted = extractArchiveEntry(bytes, entryPath, maxBytes, rawInflate, gunzip);
-        if (!extracted) return { ok: false, reason: 'unreadable', message: 'Could not extract entry' };
-        const decoded = decode(extracted);
-        return decoded.kind === 'binary'
-          ? { ok: true, kind: 'binary', bytes: extracted }
-          : { ok: true, kind: 'text', text: decoded.text, bytes: extracted };
-      } catch (error) {
-        const f = failure(error);
-        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
-      }
+      return inspectAt(path, (absolute) => inspect({ kind: 'readArchiveEntry', absolute, name: basename(path), entryPath, maxBytes }));
     },
 
     /** Inspects a SQLite 3 database file in strict read-only mode using `node:sqlite`. */
     async inspectSqlite(path: WsPath): Promise<InspectSqliteResult> {
-      try {
-        const absolute = await options.access.resolve(path);
-        const s = await nodeFs.stat(absolute);
-        if (s.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
-        const sqlite = (await import('node:sqlite')) as {
-          DatabaseSync: new (p: string, opts?: { readOnly?: boolean }) => {
-            prepare(sql: string): { all(...params: unknown[]): Record<string, unknown>[]; get(...params: unknown[]): Record<string, unknown> | undefined };
-            close(): void;
-          };
-        };
-        const db = new sqlite.DatabaseSync(absolute, { readOnly: true });
-        try {
-          const master = db
-            .prepare("SELECT name, type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name")
-            .all();
-          const tables: SqliteTableSummary[] = master.map((row) => {
-            const name = String(row.name ?? '');
-            const escaped = `"${name.replace(/"/g, '""')}"`;
-            const cols = db.prepare(`PRAGMA table_info(${escaped})`).all().map((c) => ({
-              name: String(c.name ?? ''),
-              type: String(c.type ?? 'ANY'),
-              notNull: Boolean(c.notnull),
-              pk: Number(c.pk ?? 0) > 0,
-            }));
-            let rowCount: number;
-            try {
-              const cnt = db.prepare(`SELECT COUNT(*) AS n FROM ${escaped}`).get();
-              rowCount = Number(cnt?.n ?? 0);
-            } catch {
-              rowCount = 0;
-            }
-            return {
-              name,
-              kind: row.type === 'view' ? 'view' : 'table',
-              rowCount,
-              sql: String(row.sql ?? ''),
-              columns: cols,
-            };
-          });
-          return { ok: true, tables, sizeBytes: s.size };
-        } finally {
-          db.close();
-        }
-      } catch (error) {
-        const msg = error instanceof Error ? error.message : String(error);
-        if (/not a database|file is encrypted/i.test(msg)) return { ok: false, reason: 'unreadable', message: msg };
-        const f = failure(error);
-        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
-      }
+      return inspectAt(path, (absolute) => inspect({ kind: 'inspectSqlite', absolute }));
     },
 
     /** Runs a read-only SQL query against a SQLite 3 database file (`node:sqlite` `{ readOnly: true }`). */
@@ -509,45 +393,7 @@ export function createWritePath(options: WritePathOptions) {
       if (!/^(?:SELECT|WITH|PRAGMA|EXPLAIN|VALUES)\b/i.test(trimmed)) {
         return { ok: false, reason: 'denied', message: 'Only read-only SELECT, WITH, PRAGMA, and EXPLAIN queries are permitted.' };
       }
-      try {
-        const absolute = await options.access.resolve(path);
-        const sqlite = (await import('node:sqlite')) as {
-          DatabaseSync: new (p: string, opts?: { readOnly?: boolean }) => {
-            prepare(q: string): { all(): Record<string, unknown>[]; columns?(): { name: string }[] };
-            close(): void;
-          };
-        };
-        const t0 = performance.now();
-        const db = new sqlite.DatabaseSync(absolute, { readOnly: true });
-        try {
-          const stmt = db.prepare(trimmed);
-          const rawRows = stmt.all();
-          const durationMs = Math.round((performance.now() - t0) * 100) / 100;
-          const cap = Math.min(Math.max(1, Math.floor(maxRows)), 5000);
-          const truncated = rawRows.length > cap;
-          const sliced = rawRows.slice(0, cap);
-          const colNames =
-            typeof stmt.columns === 'function'
-              ? stmt.columns().map((c) => c.name)
-              : sliced[0]
-                ? Object.keys(sliced[0])
-                : [];
-          const rows = sliced.map((r) =>
-            colNames.map((col) => {
-              const v = r[col];
-              if (v === null || v === undefined) return 'NULL';
-              if (v instanceof Uint8Array) return `<BLOB ${v.byteLength}B>`;
-              return String(v);
-            }),
-          );
-          return { ok: true, columns: colNames, rows, durationMs, truncated };
-        } finally {
-          db.close();
-        }
-      } catch (error) {
-        const f = failure(error);
-        return { ok: false, reason: f.reason === 'exists' ? 'error' : f.reason, ...(f.message ? { message: f.message } : {}) };
-      }
+      return inspectAt(path, (absolute) => inspect({ kind: 'querySqlite', absolute, sql: trimmed, maxRows }));
     },
 
     async readText(path: WsPath): Promise<ReadTextResult> {

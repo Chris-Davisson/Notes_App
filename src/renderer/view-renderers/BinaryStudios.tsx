@@ -727,7 +727,7 @@ export function ArchiveOfficeStudio({ path, services }: { path: WsPath; services
       <div className="studio__toolbar">
         <span className="studio__badge">{office ? office.type.toUpperCase() : archive.format.toUpperCase()}</span>
         <span className="studio__meta">
-          {`${archive.totalEntries} entries · ${formatBytes(archive.totalUncompressedBytes)} uncompressed`}
+          {`${archive.totalEntries} entries${archive.entries.length < archive.totalEntries ? ` (first ${archive.entries.length.toLocaleString()} listed)` : ''} · ${formatBytes(archive.totalUncompressedBytes)} uncompressed`}
         </span>
         {office && (
           <div className="studio__tabs">
@@ -1063,7 +1063,7 @@ export function SqliteStudio({ path, services }: { path: WsPath; services: ViewS
               }}
             >
               <span>{t.name}</span>
-              <span className="studio__meta">{t.rowCount.toLocaleString()}</span>
+              <span className="studio__meta">{`${t.rowCount.toLocaleString()}${t.rowCountCapped ? '+' : ''}`}</span>
             </button>
           ))}
           {selectedMeta && (

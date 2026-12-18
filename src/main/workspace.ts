@@ -29,6 +29,7 @@ import { synthesizeArchitectureCanvas } from './self-host';
 import { createSelfChanges, createWatcher, type SupervisedWatcher, superviseWatcher } from './watcher';
 import { Scanner } from './workspace-scanner';
 import { createWritePath, type WritePath } from './write-path';
+import type { Inspector } from './write-path/inspect';
 import { logDiagnostic } from './diagnostics';
 
 /**
@@ -90,6 +91,8 @@ export interface WorkspaceHostOptions {
   onClosed?(): void;
   /** The text index's worker thread (Phase 6 decision 1); without it, nothing is searchable. */
   textIndexChannel?(): TextIndexChannel;
+  /** Reads PDFs, archives and SQLite files, each in a worker with limits; without it, in process (tests). */
+  inspector?: Inspector;
   /** Self-editing tools are offered (a development build with the app's source); `app:generateSelfCanvas` refuses without it. */
   selfEditing?: boolean;
 }
@@ -215,6 +218,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       renameRetryBackoffMs: behavior('renameRetryBackoffMs'),
       caseInsensitive,
       ignored: createIgnoreMatcher(ignoreGlobs),
+      inspect: hostOptions.inspector,
       onMutated: (changes, info) => {
         scanner.apply(changes);
         refs.applyChanges(changes, 'self');
