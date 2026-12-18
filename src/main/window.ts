@@ -4,6 +4,7 @@ import type { FormatAction } from '../contracts/app';
 import type { LlmTask } from '../contracts/llm';
 import { installContextMenu } from './context-menu';
 import { externalUrl } from './external';
+import { DEFAULT_WINDOW, type WindowPlacement } from './window-state';
 
 const DEV_SERVER_URL = 'http://localhost:5173';
 
@@ -15,10 +16,12 @@ export function createMainWindow(options: {
   onFormatAction?: (action: FormatAction) => void;
   getLlmTasks?: () => readonly LlmTask[];
   onLlmTask?: (taskId: string) => void;
+  /** Where to open (`placeWindow`); the default size, centred, without it. */
+  placement?: WindowPlacement;
 }): BrowserWindow {
+  const { maximized, ...bounds } = options.placement ?? DEFAULT_WINDOW;
   const win = new BrowserWindow({
-    width: 1440,
-    height: 900,
+    ...bounds,
     // Leave minimum sizing to the OS so snapping also works on scaled displays.
     show: false,
     backgroundColor: options.backgroundColor,
@@ -50,7 +53,10 @@ export function createMainWindow(options: {
     if (external) void shell.openExternal(external);
   });
   contents.on('will-attach-webview', (event) => event.preventDefault());
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => {
+    if (maximized) win.maximize();
+    win.show();
+  });
 
   if (options.isDev) {
     void win.loadURL(DEV_SERVER_URL);

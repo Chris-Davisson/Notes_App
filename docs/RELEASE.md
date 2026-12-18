@@ -28,7 +28,7 @@ Run these locally before a release candidate. Performance budgets use the [refer
 | Doc drift | `npm run docs:check` | Config keys, budget rows, block inventory, and doc paths |
 | Unit & integration | `npm test` | Full Vitest suite (includes `docs:check` and markdown corpus gates) |
 | Build & smoke | `npm run smoke` | Production build, preload bridge, IPC round trip, `@parcel/watcher` |
-| Desktop E2E | `npm run test:desktop` | Core workflows, terminal helper, save failures, restart and draft recovery |
+| Desktop E2E | `npm run test:desktop` | Core workflows, terminal helper, save failures, restart and draft recovery, renderer crash recovery |
 | Layout | `npm run test:layout` | Workspace and Notebook shells, alignment, typography, narrow panes |
 | Packaged Mac | `npm run test:packaged:mac` | Unpacked `release/mac-arm64/` bundle signature, watcher, terminal, recovery |
 | Performance budgets | `npm run bench` | All active gates in `config/budgets.json` against a fresh bench workspace |
@@ -44,9 +44,9 @@ Complete these items before daily-driving on real notes or handing builds to ear
 - Verify the rolling alpha workflow completed successfully for the intended commit.
 
 ### Runtime Resilience & Diagnostics
-- **Single-instance lock:** Call `app.requestSingleInstanceLock()` in `src/main/index.ts` and focus the existing window on `second-instance`, enforcing the single-window invariant in `docs/VISION.md` so two processes never contend over app-data files (`workspaces.json`, `settings.json`, `history/`).
-- **Crash & error logging:** Handle `uncaughtException` and `unhandledRejection` in `src/main/index.ts`, write diagnostic logs under Electron `userData`, and show a clear reload/recovery prompt on `render-process-gone` instead of failing silently.
-- **Window state persistence:** Persist and restore window bounds and maximized state in `src/main/window.ts` (clamped to currently connected displays).
+- **Single-instance lock (done):** `app.requestSingleInstanceLock()` in `src/main/index.ts` (skipped under `--smoke-test`); a second launch focuses the existing window, so two processes never contend over app-data files (`workspaces.json`, `settings.json`, `history/`). The lock follows `userData`, so test profiles stay apart.
+- **Crash & error logging (done):** `uncaughtException`, `unhandledRejection`, `render-process-gone` and `child-process-gone` go to `userData/logs/diagnostics.log` (`src/main/diagnostics.ts`, rolled at `diagnosticsLogLimitBytes`). A crashed window reloads once with a notice that unsaved edits were lost; another crash within `rendererReloadWindowMs` asks Reload or Quit (`scripts/desktop/crash-recovery.mjs`).
+- **Window state persistence (done):** bounds and maximized state in `userData/window-state.json` (`src/main/window-state.ts`), restored on launch and fitted to the displays connected now.
 
 ### Manual Dogfooding & Soak Checklist
 Daily-drive the packaged build on a **backed-up copy** of real notes alongside a live coding agent, checking scenarios synthetic tests do not cover:

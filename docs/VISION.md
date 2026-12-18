@@ -99,6 +99,9 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `syncFileLimitBytes` | 128 MiB | Maximum sync file or network payload. |
 | `updateCheckTimeoutMs` | 10 s | Timeout for the manual GitHub build check in Settings. |
 | `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
+| `windowStateDebounceMs` | 500 ms | Quiet time after the window stops moving or resizing before its place is saved |
+| `rendererReloadWindowMs` | 30 s | After the window's page crashes and reloads on its own, a second crash within this time asks to Reload or Quit instead |
+| `diagnosticsLogLimitBytes` | 1 MB | Size at which the main-process diagnostics log (app data `logs/diagnostics.log`) rolls over to `diagnostics.1.log` |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
 | `watcherIgnoreGlobs` | `.notes-sync.json`, `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |
 | `renameRetryCount` / `renameRetryBackoffMs` | 5 / 50 ms, doubling | Windows atomic-rename retry |

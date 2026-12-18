@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, protocol, session } from 'electron';
+import { app, BrowserWindow, dialog, Menu, protocol, screen, session } from 'electron';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import type { AppInfo, LeaveReason } from '../contracts/app';
@@ -22,7 +22,10 @@ import { SettingsStore } from './settings';
 import { chooseShell, createTerminalHost, ensureSpawnHelper, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
 import { workerChannel } from './text-index';
 import { createWebSandbox, guardWebFrames, WebAppGrantStore, type WebSandbox } from './web-sandbox';
+import { diagnosticsFile, logDiagnostic, setDiagnosticsFolder } from './diagnostics';
 import { createMainWindow } from './window';
+import { placeWindow, trackWindowPlacement } from './window-state';
+import { readJson } from './app-data';
 import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
 
 // Fails loudly on bad config before anything else runs.
@@ -33,6 +36,38 @@ registerPrivilegedSchemes();
 const isDev = process.env.NODE_ENV === 'development';
 const isSmokeTest = process.argv.includes('--smoke-test');
 const caseInsensitive = process.platform === 'win32' || process.platform === 'darwin';
+
+// One app process per profile, so two never contend over app data files
+// (workspaces.json, settings.json, history/): a second launch focuses this
+// window instead. The lock follows userData, so test profiles stay apart;
+// the smoke test runs beside an open app.
+const primaryInstance = isSmokeTest || app.requestSingleInstanceLock();
+if (!primaryInstance) app.exit(0);
+// Problems in the main process and its helpers go to app data logs/diagnostics.log.
+setDiagnosticsFolder(join(app.getPath('userData'), 'logs'));
+let toldAboutProblem = false;
+const mainProblem = (kind: string, error: unknown) => {
+  logDiagnostic(kind, error);
+  // Once a session: the app keeps running, as Electron's own handler would, but says so.
+  if (toldAboutProblem || !app.isReady() || isSmokeTest) return;
+  toldAboutProblem = true;
+  void dialog.showMessageBox({
+    type: 'warning',
+    message: 'Notes App hit an unexpected problem',
+    detail: `It is still running. If something stops working, save your work and restart Notes App.\n\nDetails: ${diagnosticsFile() ?? 'the console'}`,
+  });
+};
+process.on('uncaughtException', (error) => mainProblem('uncaughtException', error));
+process.on('unhandledRejection', (reason) => mainProblem('unhandledRejection', reason));
+app.on('child-process-gone', (_event, details) => logDiagnostic('child-process-gone', details));
+
+app.on('second-instance', () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+});
 
 /** `--bench-workspace <path>`: the bench runner opens this folder instead of the last workspace. */
 function benchWorkspaceArg(): string | null {
@@ -344,15 +379,19 @@ function flushBeforeClose(win: BrowserWindow): void {
   });
 }
 
-function openWindow(): void {
+async function openWindow(): Promise<void> {
   const defaultTheme = config.tokens.themes[config.tokens.defaultTheme];
+  const placementFile = join(app.getPath('userData'), 'window-state.json');
+  const placement = placeWindow(await readJson<unknown>(placementFile, null), screen.getAllDisplays().map((d) => d.workArea));
   const win = createMainWindow({
     isDev,
     backgroundColor: String(defaultTheme?.color?.bg ?? 'black'),
     onFormatAction: (action) => emit('app:formatAction', action),
     getLlmTasks: () => llm?.runnableTasks() ?? [],
     onLlmTask: (taskId) => emit('app:llmTask', taskId),
+    placement,
   });
+  trackWindowPlacement(win, placementFile);
   setIpcWindow(win);
   void nearby?.restore();
   const sandbox = webSandbox;
@@ -374,7 +413,11 @@ function openWindow(): void {
   win.webContents.on('did-start-navigation', (details) => {
     if (details.isMainFrame && !details.isSameDocument) disconnect();
   });
-  win.webContents.on('render-process-gone', disconnect);
+  win.webContents.on('render-process-gone', (_event, details) => {
+    disconnect();
+    logDiagnostic('render-process-gone', details);
+    if (details.reason !== 'clean-exit' && !win.isDestroyed()) void recoverRenderer(win);
+  });
   win.on('closed', () => {
     nearby?.close();
     disconnect();
@@ -388,6 +431,43 @@ function openWindow(): void {
       app.exit(1);
     });
   }
+}
+
+/**
+ * The window's page crashed. Reload once on its own, saying what was lost;
+ * crashing again within `rendererReloadWindowMs` asks to Reload or Quit
+ * instead, so a page that cannot start never loops. Buffers live only in the
+ * page, so unsaved edits are gone: never claim otherwise.
+ */
+let lastAutoReload = Number.NEGATIVE_INFINITY;
+async function recoverRenderer(win: BrowserWindow): Promise<void> {
+  const reload = () => {
+    lastAutoReload = Date.now();
+    win.webContents.once('did-finish-load', () => {
+      if (win.isDestroyed()) return;
+      void dialog.showMessageBox(win, {
+        type: 'warning',
+        message: 'The Notes App window stopped unexpectedly and was reloaded',
+        detail: 'Saved files are safe. Edits that were not saved yet were lost: with Auto-Save, at most the last moment of typing; with Manual Save, everything since you last saved. Earlier saved versions are in History.',
+      });
+    });
+    win.webContents.reload();
+  };
+  if (Date.now() - lastAutoReload > behavior('rendererReloadWindowMs')) return reload();
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'error',
+    buttons: ['Reload', 'Quit'],
+    defaultId: 0,
+    cancelId: 1,
+    message: 'The Notes App window stopped working again',
+    detail: 'Reload to try again, or quit. Saved files are safe; edits that were not saved yet were lost.',
+  });
+  if (win.isDestroyed()) return;
+  if (response === 0) return reload();
+  // The page cannot answer a flush request: close the workspace (the watcher must unsubscribe first) and quit.
+  await workspaceHost?.close().catch((error: unknown) => logDiagnostic('close-after-crash', error));
+  workspaceClosed = true;
+  app.quit();
 }
 
 /**
@@ -419,6 +499,7 @@ async function runSmokeChecks(win: BrowserWindow): Promise<void> {
 }
 
 void app.whenReady().then(async () => {
+  if (!primaryInstance) return;
   if (isDev && !app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), 'public', 'icon.png'));
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => callback(permitted(permission, details.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_wc, permission, origin, details) => permitted(permission, details.requestingUrl ?? origin));
@@ -430,10 +511,10 @@ void app.whenReady().then(async () => {
   registerAppHandlers();
   // The native context menu reads AI tasks synchronously: have them before the window can be right-clicked.
   await Promise.all([registerWorkspace(), llm?.getConfig().catch(() => {})]);
-  openWindow();
+  await openWindow();
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) openWindow();
+    if (BrowserWindow.getAllWindows().length === 0) void openWindow();
   });
 });
 
