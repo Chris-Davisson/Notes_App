@@ -43,6 +43,9 @@ const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
  * Inspects where inside `.article` a right-click landed so generated SVGs and
  * Markdown snippets insert into the exact section, paragraph, lead, or infobox.
  */
+/** A task the menu offers: selection tasks only with a selection. */
+const offered = (task: LlmTask, selection: string) => task.kind !== 'replace-selection' || Boolean(selection);
+
 function detectClickedPart(
   targetEl: HTMLElement,
   bodyEl: HTMLElement | null,
@@ -262,14 +265,14 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   };
 
   const onContextMenu = (e: MouseEvent) => {
-    // Without a model there is nothing to offer: keep the native menu (Copy).
-    if (!services.runLlmTask || tasksWithModel(llmConfig).length === 0) return;
+    const selection = window.getSelection()?.toString().trim() ?? '';
+    // Nothing to offer here (no model, or only selection tasks and no selection): keep the native menu (Copy).
+    if (!services.runLlmTask || !tasksWithModel(llmConfig).some((task) => offered(task, selection))) return;
     e.preventDefault();
     e.stopPropagation();
     const targetEl = e.target as HTMLElement;
     const leadSummary = [article.head.summary, article.lead].filter(Boolean).join('\n\n');
     const detected = detectClickedPart(targetEl, bodyRef.current, leadSummary, text);
-    const selection = window.getSelection()?.toString().trim() ?? '';
     setMenu({
       x: e.clientX,
       y: e.clientY,
@@ -307,7 +310,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
 
   const tasks = tasksWithModel(llmConfig);
   const primarySvgTask = tasks.find((t) => t.kind === 'svg-icon');
-  const visibleTasks = tasks.filter((t) => t.kind !== 'replace-selection' || Boolean(menu?.selection));
+  const visibleTasks = tasks.filter((t) => offered(t, menu?.selection ?? ''));
 
   return (
     <div
@@ -361,7 +364,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
           >
             <div className="article-menu__header">
               <span className="article-menu__target">{menu.label}</span>
-              <span className="article-menu__model">{llmConfig?.model || 'Not configured'}</span>
+              <span className="article-menu__model">{llmConfig?.model || 'Per-task models'}</span>
             </div>
 
             {menu.selection && (

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -107,6 +107,44 @@ describe('app settings', () => {
     const backups = (await readdir(dir)).filter((name) => name.startsWith('settings.json.corrupt-'));
     expect(backups).toHaveLength(1);
     expect(await readFile(join(dir, backups[0]!), 'utf8')).toBe('{ "theme": "light", ');
+  });
+
+  it('moves aside valid JSON that is not a settings object', async () => {
+    const file = join(dir, 'settings.json');
+    await writeFile(file, '[1, 2]');
+    expect((await new SettingsStore(file, join(dir, 'themes')).get()).interfacePreset).toBe('power');
+    const backups = (await readdir(dir)).filter((name) => name.startsWith('settings.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(join(dir, backups[0]!), 'utf8')).toBe('[1, 2]');
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('never writes over a settings file it could not read or move aside', async () => {
+    const file = join(dir, 'settings.json');
+    // Unreadable: kept aside on the first save, not overwritten.
+    await writeFile(file, '{"theme":"light"}');
+    await chmod(file, 0o000);
+    const unreadable = new SettingsStore(file, join(dir, 'themes'));
+    expect((await unreadable.get()).interfacePreset).toBe('power');
+    await unreadable.set({ treeLocked: true });
+    const backups = (await readdir(dir)).filter((name) => name.startsWith('settings.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    await chmod(join(dir, backups[0]!), 0o600);
+    expect(await readFile(join(dir, backups[0]!), 'utf8')).toBe('{"theme":"light"}');
+    expect(await new SettingsStore(file, join(dir, 'themes')).get()).toMatchObject({ treeLocked: true });
+
+    // Damaged in a folder that cannot change: changes last only this session.
+    const locked = join(dir, 'locked');
+    await mkdir(join(locked, 'themes'), { recursive: true });
+    const stuck = join(locked, 'settings.json');
+    await writeFile(stuck, '{ broken');
+    await chmod(locked, 0o555);
+    try {
+      const store = new SettingsStore(stuck, join(locked, 'themes'));
+      expect((await store.set({ treeLocked: true })).treeLocked).toBe(true);
+      expect(await readFile(stuck, 'utf8')).toBe('{ broken');
+    } finally {
+      await chmod(locked, 0o755);
+    }
   });
 
   it('remembers file icon themes and falls back for unknown themes', async () => {

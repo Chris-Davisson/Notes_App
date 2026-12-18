@@ -146,6 +146,7 @@ function formatFetchError(err: unknown, baseUrl: string, timedOut: boolean): str
  */
 export class LlmService {
   private cache: StoredLlmConfig | null = null;
+  private loading: Promise<StoredLlmConfig> | null = null;
   private writes = Promise.resolve();
   private readonly inflight = new Map<string, AbortController>();
   private readonly fetchImpl: typeof fetch;
@@ -155,11 +156,15 @@ export class LlmService {
   }
 
   private async load(): Promise<StoredLlmConfig> {
-    if (!this.cache) {
-      const raw = await readJson<unknown>(this.opts.configFile, {});
-      this.cache = cleanStored(raw);
-    }
-    return this.cache;
+    if (this.cache) return this.cache;
+    // One read for overlapping first calls (startup and the renderer's first getConfig).
+    this.loading ??= readJson<unknown>(this.opts.configFile, {}).then((raw) => {
+      this.cache ??= cleanStored(raw);
+      return this.cache;
+    }).finally(() => {
+      this.loading = null;
+    });
+    return this.loading;
   }
 
   /** Returns the current task list synchronously once loaded. */

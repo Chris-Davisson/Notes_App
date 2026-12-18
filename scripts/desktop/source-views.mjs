@@ -27,6 +27,8 @@ try {
   for (const name of ['Preview.html', 'Source.htm']) await writeFile(join(workspace, name), html);
   const note = '---\r\nstatus: draft\r\ntags: [one, two]\r\n---\r\nBody';
   await writeFile(join(workspace, 'Properties.md'), note);
+  // A packaged app (Windows CI) bypasses isolated.cjs: start it as an existing Power install too.
+  if (executablePath) await writeFile(join(profile, 'settings.json'), JSON.stringify({ interfacePreset: 'power' }));
   app = await electron.launch({
     executablePath,
     args: [executablePath ? '--user-data-dir=' + profile : 'scripts/desktop/isolated.cjs', '--bench-workspace', workspace],

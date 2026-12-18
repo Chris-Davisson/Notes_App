@@ -1285,40 +1285,41 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       { id: 'newBoard', title: 'New Canvas Board', run: () => void newBoard(parentDir) },
       { id: 'newKanban', title: 'New Kanban Board', run: () => void newKanban(parentDir) },
       { id: 'toggleNotebookMode', title: notebookMode ? 'Switch to Workspace Mode' : 'Switch to Notebook Mode', enabled: () => viewModes === 'both', run: toggleShellMode },
-      {
-        id: 'generateArchitectureCanvas',
-        title: 'Self-Edit: Generate Architecture .canvas Board',
-        run: () => {
-          const target = 'ARCHITECTURE.canvas' as WsPath;
-          void api.invoke('app:generateSelfCanvas', target).then(async (res) => {
-            if (res.ok) {
-              await tree.refresh();
-              tree.reveal(target);
-              openFile(target);
-            } else {
-              setNotice(`Could not generate ARCHITECTURE.canvas: ${'message' in res && res.message ? res.message : res.reason}`);
-            }
-          });
+      // Developer tools: not even registered (palette, Keyboard Shortcuts) without the app's own source.
+      ...(info.selfSourceAvailable ? [
+        {
+          id: 'generateArchitectureCanvas',
+          title: 'Self-Edit: Generate Architecture .canvas Board',
+          run: () => {
+            const target = 'ARCHITECTURE.canvas' as WsPath;
+            void api.invoke('app:generateSelfCanvas', target).then(async (res) => {
+              if (res.ok) {
+                await tree.refresh();
+                tree.reveal(target);
+                openFile(target);
+              } else {
+                setNotice(`Could not generate ARCHITECTURE.canvas: ${'message' in res && res.message ? res.message : res.reason}`);
+              }
+            });
+          },
         },
-      },
-      {
-        id: 'openSelfSource',
-        title: 'Self-Edit: Open Notes App Source Workspace',
-        enabled: () => Boolean(info.selfSourceAvailable),
-        run: () => void api.invoke('access:openSelfSource'),
-      },
-      {
-        id: 'selfRebuildAndReload',
-        title: 'Self-Edit: Rebuild App & Reload Window',
-        enabled: () => Boolean(info.selfSourceAvailable),
-        run: () => {
-          setNotice('Building Notes App from source…');
-          void api.invoke('app:selfBuild', 'build').then((res) => {
-            if (res.ok) void api.invoke('app:reloadRenderer');
-            else setNotice(`Self-build failed — open Settings for full compiler log.`);
-          });
+        {
+          id: 'openSelfSource',
+          title: 'Self-Edit: Open Notes App Source Workspace',
+          run: () => void api.invoke('access:openSelfSource'),
         },
-      },
+        {
+          id: 'selfRebuildAndReload',
+          title: 'Self-Edit: Rebuild App & Reload Window',
+          run: () => {
+            setNotice('Building Notes App from source…');
+            void api.invoke('app:selfBuild', 'build').then((res) => {
+              if (res.ok) void api.invoke('app:reloadRenderer');
+              else setNotice(`Self-build failed — open Settings for full compiler log.`);
+            });
+          },
+        },
+      ] satisfies Command[] : []),
       {
         id: 'openLlmSettings',
         title: 'AI: Configure Local LLM & Tasks',

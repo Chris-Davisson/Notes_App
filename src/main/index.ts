@@ -110,6 +110,7 @@ function registerAppHandlers(): void {
   const userData = app.getPath('userData');
   const settings = new SettingsStore(join(userData, 'settings.json'), join(userData, 'themes'), [
     join(userData, 'workspaces.json'), join(userData, 'workspace-state'), join(userData, 'history'),
+    join(userData, 'llm.json'), join(userData, 'nearby.json'), join(userData, 'web-apps.json'), join(userData, 'sync'),
   ]);
   handle('settings:get', () => settings.get());
   handle('settings:set', async (patch) => {
@@ -237,6 +238,7 @@ async function registerWorkspace(): Promise<void> {
     syncRoot: join(userData, 'sync'),
     agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
+    selfEditing: selfSourceRoot !== null,
     onFilesChanged: (changes, source, editorSave) => sandbox.filesChanged(pathsOf(changes), source, editorSave),
     onEditorSaveStarted: () => sandbox.editorSaveStarted(),
     onClosed: () => {
@@ -426,7 +428,8 @@ void app.whenReady().then(async () => {
 
   setMenu();
   registerAppHandlers();
-  await registerWorkspace();
+  // The native context menu reads AI tasks synchronously: have them before the window can be right-clicked.
+  await Promise.all([registerWorkspace(), llm?.getConfig().catch(() => {})]);
   openWindow();
 
   app.on('activate', () => {

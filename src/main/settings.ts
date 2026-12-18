@@ -6,7 +6,7 @@ import {
 } from '../contracts/theme-engine';
 import { cleanViews } from '../shared/file-kind/views';
 import { getConfig } from '../shared/config';
-import { readJsonFile, writeJsonAtomic } from './app-data';
+import { moveAside, readJsonFile, writeJsonAtomic } from './app-data';
 
 /**
  * `settings:*` (src/contracts/theme-engine.ts): app-wide settings and custom
@@ -33,6 +33,8 @@ export class SettingsStore {
   private writes = Promise.resolve();
   /** No settings file and no sign of earlier use when the app started. */
   private readonly freshInstall: boolean;
+  /** The settings file could be neither read nor moved aside: it must not be written over. */
+  private protectedOriginal = false;
 
   /** `priorUse`: app data files whose presence means the app was used before (a settings file may never have been written). */
   constructor(
@@ -58,14 +60,21 @@ export class SettingsStore {
   }
 
   private async load(): Promise<AppSettings> {
-    const read = await readJsonFile<unknown>(this.file);
-    if (read.state === 'corrupt') {
-      console.warn(`settings.json could not be read; using defaults${read.backup ? ` (the damaged file is kept at ${read.backup})` : ''}`);
+    let read = await readJsonFile<unknown>(this.file);
+    // Valid JSON that is not a settings object is as damaged as invalid JSON.
+    if (read.state === 'ok' && (typeof read.value !== 'object' || read.value === null || Array.isArray(read.value))) {
+      read = { state: 'corrupt', backup: await moveAside(this.file) };
     }
+    if (read.state === 'corrupt' || read.state === 'unreadable') {
+      const kept = read.state === 'corrupt' && read.backup ? ` (the damaged file is kept at ${read.backup})` : '';
+      console.warn(`settings.json could not be read; using defaults${kept}`);
+    }
+    // A file we could not read or move aside is still there: never write over it.
+    this.protectedOriginal = read.state === 'unreadable' || (read.state === 'corrupt' && !read.backup);
     // A damaged file is not a new install: it reads as an older file, so Power.
     const newInstall = read.state === 'missing' && this.freshInstall;
     const raw = read.state === 'ok' ? read.value : newInstall ? NEW_INSTALL : {};
-    const settings = this.clean(raw, await this.themeIds());
+    const settings = this.clean(raw, await this.themeIds().catch(() => new Set<string>()));
     // Write the starting preset down at once, so the next launch (by then with
     // a workspace opened) does not take an untouched new install for an older one.
     if (newInstall || (read.state === 'corrupt' && read.backup)) {
@@ -95,7 +104,12 @@ export class SettingsStore {
       },
       await this.themeIds(),
     );
-    await writeJsonAtomic(this.file, next);
+    if (this.protectedOriginal) {
+      // Try once more to move the unread file aside; until then changes last only this session.
+      if (await moveAside(this.file) || !existsSync(this.file)) this.protectedOriginal = false;
+      else console.warn('settings.json is unreadable and could not be moved aside; this change is not saved');
+    }
+    if (!this.protectedOriginal) await writeJsonAtomic(this.file, next);
     this.cache = next;
     return next;
   }

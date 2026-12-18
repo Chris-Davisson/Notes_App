@@ -11,7 +11,7 @@ interface Props {
   sessionId: string | null;
   file?: WsPath | null;
   buffers?: BufferStore;
-  /** Hidden by the interface preset: render nothing unless Nearby is on, so it is never on unseen. */
+  /** Hidden by the interface preset: no row unless Nearby is on, so it is never on unseen. */
   hideUnlessOn?: boolean;
 }
 
@@ -56,20 +56,21 @@ export function Nearby({ sessionId, file, buffers, hideUnlessOn = false }: Props
     } finally { setBusy(false); }
   }
 
-  if (hideUnlessOn && !status?.enabled) return null;
+  // Hidden by the preset: only the row hides, so turning Nearby off from the open dialog keeps the dialog.
   return <>
-    <button type="button" className={sessionId ? 'workspace-row' : 'app-shell__button'} data-testid="nearby" aria-label="Nearby"
+    {!(hideUnlessOn && !status?.enabled) && <button type="button" className={sessionId ? 'workspace-row' : 'app-shell__button'} data-testid="nearby" aria-label="Nearby"
       aria-haspopup="dialog"
       onMouseDown={e => e.preventDefault()}
       onClick={() => {
         const selection = window.getSelection()?.toString();
         if (selection && !busy) setText(selection);
+        if (!busy) setMessage('');
         dialog.current?.showModal();
         if (status?.enabled && !busy) void discover(true);
       }}>
       <Icon name="nearby" /><span>Nearby</span>
       {sessionId && <><span className="workspace-count" data-empty={!status?.devices.length}>{status?.enabled ? status.devices.length : ''}</span><Icon name="down" /></>}
-    </button>
+    </button>}
     {createPortal(<dialog className="task-prompt" ref={dialog} aria-labelledby="nearby-heading">
       <form onSubmit={e => e.preventDefault()}>
         <div className="settings__banner-head">

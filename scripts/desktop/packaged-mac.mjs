@@ -49,6 +49,12 @@ try {
   console.log('OK  Packaged first run starts Calm in Notebook without self-editing');
   // The rest drives the full interface.
   await page.evaluate(() => window.notesApi.invoke('settings:set', { interfacePreset: 'power', shellMode: 'workspace' }));
+  await page.keyboard.press('Meta+Shift+p');
+  await by('palette-commands').locator('input').fill('Self-Edit');
+  await delay(300);
+  assert.ok(!(await by('palette-commands').getByRole('option').allInnerTexts()).some((title) => title.includes('Self-Edit')));
+  await page.keyboard.press('Escape');
+  await by('palette-commands').waitFor({ state: 'hidden' });
   // Write after startup to prove the packaged watcher is alive.
   await writeFile(join(workspace, 'Watcher.md'), 'Created externally');
   await page.locator('.file-tree__row[data-path="Watcher.md"]').waitFor();

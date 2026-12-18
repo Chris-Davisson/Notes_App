@@ -89,6 +89,8 @@ export interface WorkspaceHostOptions {
   onClosed?(): void;
   /** The text index's worker thread (Phase 6 decision 1); without it, nothing is searchable. */
   textIndexChannel?(): TextIndexChannel;
+  /** Self-editing tools are offered (a development build with the app's source); `app:generateSelfCanvas` refuses without it. */
+  selfEditing?: boolean;
 }
 
 export function createWorkspaceHost(access: Access, caseInsensitive: boolean, hostOptions: WorkspaceHostOptions): WorkspaceHost {
@@ -371,6 +373,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   handle('fs:inspectSqlite', (path) => current().writePath.inspectSqlite(path));
   handle('fs:querySqlite', (path, sql, limit) => current().writePath.querySqlite(path, sql, limit || behavior('sqliteMaxRows')));
   handle('app:generateSelfCanvas', async (targetPath): Promise<MutationResult> => {
+    if (!hostOptions.selfEditing) return { ok: false, reason: 'denied', message: 'Self-editing is not available in this build' };
     const s = current();
     const root = access.root;
     if (!root) return { ok: false, reason: 'denied', message: 'No workspace is open' };

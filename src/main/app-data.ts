@@ -14,32 +14,42 @@ export async function readJson<T>(file: string, fallback: T): Promise<T> {
   }
 }
 
-export type JsonFile<T> = { state: 'missing' } | { state: 'ok'; value: T } | { state: 'corrupt'; backup: string | null };
+export type JsonFile<T> =
+  | { state: 'missing' }
+  | { state: 'ok'; value: T }
+  /** Did not parse; moved aside to `backup` (null when the move failed, so the file is still there). */
+  | { state: 'corrupt'; backup: string | null }
+  /** Exists but could not be read (permissions, a lock): still in place, contents unknown. */
+  | { state: 'unreadable' };
 
 /**
- * Reads a JSON file, telling a missing file from a damaged one. A file that
- * does not parse is renamed aside (`<name>.corrupt-<time>`) before anything
- * can write over it, so a bad edit or torn write never silently costs the
- * user what was in it. `backup` is null when the file could not be read or
- * moved.
+ * Reads a JSON file, telling a missing file from a damaged or unreadable one.
+ * A file that does not parse is moved aside (`moveAside`) before anything can
+ * write over it, so a bad edit or torn write never silently costs the user
+ * what was in it.
  */
 export async function readJsonFile<T>(file: string): Promise<JsonFile<T>> {
   let text: string;
   try {
     text = await readFile(file, 'utf8');
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { state: 'missing' } : { state: 'corrupt', backup: null };
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? { state: 'missing' } : { state: 'unreadable' };
   }
   try {
     return { state: 'ok', value: JSON.parse(text) as T };
   } catch {
-    const backup = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-    try {
-      await rename(file, backup);
-      return { state: 'corrupt', backup };
-    } catch {
-      return { state: 'corrupt', backup: null };
-    }
+    return { state: 'corrupt', backup: await moveAside(file) };
+  }
+}
+
+/** Renames `file` to `<file>.corrupt-<time>-<id>` beside it; the new path, or null if it could not be moved. */
+export async function moveAside(file: string): Promise<string | null> {
+  const backup = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}-${randomUUID().slice(0, 6)}`;
+  try {
+    await rename(file, backup);
+    return backup;
+  } catch {
+    return null;
   }
 }
 

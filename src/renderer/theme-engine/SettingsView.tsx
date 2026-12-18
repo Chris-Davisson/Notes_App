@@ -421,7 +421,7 @@ export function SettingsView({
         </label>
         <p className="settings__note">Workspace is the file tree, tabs and splits. Notebook is a quiet two-column binder with one page at a time.</p>
         <label className="settings__row">
-          <span>Interface</span>
+          <span>Preset</span>
           <select data-testid="settings-interface-preset" value={settings.interfacePreset ?? 'power'}
             onChange={(e) => void engine.set({ interfacePreset: e.target.value as InterfacePreset })}>
             <option value="calm">Calm</option>
@@ -435,11 +435,6 @@ export function SettingsView({
         <PartToggle settings={settings} engine={engine} part="showTokenCount" label="Token count (o200k_base, counted locally; other models count differently)" />
         <PartToggle settings={settings} engine={engine} part="showCursorPosition" label="Line and column (Ln, Col)" />
         <h3 className="settings__subheading">Pane header</h3>
-        <label className="settings__row">
-          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
-            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
-          <span>Markdown formatting toolbar</span>
-        </label>
         <PartToggle settings={settings} engine={engine} part="showContextButton" label="Context button (preview and copy a file as context)" />
         <PartToggle settings={settings} engine={engine} part="showMakeTask" label="Make task button" />
         <h3 className="settings__subheading">Sidebar</h3>
@@ -503,6 +498,11 @@ export function SettingsView({
             <option value="">Theme default</option>
             {[0, 1, 2, 3, 4, 5, 6].map((width) => <option key={width} value={width}>{width ? width + ' px' : 'None'}</option>)}
           </select>
+        </label>
+        <label className="settings__row">
+          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
+            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
+          <span>Markdown formatting toolbar</span>
         </label>
         <FontField label="Interface font" value={t.uiFont} onCommit={(uiFont) => void engine.set({ typography: { ...t, uiFont } })} />
         <FontField label="Monospace font" value={t.monoFont} onCommit={(monoFont) => void engine.set({ typography: { ...t, monoFont } })} />
