@@ -11,7 +11,7 @@ import type { AgentEvents, AgentInvoke, AgentSends } from './agent-support';
 import type { AppEvents, AppInvoke, AppSends } from './app';
 import type { AccessEvents, AccessInvoke } from './access';
 import type { ScannerEvents, ScannerInvoke } from './workspace-scanner';
-import type { WatcherEvents } from './watcher';
+import type { WatcherEvents, WatcherInvoke } from './watcher';
 import type { WritePathInvoke } from './write-path';
 import type { HistoryEvents, HistoryInvoke } from './history';
 import type { OperationEvents, OperationInvoke } from './operation-stack';
@@ -24,7 +24,7 @@ import type { ContextBundlerInvoke } from './context-bundler';
 import type { MediaProtocolInvoke } from './media-protocol';
 import type { LlmEvents, LlmInvoke } from './llm';
 
-export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke & LlmInvoke;
+export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WatcherInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke & LlmInvoke;
 export type EventMap = SyncEvents & AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents & LlmEvents;
 export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
@@ -95,6 +95,8 @@ export const INVOKE_CHANNELS = {
   'search:query': true,
   'search:snippets': true,
   'search:retry': true,
+  'watcher:state': true,
+  'watcher:retry': true,
   'bundle:build': true,
   'bundle:copy': true,
   'refs:incoming': true,
@@ -139,6 +141,7 @@ export const EVENT_CHANNELS = {
   'access:workspaceChanged': true,
   'scanner:progress': true,
   'watcher:externalChanges': true,
+  'watcher:state': true,
   'history:changed': true,
   'ops:changed': true,
   'search:ready': true,

@@ -21,6 +21,21 @@ export interface Watcher {
   expectSelfChange(change: ExpectedSelfChange): void;
 }
 
+/**
+ * Live updates for the open workspace: `starting` until the first subscription,
+ * `restarting` after an error (changes in between are caught up by a second
+ * listing), `failed` once restarts ran out: outside changes stop showing until
+ * `watcher:retry`.
+ */
+export type WatcherState = 'starting' | 'live' | 'restarting' | 'failed';
+
 export interface WatcherEvents {
   'watcher:externalChanges': [changes: FileChange[]];
+  'watcher:state': [state: WatcherState];
+}
+
+export interface WatcherInvoke {
+  'watcher:state': { args: []; result: WatcherState };
+  /** After `failed`: subscribe again, with a fresh allowance of automatic restarts. */
+  'watcher:retry': { args: []; result: void };
 }

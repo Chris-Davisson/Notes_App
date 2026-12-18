@@ -1,4 +1,5 @@
 import { Nearby } from './Nearby';
+import { LiveUpdatesNotice } from './LiveUpdatesNotice';
 import type { SyncDirection } from '../../contracts/sync';
 import { syncAction, syncSummary, transfers, useSyncStatus } from '../sync';
 import { createDropHandler } from './drops';
@@ -1517,6 +1518,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         </div>
       </aside>
       <main className="app-shell__main" onPointerDownCapture={() => setDrawerOpen(false)} onFocusCapture={() => setDrawerOpen(false)}>
+        <LiveUpdatesNotice key={workspace.sessionId} sessionId={workspace.sessionId} />
         {exit.error && (
           <div className="recovery-notice is-error" role="alert">
             <span>{exit.error}</span>

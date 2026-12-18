@@ -103,6 +103,9 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `rendererReloadWindowMs` | 30 s | After the window's page crashes and reloads on its own, a second crash within this time asks to Reload or Quit instead |
 | `indexRestartLimit` | 3 | Automatic restarts of a failed search worker before search shows as unavailable with a Retry button |
 | `indexRestartBackoffMs` | 1 s | Wait before restarting a failed search worker, doubling with each restart |
+| `watcherRestartLimit` | 3 | Automatic resubscribes after the file watcher reports an error, before live updates show as stopped with a Retry button |
+| `watcherRestartBackoffMs` | 1 s | Wait before resubscribing the file watcher after an error, doubling with each restart |
+| `watcherStableResetMs` | 1 min | A file watcher subscription that stays live this long earns back all its automatic restarts |
 | `diagnosticsLogLimitBytes` | 1 MB | Size at which the main-process diagnostics log (app data `logs/diagnostics.log`) rolls over to `diagnostics.1.log` |
 | `textSizeLimitBytes` | 2 MB | Larger files open in Code/Raw read-only and are not versioned or indexed |
 | `watcherIgnoreGlobs` | `.notes-sync.json`, `.git`, `node_modules`, `dist`, `dist-*`, `build`, `out`, `target`, `.next`, `__pycache__`, `.venv` | Paths the watcher and scanner skip |

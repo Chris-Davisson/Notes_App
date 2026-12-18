@@ -26,9 +26,10 @@ import { createTextIndex, type TextIndex, type TextIndexChannel } from './text-i
 import { buildBundle } from './context-bundler';
 import { boardNeighbours } from './reference-index/boards';
 import { synthesizeArchitectureCanvas } from './self-host';
-import { createSelfChanges, createWatcher, type WatcherHandle } from './watcher';
+import { createSelfChanges, createWatcher, type SupervisedWatcher, superviseWatcher } from './watcher';
 import { Scanner } from './workspace-scanner';
 import { createWritePath, type WritePath } from './write-path';
+import { logDiagnostic } from './diagnostics';
 
 /**
  * Composition for one open workspace: access grants the root, then the watcher,
@@ -38,8 +39,8 @@ import { createWritePath, type WritePath } from './write-path';
 interface Session {
   sync: ReturnType<typeof createSync> | null;
   agents: ReturnType<typeof createAgentSupport> | null;
-  /** Resolves once the watcher has subscribed; subscribing can take seconds on a large workspace. */
-  watcher: Promise<WatcherHandle | null>;
+  /** Subscribes after the first listing (that can take seconds on a large workspace) and resubscribes after errors. */
+  watcher: SupervisedWatcher;
   scanner: Scanner;
   writePath: WritePath;
   history: History;
@@ -104,7 +105,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     if (!s) return;
     await s.sync?.close();
     await s.agents?.close().catch((error) => console.error('Agent cleanup failed', error));
-    await (await s.watcher)?.close();
+    await s.watcher.close();
     s.refs.close();
     await s.text?.close();
     await s.ops.close();
@@ -231,39 +232,44 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     // is a full walk, so it is part of the background pass, after the first paint.
     let reconciled: () => void = () => {};
     const reconcileDone = new Promise<void>((resolve) => (reconciled = resolve));
-    const watcher = scanner.listed.then(() => createWatcher({ root, caseInsensitive, ignoreGlobs, selfChanges })).then(
-      async (handle) => {
-        if (session?.scanner !== scanner) {
-          reconciled();
-          await handle.close();
-          return null;
+    /** A second listing: what changed while the watcher was not live (subscribing, or restarting after an error). */
+    const catchUp = () => (session?.scanner === scanner ? scanner.reconcile() : Promise.resolve([])).then((changes) => {
+      if (session?.scanner !== scanner) return;
+      const missed = changes.filter((c) => !selfChanges.isSelf(c));
+      if (!missed.length) return;
+      emit('watcher:externalChanges', missed);
+      void history.recordExternal(missed);
+      refs.applyChanges(missed, 'external');
+      text?.applyChanges(missed);
+      hostOptions.onFilesChanged?.(missed, 'external');
+    });
+    const watcher = superviseWatcher({
+      after: scanner.listed,
+      start: (onError) => createWatcher({ root, caseInsensitive, ignoreGlobs, selfChanges, onError }),
+      onLive: (handle, restarted) => {
+        if (session?.scanner !== scanner) return;
+        handle.onExternalChanges(external);
+        if (restarted) {
+          void catchUp().catch((error: unknown) => logDiagnostic('reconcile-failed', error));
+          return;
         }
         performance.mark('watcher:live');
-        handle.onExternalChanges(external);
         void background
-          .then(() => (session?.scanner === scanner ? scanner.reconcile() : []))
-          .then((changes) => {
-            if (session?.scanner !== scanner) return;
-            const missed = changes.filter((c) => !selfChanges.isSelf(c));
-            performance.mark('workspace:reconciled');
-            if (missed.length) {
-              emit('watcher:externalChanges', missed);
-              void history.recordExternal(missed);
-              refs.applyChanges(missed, 'external');
-              text?.applyChanges(missed);
-              hostOptions.onFilesChanged?.(missed, 'external');
-            }
-          })
-          .catch((error: unknown) => console.error('reconcile failed', error))
+          .then(catchUp)
+          .then(() => performance.mark('workspace:reconciled'))
+          .catch((error: unknown) => logDiagnostic('reconcile-failed', error))
           .finally(reconciled);
-        return handle;
       },
-      (error: unknown) => {
-        console.error('watcher failed to start', error);
-        reconciled();
-        return null;
+      onState: (state) => {
+        // Idle (the idleCpu probe) does not wait for a watcher that is not live.
+        if (state !== 'live') reconciled();
+        if (session?.scanner === scanner) emit('watcher:state', state);
       },
-    );
+      onError: (error) => logDiagnostic('watcher-failed', error),
+      restartLimit: behavior('watcherRestartLimit'),
+      restartBackoffMs: behavior('watcherRestartBackoffMs'),
+      stableResetMs: behavior('watcherStableResetMs'),
+    });
     const agents = hostOptions.agents ? createAgentSupport({
       ...hostOptions.agents, root, info, scanner, writePath, text,
       refs, ops,
@@ -490,6 +496,8 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
   });
   handle('search:snippets', (query, paths) => current().text?.snippets(query, paths) ?? Promise.resolve({}));
   handle('search:retry', () => current().text?.retry());
+  handle('watcher:state', () => session?.watcher.state() ?? 'starting');
+  handle('watcher:retry', () => current().watcher.retry());
   handle('bundle:build', async (request, sessionId) => {
     const s = current(sessionId);
     s.startBackground();

@@ -2,7 +2,7 @@ import type * as parcel from '@parcel/watcher';
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import type { WsPath } from '../../contracts/paths';
-import type { ExpectedSelfChange, FileChange, Watcher } from '../../contracts/watcher';
+import type { ExpectedSelfChange, FileChange, Watcher, WatcherState } from '../../contracts/watcher';
 import { createIgnoreMatcher, isWriteTemp, toWatcherGlobs } from '../../shared/ignore';
 import { wsPathFromAbsolute, wsPathKey } from '../../shared/workspace-path';
 import { statOrNull, toFileStat } from '../fs-stat';
@@ -47,6 +47,8 @@ export interface WatcherOptions {
   caseInsensitive: boolean;
   ignoreGlobs: readonly string[];
   subscribe?: typeof parcel.subscribe;
+  /** The native watcher reported trouble (dropped events, a lost root): changes may have been missed. */
+  onError?(error: unknown): void;
 }
 
 /**
@@ -119,7 +121,8 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
   const subscription = await (options.subscribe ?? loadParcelSubscribe())(
     root,
     (error, events) => {
-      if (!error) handle(events);
+      if (error) options.onError?.(error);
+      else handle(events);
     },
     { ignore: toWatcherGlobs(options.ignoreGlobs), backend: nativeBackend() },
   );
@@ -134,6 +137,108 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
       listeners.clear();
       await subscription.unsubscribe();
       await chain;
+    },
+  };
+}
+
+export interface SupervisorOptions {
+  /** Waits for this before the first subscription (the first listing). */
+  after: Promise<unknown>;
+  /** One subscription; later trouble arrives through `onError`. */
+  start(onError: (error: unknown) => void): Promise<WatcherHandle>;
+  /** A subscription went live. `restarted`: one failed before it, so changes in between may be missing. */
+  onLive(handle: WatcherHandle, restarted: boolean): void;
+  onState(state: WatcherState): void;
+  onError(error: unknown): void;
+  /** Automatic resubscribes before `failed`; each waits `restartBackoffMs`, doubling. */
+  restartLimit: number;
+  restartBackoffMs: number;
+  /** A subscription that stays live this long earns back the whole allowance. */
+  stableResetMs: number;
+  now?(): number;
+}
+
+export type SupervisedWatcher = ReturnType<typeof superviseWatcher>;
+
+/**
+ * Keeps one subscription alive: an error closes it and subscribes again after a
+ * backoff, a bounded number of times, then waits for retry(). No polling: only
+ * the native watcher's own errors start a restart.
+ */
+export function superviseWatcher(options: SupervisorOptions) {
+  const now = options.now ?? Date.now;
+  let state: WatcherState = 'starting';
+  let handle: WatcherHandle | null = null;
+  let failures = 0;
+  let liveSince = 0;
+  let generation = 0;
+  let closed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const setState = (next: WatcherState) => {
+    if (next === state) return;
+    state = next;
+    options.onState(next);
+  };
+
+  const connect = async (restarted: boolean) => {
+    const mine = ++generation;
+    let next: WatcherHandle;
+    try {
+      next = await options.start((error) => {
+        if (mine === generation) fail(error);
+      });
+    } catch (error) {
+      if (mine === generation) fail(error);
+      return;
+    }
+    if (closed || mine !== generation) {
+      await next.close().catch(() => {});
+      return;
+    }
+    handle = next;
+    liveSince = now();
+    setState('live');
+    options.onLive(next, restarted);
+  };
+
+  const fail = (error: unknown) => {
+    if (closed) return;
+    options.onError(error);
+    generation++; // Later reports from the old subscription are ignored.
+    const old = handle;
+    handle = null;
+    void old?.close().catch(() => {});
+    if (liveSince && now() - liveSince >= options.stableResetMs) failures = 0;
+    liveSince = 0;
+    if (failures >= options.restartLimit) {
+      setState('failed');
+      return;
+    }
+    failures++;
+    setState('restarting');
+    timer = setTimeout(() => void connect(true), options.restartBackoffMs * 2 ** (failures - 1));
+  };
+
+  void options.after.then(() => {
+    if (!closed) return connect(false);
+  }).catch(fail);
+
+  return {
+    state: (): WatcherState => state,
+    retry(): void {
+      if (closed || state !== 'failed') return;
+      failures = 0;
+      setState('restarting');
+      void connect(true);
+    },
+    async close(): Promise<void> {
+      closed = true;
+      clearTimeout(timer);
+      generation++;
+      const last = handle;
+      handle = null;
+      await last?.close();
     },
   };
 }
