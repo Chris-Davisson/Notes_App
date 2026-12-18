@@ -102,6 +102,8 @@ describe('watcher supervisor', () => {
     const onError = vi.fn();
     const handle = await createWatcher({ root: '/x', caseInsensitive: false, ignoreGlobs: [], subscribe: subscribe as never, onError });
     callback(new Error('Events were dropped'), []);
+    expect(onError).not.toHaveBeenCalled();
+    await Promise.resolve();
     expect(onError).toHaveBeenCalledWith(new Error('Events were dropped'));
     await handle.close();
   });

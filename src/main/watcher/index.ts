@@ -121,7 +121,8 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
   const subscription = await (options.subscribe ?? loadParcelSubscribe())(
     root,
     (error, events) => {
-      if (error) options.onError?.(error);
+      // After the native callback returns: the supervisor unsubscribes in response.
+      if (error) queueMicrotask(() => options.onError?.(error));
       else handle(events);
     },
     { ignore: toWatcherGlobs(options.ignoreGlobs), backend: nativeBackend() },
