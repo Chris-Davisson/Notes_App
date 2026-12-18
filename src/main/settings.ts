@@ -6,7 +6,7 @@ import {
 } from '../contracts/theme-engine';
 import { cleanViews } from '../shared/file-kind/views';
 import { getConfig } from '../shared/config';
-import { moveAside, readJsonFile, writeJsonAtomic } from './app-data';
+import { moveAside, readJsonFile, reportDamaged, writeJsonAtomic } from './app-data';
 
 /**
  * `settings:*` (src/contracts/theme-engine.ts): app-wide settings and custom
@@ -66,8 +66,7 @@ export class SettingsStore {
       read = { state: 'corrupt', backup: await moveAside(this.file) };
     }
     if (read.state === 'corrupt' || read.state === 'unreadable') {
-      const kept = read.state === 'corrupt' && read.backup ? ` (the damaged file is kept at ${read.backup})` : '';
-      console.warn(`settings.json could not be read; using defaults${kept}`);
+      reportDamaged({ file: this.file, backup: read.state === 'corrupt' ? read.backup : null });
     }
     // A file we could not read or move aside is still there: never write over it.
     this.protectedOriginal = read.state === 'unreadable' || (read.state === 'corrupt' && !read.backup);

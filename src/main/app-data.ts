@@ -1,17 +1,42 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { logDiagnostic } from './diagnostics';
 
 /**
  * Small JSON files in the app data folder (never in the workspace). Writes are
  * atomic: temp file, then rename. Not a block: process glue for main-process state.
  */
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
-  try {
-    return JSON.parse(await readFile(file, 'utf8')) as T;
-  } catch {
-    return fallback;
-  }
+  const read = await readJsonFile<T>(file);
+  if (read.state === 'ok') return read.value;
+  if (read.state === 'missing') return fallback;
+  // Damaged or unreadable: keep it aside so the next write cannot destroy it, and say so.
+  reportDamaged({ file, backup: read.state === 'corrupt' ? read.backup : await moveAside(file) });
+  return fallback;
+}
+
+/** An app data file that could not be read: `backup` is where it was moved, or null if it is still in place. */
+export interface DamagedFile {
+  file: string;
+  backup: string | null;
+}
+
+const damaged: DamagedFile[] = [];
+const damagedListeners = new Set<(entry: DamagedFile) => void>();
+
+/** Logs a damaged app data file and tells whoever shows notices (the app window). */
+export function reportDamaged(entry: DamagedFile): void {
+  damaged.push(entry);
+  logDiagnostic('damaged-app-data', entry);
+  for (const listener of damagedListeners) listener(entry);
+}
+
+/** Every damaged file so far, then each new one. */
+export function onDamaged(listener: (entry: DamagedFile) => void): () => void {
+  for (const entry of damaged) listener(entry);
+  damagedListeners.add(listener);
+  return () => damagedListeners.delete(listener);
 }
 
 export type JsonFile<T> =

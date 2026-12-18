@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, Menu, protocol, screen, session } from 'electron';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AppInfo, LeaveReason } from '../contracts/app';
 import { MEDIA_SCHEME } from '../contracts/media-protocol';
 import type { WsPath } from '../contracts/paths';
@@ -25,7 +25,7 @@ import { createWebSandbox, guardWebFrames, WebAppGrantStore, type WebSandbox } f
 import { diagnosticsFile, logDiagnostic, setDiagnosticsFolder } from './diagnostics';
 import { createMainWindow } from './window';
 import { placeWindow, trackWindowPlacement } from './window-state';
-import { readJson } from './app-data';
+import { type DamagedFile, onDamaged, readJson } from './app-data';
 import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
 
 // Fails loudly on bad config before anything else runs.
@@ -57,6 +57,30 @@ const mainProblem = (kind: string, error: unknown) => {
     detail: `It is still running. If something stops working, save your work and restart Notes App.\n\nDetails: ${diagnosticsFile() ?? 'the console'}`,
   });
 };
+// App data files that could not be read, shown once the window has loaded (several at once in one notice).
+let damagedPending: DamagedFile[] = [];
+let windowLoaded = false;
+const showDamaged = () => {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (!windowLoaded || !win || win.isDestroyed() || damagedPending.length === 0 || isSmokeTest) return;
+  const list = damagedPending;
+  damagedPending = [];
+  void dialog.showMessageBox(win, {
+    type: 'warning',
+    message: list.length === 1 ? `Notes App could not read ${basename(list[0]!.file)}` : 'Notes App could not read some of its data files',
+    detail: [
+      ...list.map((entry) => entry.backup
+        ? `${basename(entry.file)}: started fresh; the damaged file was kept as ${basename(entry.backup)}.`
+        : `${basename(entry.file)}: could not be read or moved aside, so defaults are in use.`),
+      '',
+      `Folder: ${dirname(list[0]!.file)}`,
+    ].join('\n'),
+  });
+};
+onDamaged((entry) => {
+  damagedPending.push(entry);
+  showDamaged();
+});
 process.on('uncaughtException', (error) => mainProblem('uncaughtException', error));
 process.on('unhandledRejection', (reason) => mainProblem('unhandledRejection', reason));
 app.on('child-process-gone', (_event, details) => logDiagnostic('child-process-gone', details));
@@ -392,6 +416,10 @@ async function openWindow(): Promise<void> {
     placement,
   });
   trackWindowPlacement(win, placementFile);
+  win.webContents.once('did-finish-load', () => {
+    windowLoaded = true;
+    showDamaged();
+  });
   setIpcWindow(win);
   void nearby?.restore();
   const sandbox = webSandbox;
