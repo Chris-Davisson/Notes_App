@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Terminal tabs: manages per-tab shell sessions and renders them with `xterm.js` (`docs/VISION.md` §4 process rule 7).
+Displays terminal tabs with `xterm.js` and manages the connection from each tab to its main-process shell session.
 
 ## Contract
 

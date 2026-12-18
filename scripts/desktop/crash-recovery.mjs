@@ -24,7 +24,7 @@ try {
     app.sheets = [];
     app.answers = [];
     dialog.showMessageBox = async (_, options) => {
-      app.sheets.push({ message: options.message, buttons: options.buttons ?? [] });
+      app.sheets.push({ message: options.message, detail: options.detail, buttons: options.buttons ?? [] });
       return { response: app.answers.shift() ?? 0 };
     };
   });
@@ -49,13 +49,17 @@ try {
   await crash([]);
   const [notice] = await sheets(1);
   assert.match(notice.message, /stopped unexpectedly and was reloaded/);
+  assert.match(notice.detail, /since the last successful save/);
+  assert.match(notice.detail, /Auto-Save waits for a pause in typing/);
+  assert.match(notice.detail, /History/);
   assert.deepEqual(notice.buttons, []);
   assert.equal(await pageWorks(), true);
-  console.log('OK  A crashed window reloads once on its own and says unsaved edits were lost');
+  console.log('OK  A crashed window reloads once and explains when Auto-Save writes and what may have been lost');
 
   await crash([0]);
   const [, ask, again] = await sheets(3);
   assert.deepEqual(ask.buttons, ['Reload', 'Quit']);
+  assert.match(ask.detail, /since the last successful save/);
   assert.match(again.message, /was reloaded/);
   assert.equal(await pageWorks(), true);
   const exited = once(app.process(), 'exit', { signal: AbortSignal.timeout(20000) });

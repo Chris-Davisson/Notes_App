@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`workspace-web://` pages: capability tokens, folder and inline scopes, `WEB_PAGE_CSP` / `WEB_INLINE_CSP`, unsaved-text overlays, hot-reload change detection, and navigation/hotkey rules for page, PDF, and YouTube frames (`docs/VISION.md` Clarification 2).
+Serves local HTML through `workspace-web://`. Main scopes assets, validates page permissions and handles reloads, frame navigation and keyboard events.
 
 ## Contract
 

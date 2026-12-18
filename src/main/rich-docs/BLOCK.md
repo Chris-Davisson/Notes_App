@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Word (`.docx`) and RTF documents read and written as Markdown by `write-path`, so buffers, the Rich editor, Markdown view, Auto-Save, Manual Save, conflict handling, and History all work on these files unchanged.
+Converts Word and RTF documents to Markdown for the editor buffer and History. Saving converts the edited representation back to the original file format.
 
 ## Contract
 

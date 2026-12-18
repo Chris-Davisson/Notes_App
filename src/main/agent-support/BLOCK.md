@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Provide opt-in workspace instructions and a local MCP connection for one open workspace. Plain-file editing stays independent.
+Creates the workspace guide and serves a local MCP connection for the active workspace session. The guide and MCP sharing can be used independently.
 
 ## Contract
 
@@ -17,7 +17,7 @@ Provide opt-in workspace instructions and a local MCP connection for one open wo
 - Clients see `notes_discover`, `notes_read` and `notes_write`. Discovery serves a compact catalog, a workflow by topic or one action schema with its current availability. Reads and writes use distinct tools for client approvals. The main process enforces this distinction.
 - Read access includes the active path, paginated document lists, saved text and search, link inspection, draft composition, wiki index previews and wiki article previews (`preview_article`). Oversized files return a bounded preview under `textSizeLimitBytes` policy. Outlines use the lazy Markdown parser for heading ranges and the JSON Canvas parser for cards and edges. Chunked reads carry a revision. Wiki items and draft sources must address listed files.
 - The creation grant adds only `create_page`. Edit access also allows new notes, wiki indexes, wiki articles (`create_article`, written by `articleMarkdown` in `src/shared/article`: `layout: article`, header properties, one property per info box fact, lead, sections, See also and Sources with checked relative links and an optional existing image) and canvases, literal replacements and appends, batched Page and Canvas edits and linked Kanban tasks. [Document helpers](documents.ts) preserve unknown spatial fields and check IDs and task anchors.
-- New files use exclusive creation. Existing files require the saved revision, and writes guard both hash and modification time. Before writing, check the session grant and ask the renderer for a clean-editor flag. Fail closed on timeout. Unsaved text never crosses this interface. History and indexes observe saves through `write-path`. Linked tasks go through `operation-stack` for undo. The shell refreshes affected editors and the tree.
+- New files use exclusive creation. Existing files require the saved revision, and writes guard both hash and modification time. Main checks the session grant and asks the renderer for a clean-editor flag. A timeout blocks the write. Unsaved text never crosses this interface. History and indexes observe saves through `write-path`. Linked tasks go through `operation-stack` for undo. The shell refreshes affected editors and the tree.
 - Disabling sharing closes local connections and removes the connection file. Switching workspace, closing the window, reloading, renderer loss or quitting also disconnects clients. An already submitted disk operation can finish in its original workspace.
 
 ## Dependencies

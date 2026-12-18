@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Live Web View pane and board HTML cards: renders a workspace `.html` page inside an offline sandboxed `workspace-web://` iframe and reloads it when its files or unsaved buffers change (`docs/VISION.md` Clarification 2).
+Displays workspace HTML in sandboxed frames in panes and board cards. The pane exposes page permissions. Both respond to file and buffer changes.
 
 ## Contract
 

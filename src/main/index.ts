@@ -66,15 +66,16 @@ const showDamaged = () => {
   if (!windowLoaded || !win || win.isDestroyed() || damagedPending.length === 0 || isSmokeTest) return;
   const list = damagedPending;
   damagedPending = [];
+  const folders = [...new Set(list.map((entry) => dirname(entry.file)))];
   void dialog.showMessageBox(win, {
     type: 'warning',
     message: list.length === 1 ? `Notes App could not read ${basename(list[0]!.file)}` : 'Notes App could not read some of its data files',
     detail: [
       ...list.map((entry) => entry.backup
-        ? `${basename(entry.file)}: started fresh; the damaged file was kept as ${basename(entry.backup)}.`
+        ? `${basename(entry.file)}: the original file was kept as ${basename(entry.backup)}.`
         : `${basename(entry.file)}: could not be read or moved aside, so defaults are in use.`),
       '',
-      `Folder: ${dirname(list[0]!.file)}`,
+      folders.length === 1 ? `Folder: ${folders[0]}` : `Folders:\n${folders.join('\n')}`,
     ].join('\n'),
   });
 };
@@ -449,6 +450,8 @@ async function openWindow(): Promise<void> {
     if (details.reason !== 'clean-exit' && !win.isDestroyed()) void recoverRenderer(win);
   });
   win.on('closed', () => {
+    windowLoaded = false;
+    pendingCrashNotice = null;
     nearby?.close();
     disconnect();
     setIpcWindow(null);
@@ -470,34 +473,46 @@ async function openWindow(): Promise<void> {
  * page, so unsaved edits are gone: never claim otherwise.
  */
 let lastAutoReload = Number.NEGATIVE_INFINITY;
+let recoveringRenderer = false;
+let pendingCrashNotice: (() => void) | null = null;
 async function recoverRenderer(win: BrowserWindow): Promise<void> {
+  if (recoveringRenderer) return;
   const reload = () => {
     lastAutoReload = Date.now();
-    win.webContents.once('did-finish-load', () => {
+    if (pendingCrashNotice) win.webContents.off('did-finish-load', pendingCrashNotice);
+    const showNotice = () => {
+      pendingCrashNotice = null;
       if (win.isDestroyed()) return;
       void dialog.showMessageBox(win, {
         type: 'warning',
         message: 'The Notes App window stopped unexpectedly and was reloaded',
-        detail: 'Saved files are safe. Edits that were not saved yet were lost: with Auto-Save, at most the last moment of typing; with Manual Save, everything since you last saved. Earlier saved versions are in History.',
+        detail: 'Edits since the last successful save may have been lost. Auto-Save waits for a pause in typing. Check the file and its History for saved versions.',
       });
-    });
+    };
+    pendingCrashNotice = showNotice;
+    win.webContents.once('did-finish-load', showNotice);
     win.webContents.reload();
   };
   if (Date.now() - lastAutoReload > behavior('rendererReloadWindowMs')) return reload();
-  const { response } = await dialog.showMessageBox(win, {
-    type: 'error',
-    buttons: ['Reload', 'Quit'],
-    defaultId: 0,
-    cancelId: 1,
-    message: 'The Notes App window stopped working again',
-    detail: 'Reload to try again, or quit. Saved files are safe; edits that were not saved yet were lost.',
-  });
-  if (win.isDestroyed()) return;
-  if (response === 0) return reload();
-  // The page cannot answer a flush request: close the workspace (the watcher must unsubscribe first) and quit.
-  await workspaceHost?.close().catch((error: unknown) => logDiagnostic('close-after-crash', error));
-  workspaceClosed = true;
-  app.quit();
+  recoveringRenderer = true;
+  try {
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'error',
+      buttons: ['Reload', 'Quit'],
+      defaultId: 0,
+      cancelId: 1,
+      message: 'The Notes App window stopped working again',
+      detail: 'Reload to try again, or quit. Edits since the last successful save may have been lost.',
+    });
+    if (win.isDestroyed()) return;
+    if (response === 0) return reload();
+    // The page cannot answer a flush request: close the workspace (the watcher must unsubscribe first) and quit.
+    await workspaceHost?.close().catch((error: unknown) => logDiagnostic('close-after-crash', error));
+    workspaceClosed = true;
+    app.quit();
+  } finally {
+    recoveringRenderer = false;
+  }
 }
 
 /**

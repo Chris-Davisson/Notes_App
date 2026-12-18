@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Monaco editor bound to one buffer. Sole view for `.txt` and code files; raw `Text` view on `.md` notes; raw `Code` view on `.html`, `.canvas`, `.page`, `.kanban`, and text-backed Data/Media files; also mounted for entered code cards on boards.
+Uses Monaco for plain text, code, raw source views and entered board code cards. Supported source tabs also have a CodeMirror fallback.
 
 ## Contract
 
@@ -18,7 +18,7 @@ buffer-store
 
 `openNote`, `enterCardMonaco` — values in `config/budgets.json`.
 
-## Notes
+## Behavior
 
 - Source tabs can fall back to CodeMirror when the primary editor fails to load. Both use the shared buffer and the offline formatter worker.
 - Opening clean compact web source or JSON shows an undoable formatting preview. Opening alone leaves disk unchanged. Editing or using Format Document (Shift+Alt+F) commits the formatted text to the buffer. A pending formatter is canceled on edits, reloads, line reveals and unmount. JSON formatting preserves duplicate keys and numeric literals.

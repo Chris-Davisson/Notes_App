@@ -1,19 +1,26 @@
-# Future features
+# Integration status
 
-- [ ] **Siri AI and Shortcuts on macOS** — Let users create, find, rename, move and append text to Markdown notes by voice. For example, “Add milk to my grocery list.”
-  - Use a Swift App Intents extension with [Apple’s Notes schemas](https://developer.apple.com/documentation/appintents/app-schema-domain-notes). Route edits through Electron’s existing write path to preserve history and handle unsaved changes.
-  - Make Spotlight indexing of note content opt-in.
-  - Explore Notebook Pages, Kanban tasks and Canvas actions as follow-ups.
+## Workspace tools
 
-## AI agent support
+| Integration | Current behavior |
+| --- | --- |
+| Workspace guide | Settings → General → AI agents creates `AGENTS.md` or copies the guide to the clipboard. Existing files are preserved. |
+| Local MCP | A client connects to the open workspace through a Node helper. Access starts read-only. Additional permissions cover creating Pages or editing documents and linked tasks. |
+| Direct file access | External editors and agents with filesystem access can edit workspace files independently of MCP. |
+| Siri, Shortcuts and Spotlight | The app includes no App Intents extension, voice actions or Spotlight content indexer. |
+| Agent skill | The app provides the guide and MCP configuration. It does not install a client skill. |
 
-- [x] Offer a workspace guide in Settings. Identify Notes App, describe how to discover files and create a Page, and preserve existing agent instructions.
-- [x] Offer a local, opt-in MCP connection to the running workspace. Keep access to saved documents separate from unsaved editor content and require explicit permission for creation.
-- [x] Keep the initial MCP tool list small. Discover workflows and schemas on demand, outline documents, preview notes, wiki indexes and wiki articles, edit saved notes and boards, and add linked tasks. See the [client examples](README.md#how-discovery-works).
-- [ ] Follow up with an installable skill and shared actions for Shortcuts and agents. Keep direct file access usable independently.
+The [client examples](README.md#how-discovery-works) show the discovery, read and write calls. [Agent support](src/main/agent-support/BLOCK.md) lists session permissions and write checks.
 
-## Tried and dropped: Rust
+## Rust term-counting benchmark
 
-Several pieces were rewritten in Rust and tested against the TypeScript versions. Results matched, but the small gains in some tests did not justify switching. In the [search term-counting benchmark](scripts/bench/term-counts.ts), the original macOS arm64 run measured median times of 0.013 ms in TypeScript and 0.095 ms in a persistent Rust worker for one note. For a generated 5 MB workspace, the medians were 52 ms and 56 ms respectively. Rust counted the batch faster, but transferring the results and rebuilding JavaScript maps cost more than it saved.
+The [Rust implementation](native/term-counts) runs separately from the app. The [search worker](src/main/text-index/BLOCK.md) uses TypeScript. Building and running Notes App requires no Rust toolchain.
 
-Don't try again unless a real workspace is measurably slow end to end and profiling shows the time goes to computation rather than disk, IPC or rendering. The [pilot](native/term-counts) stays for reference. Run `npm run test:rust` with Cargo or `npm run bench:rust` with an existing release binary. The app build needs no Rust toolchain.
+`npm run test:rust` runs the Cargo tests, builds the release executable and runs the [comparison](scripts/bench/term-counts.ts). `npm run bench:rust` uses an existing executable. The comparison checks term counts and times one-shot and persistent workers.
+
+| Input | TypeScript median | Persistent Rust worker median |
+| --- | ---: | ---: |
+| One note | 0.013 ms | 0.095 ms |
+| Generated 5 MB workspace | 52 ms | 56 ms |
+
+These measurements are from the original macOS arm64 run. They include transfers and reconstruction of JavaScript maps.

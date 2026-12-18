@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Composition root: workspace file tree / Notebook Binder sidebar, split-pane layout (`pane-layout`), view renderers, commands, native formatting dispatch, and dialogs.
+Connects the Notebook binder and Workspace tree to the pane layout, open buffers, commands, dialogs and recovery notices.
 
 ## Contract
 
@@ -18,7 +18,7 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 
 `coldStart`, `openNote` — values in `config/budgets.json`.
 
-## Notes
+## Behavior
 
 - The sidebar offers Pull, Push and Sync both ways on paired workspaces and Sync now on cloud workspaces. `Nearby.tsx` opens a dialog to discover devices and send one saved file or selected or typed text. Welcome also offers Nearby and cloning into a new workspace under *Other ways to start*. The footer Nearby row follows `showNearby` but shows while Nearby is on.
 
@@ -33,10 +33,10 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 - Existing Word and RTF documents start in preview with Edit a copy and Back up & edit original actions.
 - **Session:** layout persists under `pane.layout` in workspace app state (falling back to legacy `pane.lastPath` if absent). At startup only each pane's active tab loads alongside the tree so editors initialize while main lists the workspace; inactive tabs load on activation.
 - Sends `app:workspaceShown` once the tree loads and restored active text tabs paint, releasing main's open-time background pass.
-- **Panes** (`PaneView.tsx`): header displays title (extensionless in Notebook mode), collapsed conflict indicator, `Manual` save pill + `Save`/`Revert` controls when `autoSave` is off, buffer state label, per-tab Undo/Redo buttons (`undo-redo.ts`), view switcher (`allowedViewsFor` with labels from `viewLabelFor`, omitting `code` in Notebook mode), History / Back to file, a **Done** button in Notebook mode to close non-file tool views, Split right/down (Workspace mode), and Zen mode. Opening an Obsidian `.md` file with `kanban-plugin:` YAML frontmatter auto-switches to `kanban` view once per tab+path.
+- **Panes** (`PaneView.tsx`): header displays title (extensionless in Notebook mode), collapsed conflict indicator, `Manual` save pill + `Save`/`Revert` controls when `autoSave` is off, buffer state label, per-tab Undo/Redo buttons (`undo-redo.ts`), view switcher (`allowedViewsFor` with labels from `viewLabelFor`, hiding `code` in Notebook when the extension defaults to another view), History / Back to file, a **Done** button in Notebook mode to close non-file tool views, Split right/down (Workspace mode), and Zen mode. Opening an Obsidian `.md` file with `kanban-plugin:` YAML frontmatter auto-switches to `kanban` view once per tab+path.
 - `WorkspaceActions.tsx` shows the mode switch (only when Settings offers both modes), New, Search and a Workspace terminal button (unless turned off). Recent Operations, Links, External changes, the Context and Make task buttons follow Settings → Display → Interface too. The New menu offers notes, Pages, Canvas and Kanban in the indicated folder. The configurable `capture` command creates a Markdown note or a Notebook Page. An empty pane shows recently modified notes and boards. The sidebar keeps its resize handle, folder picker and Settings.
 - **Terminals:** `>_`, `Ctrl+\`` (`newTerminal`), and the palette open a Terminal tab with a fresh id. `app-shell` owns `TerminalSessions` (`terminal-view/sessions.ts`), marks restored terminals so they wait for Start, and calls `retain` on every layout change so closing a tab kills its shell.
-- **Commands & Native Formatting:** registers workspace, pane, save, undo/redo, view-toggle (`allowedViewsFor`), Zen, theme, settings, search, History, Deleted Files, Broken References, New Page/Board/Kanban, Notebook mode toggle, Copy Context Bundle, and self-host commands (`openSelfSource`, `generateArchitectureCanvas`, `selfRebuildAndReload`), syncing `settings.keymap` overrides into `command-palette`. Window keydown runs in capture phase; `web:key` forwards hotkeys from iframes; `app:formatAction` routes native right-click formatting via `dispatchActiveFormat`.
+- **Commands & Native Formatting:** registers workspace, pane, save, undo/redo, view-toggle (`allowedViewsFor`), Zen, theme, settings, search, History, Deleted Files, Broken References, New Page/Board/Kanban, Notebook mode toggle, Copy Context Bundle, and, when app source is available in an unpackaged build, self-host commands (`openSelfSource`, `generateArchitectureCanvas`, `selfRebuildAndReload`), syncing `settings.keymap` overrides into `command-palette`. Window keydown runs in capture phase; `web:key` forwards hotkeys from iframes; `app:formatAction` routes native right-click formatting via `dispatchActiveFormat`.
 - **Manual Save & Close Protection:** syncs `settings.autoSave` into `buffer-store`; closing a tab with dirty unsaved changes in Manual Save prompts before discarding (`unsavedPrompt`) and snapshots discarded drafts via `history:recordLocalUnsaved`.
 - **Conflict & History wiring:** `beforeConflict` and `beforeDiscard` record `local-unsaved` in History; conflict events feed `conflict-bar`'s fatigue model. Restore runs `ops:restore`, refreshes tree and buffer, and opens the file. Recent Operations lists undoable workspace operations; moves prompt `MovePrompt.tsx` (unless `refs.autoUpdateLinks` is enabled) and refresh rewritten buffers; outside moves (`refs:movedOutside`) show an Undo toast; Broken Reference repairs run `ops:repairReference`.
 - **Inline file rename (`renameFile`)** validates filenames with `isSafeFileName`, flushes dirty buffers, and renames through `operation-stack` so tabs and references follow. When the user types the first line during a Page rename, tab navigation and workspace exit wait for the handoff before checking the new buffer.
@@ -49,6 +49,8 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 - **Reattach History:** prompts via `ReattachPrompt` when a moved workspace matches an orphaned history record (`access:listReattachCandidates` / `access:reattach`).
 
 ## Tests
+
+`scripts/desktop/crash-recovery.mjs` checks automatic reload, the unsaved-work notice, repeated crashes and diagnostics. The packaged Mac test checks Calm in Notebook on a new profile.
 
 `scripts/desktop/layout.mjs` checks alignment, resizing, menu focus, Zen, the Binder, and simultaneous operation and link lists.
 

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Sidebar Links section showing incoming links, outgoing links, and board connections for the active file (`docs/VISION.md` Clarification 7).
+Lists incoming and outgoing links and board connections for the active Workspace file. The `showLinksPanel` setting controls its visibility.
 
 ## Contract
 

@@ -3,6 +3,7 @@ import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'nod
 import { basename, dirname, join } from 'node:path';
 import type { SyncAction, SyncDirection, SyncStatus } from '../../contracts/sync';
 import { isSafeFileName, wsPathFromAbsolute } from '../../shared/workspace-path';
+import { moveAside, readJsonFile, reportDamaged } from '../app-data';
 import { statOrNull } from '../fs-stat';
 import type { WritePath } from '../write-path';
 import { cloudWriter, diskFolder, manifest, marker, type Folder } from './folder';
@@ -264,8 +265,17 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
           cloned = undefined;
           return;
         }
-        if (!(await statOrNull(file))) return;
-        state = JSON.parse(await readFile(file, 'utf8')) as State;
+        {
+          const loaded = await readJsonFile<unknown>(file);
+          if (loaded.state === 'missing') return;
+          const valid = loaded.state === 'ok' && typeof loaded.value === 'object' && loaded.value !== null && !Array.isArray(loaded.value)
+            && typeof (loaded.value as State).connection === 'object' && (loaded.value as State).connection !== null;
+          if (!valid) {
+            reportDamaged({ file, backup: loaded.state === 'corrupt' ? loaded.backup : await moveAside(file) });
+            return;
+          }
+          state = loaded.value as State;
+        }
         separate(profile, root);
         // A host waits for explicit requests. Clients never contact a peer or
         // inspect the cloud copy just because this workspace was opened.

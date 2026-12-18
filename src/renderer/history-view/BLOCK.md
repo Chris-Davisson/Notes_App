@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Review external changes, compare saved versions with disk, and recover deleted files (`docs/VISION.md` Clarification 6).
+Displays external changes, compares recorded text with the current file, and restores previous versions and deleted files.
 
 ## Contract
 

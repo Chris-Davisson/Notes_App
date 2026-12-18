@@ -4,7 +4,7 @@
 
 ## Purpose
 
-One `FileBuffer` per open path; dirty state; debounced Auto-Save or Manual Save/Revert; reload and conflict events (`docs/VISION.md` Clarifications 3, 4).
+Shares one `FileBuffer` per open path within a workspace session. It tracks unsaved edits, schedules saves and handles reloads, conflicts and draft backups.
 
 ## Contract
 
@@ -16,9 +16,11 @@ write-path (IPC), watcher events, history (`history:recordLocalUnsaved`), config
 
 ## Budget rows owned
 
-`keystrokeToPaint` (autosave never blocks), `externalChangeVisible` — values in `config/budgets.json`.
+`keystrokeToPaint`, `externalChangeVisible` — values in `config/budgets.json`.
 
-## Notes
+## Behavior
+
+Each new edit restarts the `autosaveDebounceMs` timer. The delay measures a pause in typing. Drafts held only in the renderer can be lost on a crash. A normal workspace exit checks the latest revision against the file or its History backup.
 
 - File operations run in order per path while typing and opening another view remain immediate. Reload, Revert and Accept Disk check the edit revision before replacing text. Keep Mine uses the normal save path and acknowledges only the submitted text.
 - `beforeConflict` runs before each conflict event. A failing snapshot still surfaces the conflict. `beforeDiscard` backs up unsaved text before Accept Disk or Revert replaces it. A failed backup leaves the draft in place. A failed save reports `FileBuffer.saveError` via `changed`. A successful write clears it.

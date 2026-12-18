@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScannedEntry } from '../../contracts/workspace-scanner';
 import { createIgnoreMatcher } from '../../shared/ignore';
@@ -7,7 +7,7 @@ import { Scanner } from '.';
 
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>();
-  return { ...actual, readFile: vi.fn(actual.readFile) };
+  return { ...actual, readFile: vi.fn(actual.readFile), readdir: vi.fn(actual.readdir) };
 });
 
 let ws: Awaited<ReturnType<typeof tempWorkspace>>;
@@ -67,6 +67,19 @@ describe('workspace-scanner', () => {
     const changes = await scanner.reconcile();
     expect(changes.map((c) => `${c.type} ${c.type === 'delete' ? c.path : c.stat.path}`).sort()).toEqual(['create c.md', 'delete a.md', 'update b.md']);
     expect(scanner.list().map((e) => e.path).sort()).toEqual(['b.md', 'c.md']);
+  });
+
+  it('keeps unreadable subtrees during recovery while reporting real deletes elsewhere', async () => {
+    ws = await tempWorkspace({ 'notes/keep.md': 'a', 'gone.md': 'b' });
+    const scanner = make();
+    await scanner.start();
+    await rm(ws.abs('gone.md'));
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    vi.mocked(readdir).mockImplementationOnce(actual.readdir)
+      .mockRejectedValueOnce(Object.assign(new Error('denied'), { code: 'EACCES' }));
+    expect(await scanner.reconcile()).toEqual([{ type: 'delete', path: 'gone.md' }]);
+    expect(scanner.list().map((e) => e.path).sort()).toEqual(['notes', 'notes/keep.md']);
+    expect(await scanner.reconcile()).toEqual([]);
   });
 
   it('does not roll back live writes or deletions that arrived during a reconcile', async () => {

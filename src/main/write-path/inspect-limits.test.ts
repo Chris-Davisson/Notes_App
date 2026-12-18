@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -76,6 +76,13 @@ describe('inspection limits', () => {
       .toMatchObject({ ok: false, reason: 'tooLarge', message: expect.stringMatching(/expands to more than/) });
     expect(await runInspection({ kind: 'readArchiveEntry', absolute: bomb, name: 'bomb.tgz', entryPath: 'bomb.tar', maxBytes: 1024 }, limits))
       .toMatchObject({ ok: false, reason: 'tooLarge' });
+
+    // A valid gzip expanding past half the budget (48 KB of 64 KB) must not be gunzipped twice in readArchiveEntry.
+    const mediumText = 'a'.repeat(48 * 1024);
+    const medium = join(dir, 'medium.txt.gz');
+    await writeFile(medium, gzipSync(mediumText));
+    expect(await runInspection({ kind: 'readArchiveEntry', absolute: medium, name: 'medium.txt.gz', entryPath: 'medium.txt', maxBytes: limits.expandedBytes }, limits))
+      .toMatchObject({ ok: true, kind: 'text', text: mediumText });
   });
 
   it('lists at most the entry limit, keeps the true total, and will not inflate an entry that lies about its size', async () => {
@@ -92,6 +99,21 @@ describe('inspection limits', () => {
       .toMatchObject({ ok: true, kind: 'text', text: 'hello' });
     expect(await runInspection({ kind: 'readArchiveEntry', absolute: file, name: 'many.zip', entryPath: 'liar.bin', maxBytes: 1024 }, limits))
       .toMatchObject({ ok: false, reason: 'tooLarge' });
+  });
+
+  it('enforces the same file limit for SQLite previews and queries, including the exact boundary', async () => {
+    const absolute = join(dir, 'boundary.sqlite');
+    const db = new DatabaseSync(absolute);
+    db.exec('CREATE TABLE notes (id INTEGER)');
+    db.close();
+    const { size } = await stat(absolute);
+    for (const request of [
+      { kind: 'inspectSqlite', absolute },
+      { kind: 'querySqlite', absolute, sql: 'SELECT * FROM notes', maxRows: 5 },
+    ] as const) {
+      expect(await runInspection(request, { ...limits, fileBytes: size - 1 })).toMatchObject({ ok: false, reason: 'tooLarge' });
+      expect(await runInspection(request, { ...limits, fileBytes: size })).toMatchObject({ ok: true });
+    }
   });
 
   it('counts SQLite rows only up to the limit and stops reading query rows at the cap', async () => {
@@ -129,5 +151,27 @@ describe('inspection limits', () => {
     const reply = workerInspector(await script('reply.cjs',
       "const { parentPort, workerData } = require('node:worker_threads'); parentPort.postMessage({ ok: true, pages: [{ width: workerData.limits.archiveEntries, height: 1 }] });"), settings);
     expect(await reply({ kind: 'pdfPages', absolute: 'x' })).toEqual({ ok: true, pages: [{ width: 3, height: 1 }] });
+
+    // Concurrency cap serializes bursty requests rather than spawning all workers at once.
+    const logPath = join(dir, 'order.log');
+    const queued = workerInspector(await script('serial.cjs', `
+      const fs = require('node:fs');
+      const { parentPort, workerData } = require('node:worker_threads');
+      const id = workerData.request.absolute;
+      fs.appendFileSync(${JSON.stringify(logPath)}, 'start:' + id + '\\n');
+      setTimeout(() => {
+        fs.appendFileSync(${JSON.stringify(logPath)}, 'end:' + id + '\\n');
+        parentPort.postMessage({ ok: true, pages: [] });
+      }, 40);
+    `), () => ({ timeoutMs: 2000, memoryMb: 64, maxConcurrent: 1, limits }));
+    const replies = await Promise.all([
+      queued({ kind: 'pdfPages', absolute: '1' }),
+      queued({ kind: 'pdfPages', absolute: '2' }),
+      queued({ kind: 'pdfPages', absolute: '3' }),
+    ]);
+    expect(replies.every((r) => r.ok)).toBe(true);
+    const { readFile } = await import('node:fs/promises');
+    const lines = (await readFile(logPath, 'utf8')).trim().split('\n');
+    expect(lines).toEqual(['start:1', 'end:1', 'start:2', 'end:2', 'start:3', 'end:3']);
   });
 });

@@ -180,6 +180,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         restart: hostOptions.textIndexChannel,
         restartLimit: behavior('indexRestartLimit'),
         restartBackoffMs: behavior('indexRestartBackoffMs'),
+        stableResetMs: behavior('indexStableResetMs'),
         onReady: () => emit('search:ready'),
         onFailed: () => emit('search:failed'),
       })

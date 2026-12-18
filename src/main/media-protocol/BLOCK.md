@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`canvas-file://` streaming with HTTP Range for images, video, audio, fonts, and PDFs (granted workspace paths only).
+Streams images, video, audio, fonts and PDFs from the active workspace through `canvas-file://`. The protocol supports HTTP Range requests.
 
 ## Contract
 

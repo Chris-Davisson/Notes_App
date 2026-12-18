@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Exchange saved workspace files with a main computer or a local folder managed by a cloud provider. Sharing requires explicit setup for this workspace. No remote directory listing or file transfer goes through the renderer.
+Transfers saved workspace files through a paired computer or a local cloud-provider folder. Nearby handles individual files and text independently of workspace sync.
 
 ## Contract
 
@@ -12,7 +12,7 @@ Exchange saved workspace files with a main computer or a local folder managed by
 
 ## Behavior
 
-- `index.ts` owns one connection per workspace. Only the private app profile stores a pairing secret, address, cloud folder path and baseline. A missing or mismatched marker stops reconciliation. A copied marker alone grants no access. Closing the workspace stops sync requests and listeners. Disconnect also forgets local pairing and removes the matching local marker.
+- `index.ts` owns one connection per workspace. The private app profile stores a pairing secret, address, cloud folder path and baseline. Restore checks that the stored connection is an object. Unparseable records and records without a connection object trigger a notice and a backup attempt. A missing or mismatched marker stops reconciliation. A copied marker alone grants no access. Closing the workspace stops sync requests and listeners. Disconnect also forgets local pairing and removes the matching local marker.
 - `network.ts` binds the chosen private IPv4 interface. Paired clients on that subnet use TLS with a random pre-shared key and request lists, bytes and conditional mutations. The main computer is the common peer. The invitation remains valid until disconnect. Clients exchange changes only at setup or on explicit request and use `syncTimeoutMs` for requests. Clone only downloads into a new subfolder.
 - `discovery.ts` answers authenticated multicast requests only while listening. Each manual network transfer probes the private interfaces once with a fresh challenge. A valid reply identifies the paired host and port. After `syncDiscoveryMs` the client tries its saved endpoint. Only successful syncs update the stored endpoint. Pausing stops both sync sockets and preserves the invitation across restarts.
 - `nearby.ts` and `nearby-ipc.ts` handle one-time transfers independent of workspace sync. The window restores the opt-in discovery preference. Devices announce and answer discovery on local multicast. Ephemeral P-256 keys feed HKDF and TLS-PSK, and users can compare device fingerprints. Native confirmations on both computers precede the payload. Files use exclusive creation. Accepted text goes to the clipboard. Closing the window or disabling Nearby stops both sockets.

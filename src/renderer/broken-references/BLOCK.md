@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Broken References panel: lists every broken or ambiguous link and board file node, with filename suggestions and one-click repair.
+Lists broken and ambiguous note links and missing board file targets. It shows candidate files and submits repairs through the operation stack.
 
 ## Contract
 

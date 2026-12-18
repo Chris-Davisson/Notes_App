@@ -4,7 +4,7 @@
 
 ## Purpose
 
-The Markdown view: a CodeMirror 6 live-preview editor over a note's raw buffer, styling the file's own text as a document with Markdown syntax hidden away from the caret (`docs/VISION.md` Clarification 1). Default view for `.md`, `.markdown`, and `.mdx`; switchable on `.docx`, `.rtf`, and `.kanban`; also mounted for entered `.md`/`.txt` board cards.
+Edits Markdown source in CodeMirror 6 with syntax hidden away from the caret. Markdown is the default for ordinary notes and an alternate view for Word, RTF and Kanban. Entered note and `.txt` cards also use this editor.
 
 ## Contract
 

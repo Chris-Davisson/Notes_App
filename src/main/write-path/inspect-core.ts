@@ -89,17 +89,26 @@ function expansionBudget(limit: number) {
   };
 }
 
-/** The file's bytes, unless it is a folder or larger than allowed. */
-async function boundedBytes(absolute: string, limits: InspectLimits): Promise<Uint8Array | ReturnType<typeof tooLarge> | { ok: false; reason: 'error'; message: string }> {
-  const s = await stat(absolute);
-  if (s.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
-  if (s.size > limits.fileBytes) return tooLarge(`The file is larger than ${megabytes(limits.fileBytes)}, too large to preview.`);
-  return new Uint8Array(await readFile(absolute));
+/** Cache decompression for the same buffer within one request so listing and extraction do not gunzip twice. */
+function memoizeOnce(fn: (data: Uint8Array) => Uint8Array | null): (data: Uint8Array) => Uint8Array | null {
+  let cachedInput: Uint8Array | null = null;
+  let cachedOutput: Uint8Array | null = null;
+  return (data: Uint8Array) => {
+    if (data === cachedInput) return cachedOutput;
+    cachedInput = data;
+    cachedOutput = fn(data);
+    return cachedOutput;
+  };
+}
+
+/** A plain Uint8Array view so archive slices copy only the entry, without duplicating the input file. */
+async function readBytes(absolute: string): Promise<Uint8Array> {
+  const bytes = await readFile(absolute);
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
 async function pdfPages({ absolute }: InspectArgs['pdfPages'], limits: InspectLimits): Promise<PdfPagesResult> {
-  const bytes = await boundedBytes(absolute, limits);
-  if (!(bytes instanceof Uint8Array)) return bytes;
+  const bytes = await readBytes(absolute);
   const budget = expansionBudget(limits.expandedBytes);
   // A cut-off stream still gives what it decoded so far.
   const pages = pdfPageSizes(bytes, budget.run(inflateSync, { finishFlush: zlibConstants.Z_SYNC_FLUSH }));
@@ -108,10 +117,9 @@ async function pdfPages({ absolute }: InspectArgs['pdfPages'], limits: InspectLi
 }
 
 async function inspectArchive({ absolute, name, entryMaxBytes }: InspectArgs['inspectArchive'], limits: InspectLimits): Promise<InspectArchiveResult> {
-  const bytes = await boundedBytes(absolute, limits);
-  if (!(bytes instanceof Uint8Array)) return bytes;
+  const bytes = await readBytes(absolute);
   const budget = expansionBudget(limits.expandedBytes);
-  const gunzip = budget.run(gunzipSync);
+  const gunzip = memoizeOnce(budget.run(gunzipSync));
   const listing = listArchive(bytes, budget.run(inflateRawSync), gunzip, name);
   if (!listing) {
     return budget.hit()
@@ -136,10 +144,9 @@ async function inspectArchive({ absolute, name, entryMaxBytes }: InspectArgs['in
 }
 
 async function readArchiveEntry({ absolute, name, entryPath, maxBytes }: InspectArgs['readArchiveEntry'], limits: InspectLimits): Promise<ReadArchiveEntryResult> {
-  const bytes = await boundedBytes(absolute, limits);
-  if (!(bytes instanceof Uint8Array)) return bytes;
+  const bytes = await readBytes(absolute);
   const budget = expansionBudget(limits.expandedBytes);
-  const gunzip = budget.run(gunzipSync);
+  const gunzip = memoizeOnce(budget.run(gunzipSync));
   const listing = listArchive(bytes, budget.run(inflateRawSync), gunzip, name);
   const meta = listing?.entries.find((e) => e.path === entryPath.replace(/^\/+/, ''));
   if (meta && meta.uncompressedSize > maxBytes) return tooLarge('Entry exceeds preview size limit');
@@ -165,9 +172,7 @@ async function openReadOnly(absolute: string): Promise<SqliteDatabase> {
   return new sqlite.DatabaseSync(absolute, { readOnly: true });
 }
 
-async function inspectSqlite({ absolute }: InspectArgs['inspectSqlite'], limits: InspectLimits): Promise<InspectSqliteResult> {
-  const s = await stat(absolute);
-  if (s.isDirectory()) return { ok: false, reason: 'error', message: 'Is a folder' };
+async function inspectSqlite({ absolute }: InspectArgs['inspectSqlite'], limits: InspectLimits, sizeBytes: number): Promise<InspectSqliteResult> {
   const db = await openReadOnly(absolute);
   try {
     const master = db
@@ -198,7 +203,7 @@ async function inspectSqlite({ absolute }: InspectArgs['inspectSqlite'], limits:
         columns,
       };
     });
-    return { ok: true, tables, sizeBytes: s.size };
+    return { ok: true, tables, sizeBytes };
   } finally {
     db.close();
   }
@@ -248,6 +253,10 @@ export async function runInspection<R extends InspectRequest>(request: R, limits
 
 async function inspectOne(request: InspectRequest, limits: InspectLimits): Promise<InspectResult> {
   try {
+    // Check every format before reading bytes or opening a SQLite connection.
+    const file = await stat(request.absolute);
+    if (!file.isFile()) return { ok: false, reason: 'error', message: 'Expected a regular file' };
+    if (file.size > limits.fileBytes) return tooLarge(`The file is larger than ${megabytes(limits.fileBytes)}, too large to preview.`);
     switch (request.kind) {
       case 'pdfPages':
         return await pdfPages(request, limits);
@@ -256,7 +265,7 @@ async function inspectOne(request: InspectRequest, limits: InspectLimits): Promi
       case 'readArchiveEntry':
         return await readArchiveEntry(request, limits);
       case 'inspectSqlite':
-        return await inspectSqlite(request, limits).catch(sqliteFailure);
+        return await inspectSqlite(request, limits, file.size).catch(sqliteFailure);
       case 'querySqlite':
         return await querySqlite(request);
     }

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Build a local Markdown preview from notes, a folder, or selected board cards (`docs/VISION.md` Clarification 5). Copying requires a separate user action.
+Builds a Markdown preview from notes, a folder or selected board cards. Copying the preview to the clipboard is a separate action.
 
 ## Contract
 

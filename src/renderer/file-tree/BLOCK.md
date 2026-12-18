@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Virtualized workspace file tree with expansion memory, multi-selection, Finder/cross-platform keyboard navigation, and drag-and-drop; CRUD routes through `write-path` and `operation-stack`.
+Displays a virtualized tree in Workspace mode. It tracks expanded folders, selection, order and pins, and routes file changes through `write-path` and `operation-stack`.
 
 ## Contract
 
@@ -18,7 +18,7 @@ workspace-scanner and watcher events, write-path, operation-stack, app state
 
 `coldStart`, `openNote` — values in `config/budgets.json`.
 
-## Notes
+## Behavior
 
 The virtualizer uses the `nav-row` size token. Each row has one icon slot, a single-line name and the full path on hover. Files and folders share the slot, so names line up at every depth and with the Links panel; a folder's icon becomes its chevron under the pointer (or always, with folder icons off). A level indents by one icon plus `--ui-gap`, and hairline guides drop from each ancestor's icon.
 

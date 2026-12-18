@@ -1,18 +1,22 @@
-# Block: `llm`
+# llm
 
-Process: `main`
+> **Process:** main.
 
-## Job
+## Purpose
 
-Owns Notes App's local and OpenAI-compatible LLM API connection (primarily Ollama) and reusable prompt task execution (SVG icons, animated SVG cycles, Markdown insertion, selection polishing, and article frontmatter helpers). All HTTP traffic and optional API keys stay in main (`ARCHITECTURE.md` §2).
+Sends model and task requests to Ollama or an OpenAI-compatible endpoint. Main stores the connection settings and processes task responses.
 
 ## Contract
 
-`src/contracts/llm.ts` (`llm:getConfig`, `llm:saveConfig`, `llm:listModels`, `llm:runTask`, `llm:cancel`, `llm:changed`). Pure helpers live in `src/shared/llm/tasks.ts`, `src/shared/llm/svg.ts`, and `src/shared/llm/insert.ts`.
+[`src/contracts/llm.ts`](../../contracts/llm.ts) (`llm:getConfig`, `llm:saveConfig`, `llm:listModels`, `llm:runTask`, `llm:cancel`, `llm:changed`). Pure helpers live in `src/shared/llm/tasks.ts`, `src/shared/llm/svg.ts`, and `src/shared/llm/insert.ts`.
+
+## Task availability
+
+`tasksWithModel` includes tasks with a model override or a default model. Main loads the configuration before the first window opens. The native menu uses `runnableTasks()`. Article filters the same list for the current selection and leaves the native menu in place when no task applies.
 
 ## Persistence
 
-App-wide config is stored atomically in `<userData>/llm.json` with `0o600` permissions. The raw `apiKey` never leaves main (`hasApiKey: boolean` is returned to the renderer).
+App-wide config is stored atomically in `<userData>/llm.json` with `0o600` permissions. Main returns `hasApiKey` to the renderer. Requests to the configured endpoint can carry the stored key as a bearer token.
 
 ## Safety & Limits
 
@@ -22,4 +26,8 @@ App-wide config is stored atomically in `<userData>/llm.json` with `0o600` permi
 
 ## Budget rows owned
 
-None. Runs strictly on explicit user action (Settings model test, Article/Editor right-click, or Command Palette).
+none
+
+## Tests
+
+[Service tests](llm.test.ts) cover model availability, configuration, requests and task results. [Desktop checks](../../../scripts/desktop/llm-and-page.mjs) exercise the app with a local test server.

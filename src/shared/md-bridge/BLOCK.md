@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Bidirectional `mdast` ↔ ProseMirror schema bridge, serializer handlers, block-range patcher, and link extraction (`docs/VISION.md` Clarifications 1 and 7). Powers `rich-editor` (`.docx`/`.rtf` and board inline text cards), `reference-index` move rewrites/confirmations, and `rich-docs`.
+Converts Markdown between mdast and ProseMirror, checks round trips, patches edited ranges and extracts links. Rich editing, Word and RTF conversion, and reference rewrites use these helpers.
 
 ## Contract
 

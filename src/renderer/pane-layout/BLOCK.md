@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Pure split-pane and tab layout model, view (`PaneLayoutView`), drag-and-drop splits/tabs, Zen mode, and session restore/repair (`docs/VISION.md` Clarification 3).
+Stores the split tree, tab order and active pane. `PaneLayoutView` renders the current layout and handles tab dragging, splits, Zen mode and session restoration.
 
 ## Contract
 
@@ -18,7 +18,7 @@ config (`minPaneSizePx`). Renders pane content via `app-shell`'s `renderPane` an
 
 `openNote` — values in `config/budgets.json`.
 
-## Notes
+## Behavior
 
 Tabs share the workspace header height. The active tab scrolls into view. Left and Right cycle between tabs, and Home and End activate the first and last tab.
 

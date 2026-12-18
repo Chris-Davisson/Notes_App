@@ -47,7 +47,7 @@ export interface WatcherOptions {
   caseInsensitive: boolean;
   ignoreGlobs: readonly string[];
   subscribe?: typeof parcel.subscribe;
-  /** The native watcher reported trouble (dropped events, a lost root): changes may have been missed. */
+  /** A subscription or event batch failed and changes may have been missed. */
   onError?(error: unknown): void;
 }
 
@@ -115,6 +115,10 @@ export async function createWatcher(options: WatcherOptions): Promise<WatcherHan
       }
       const external = [...latest.values()].filter((c) => !isSelf(c));
       if (external.length) for (const listener of listeners) listener(external);
+    }).catch((error: unknown) => {
+      // A failed stat or listener must not poison later batches or reject close().
+      // The supervisor will resubscribe and reconcile the missed changes.
+      options.onError?.(error);
     });
   };
 
@@ -164,7 +168,7 @@ export type SupervisedWatcher = ReturnType<typeof superviseWatcher>;
 /**
  * Keeps one subscription alive: an error closes it and subscribes again after a
  * backoff, a bounded number of times, then waits for retry(). No polling: only
- * the native watcher's own errors start a restart.
+ * subscription and batch errors start a restart.
  */
 export function superviseWatcher(options: SupervisorOptions) {
   const now = options.now ?? Date.now;
@@ -175,6 +179,13 @@ export function superviseWatcher(options: SupervisorOptions) {
   let generation = 0;
   let closed = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** In-flight start() calls and old-handle closes that close() must drain before exiting. */
+  const pending = new Set<Promise<unknown>>();
+  const track = (work: Promise<unknown>) => {
+    const done = work.then(() => {}, () => {});
+    pending.add(done);
+    void done.finally(() => pending.delete(done));
+  };
 
   const setState = (next: WatcherState) => {
     if (next === state) return;
@@ -209,7 +220,7 @@ export function superviseWatcher(options: SupervisorOptions) {
     generation++; // Later reports from the old subscription are ignored.
     const old = handle;
     handle = null;
-    void old?.close().catch(() => {});
+    if (old) track(old.close());
     if (liveSince && now() - liveSince >= options.stableResetMs) failures = 0;
     liveSince = 0;
     if (failures >= options.restartLimit) {
@@ -218,11 +229,11 @@ export function superviseWatcher(options: SupervisorOptions) {
     }
     failures++;
     setState('restarting');
-    timer = setTimeout(() => void connect(true), options.restartBackoffMs * 2 ** (failures - 1));
+    timer = setTimeout(() => track(connect(true)), options.restartBackoffMs * 2 ** (failures - 1));
   };
 
   void options.after.then(() => {
-    if (!closed) return connect(false);
+    if (!closed) track(connect(false));
   }).catch(fail);
 
   return {
@@ -231,7 +242,7 @@ export function superviseWatcher(options: SupervisorOptions) {
       if (closed || state !== 'failed') return;
       failures = 0;
       setState('restarting');
-      void connect(true);
+      track(connect(true));
     },
     async close(): Promise<void> {
       closed = true;
@@ -239,7 +250,10 @@ export function superviseWatcher(options: SupervisorOptions) {
       generation++;
       const last = handle;
       handle = null;
-      await last?.close();
+      const err = last ? last.close().then(() => null, (e: unknown) => e) : Promise.resolve(null);
+      const failure = await err;
+      while (pending.size > 0) await Promise.all([...pending]);
+      if (failure !== null) throw failure;
     },
   };
 }

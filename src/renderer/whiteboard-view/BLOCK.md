@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Infinite Whiteboard (`WhiteboardView`, `InfiniteCanvas.tsx`, `CanvasNode.tsx`, `ConnectorLayer.tsx`, `cards/`, `geometry.ts`) and OneNote-style Notebook Page (`NotebookPageView.tsx`, `page-editing.ts`) over a `canvas-document`. `.canvas` defaults to Board (`view: 'board'`), `.page` defaults to Page (`view: 'page'`), and both switch between Page, Board, and Code.
+Renders `.canvas` files as zoomable boards and `.page` files as scrollable Notebook Pages. Both use `canvas-document` and support Board, Page and Code views.
 
 ## Contract
 

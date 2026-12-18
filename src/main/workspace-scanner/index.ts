@@ -7,7 +7,7 @@ import type { FileChange } from '../../contracts/watcher';
 import type { ScanConsumer, ScannedEntry, ScanProgress, ScanSummary, WorkspaceScanner } from '../../contracts/workspace-scanner';
 import { type IgnoreMatcher, isWriteTemp } from '../../shared/ignore';
 import { decode } from '../../shared/text-codec';
-import { wsPathKey } from '../../shared/workspace-path';
+import { wsDirname, wsPathKey } from '../../shared/workspace-path';
 import { toFileStat } from '../fs-stat';
 
 /**
@@ -115,7 +115,17 @@ export class Scanner implements WorkspaceScanner {
     // Walk into a separate map: `list()` must keep returning the full workspace meanwhile.
     const fresh = new Map<WsPathKey, FileStat>();
     const before = new Map(this.entries);
-    await this.walk(fresh);
+    const unreadable = new Set<WsPathKey>();
+    await this.walk(fresh, unreadable);
+    // A permission failure during watcher recovery is not evidence of deletion.
+    const obscured = (path: WsPath): boolean => {
+      if (!unreadable.size) return false;
+      for (;;) {
+        if (unreadable.has(wsPathKey(path, this.options.caseInsensitive))) return true;
+        if (!path) return false;
+        path = wsDirname(path);
+      }
+    };
     const changes: FileChange[] = [];
     for (const [key, stat] of fresh) {
       const old = before.get(key);
@@ -123,12 +133,18 @@ export class Scanner implements WorkspaceScanner {
       if (!old) changes.push({ type: 'create', stat });
       else if (old.mtimeMs !== stat.mtimeMs || old.size !== stat.size) changes.push({ type: 'update', stat });
     }
-    for (const [key, stat] of before) if (this.entries.get(key) === stat && !fresh.has(key)) changes.push({ type: 'delete', path: stat.path });
+    for (const [key, stat] of before) {
+      if (this.entries.get(key) === stat && !fresh.has(key) && !obscured(stat.path)) changes.push({ type: 'delete', path: stat.path });
+    }
     this.apply(changes);
     return changes;
   }
 
-  private async walk(into: Map<WsPathKey, FileStat>): Promise<FileStat[]> {
+  private async walk(into: Map<WsPathKey, FileStat>, unreadable?: Set<WsPathKey>): Promise<FileStat[]> {
+    const skipped = (path: WsPath, error: unknown) => {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') unreadable?.add(wsPathKey(path, this.options.caseInsensitive));
+    };
     const files: FileStat[] = [];
     const pending: WsPath[] = ['' as WsPath];
     while (pending.length) {
@@ -136,7 +152,8 @@ export class Scanner implements WorkspaceScanner {
       let items: Dirent[];
       try {
         items = await readdir(this.absolute(dir), { withFileTypes: true });
-      } catch {
+      } catch (error) {
+        skipped(dir, error);
         continue;
       }
       await Promise.all(
@@ -150,8 +167,8 @@ export class Scanner implements WorkspaceScanner {
             into.set(wsPathKey(path, this.options.caseInsensitive), stat);
             if (stat.kind === 'dir') pending.push(path);
             else files.push(stat);
-          } catch {
-            // Gone between readdir and stat.
+          } catch (error) {
+            skipped(path, error);
           }
         }),
       );

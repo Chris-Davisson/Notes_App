@@ -17,6 +17,7 @@ export const behaviorSchema = z
     rendererReloadWindowMs: ms,
     indexRestartLimit: count,
     indexRestartBackoffMs: ms,
+    indexStableResetMs: ms,
     watcherRestartLimit: count,
     watcherRestartBackoffMs: ms,
     watcherStableResetMs: ms,
@@ -89,6 +90,7 @@ export const behaviorSchema = z
     inspectExpandedLimitBytes: bytes,
     inspectTimeoutMs: ms,
     inspectMemoryLimitMb: count,
+    inspectMaxConcurrent: count,
     /** Default row limit returned per SQLite table or read-only query preview. */
     sqliteMaxRows: count,
     sqliteCountLimit: count,

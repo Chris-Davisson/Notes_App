@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -19,6 +19,49 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe('access', () => {
+  it.each([null, {}, [null], [{ id: 'bad', path: 42 }]])('backs up invalid registry entries (%j) and allows opening a folder', async (entries) => {
+    const app = join(dir, 'app');
+    await mkdir(app);
+    const original = JSON.stringify({ version: 1, entries, lastPath: join(dir, 'outside') });
+    await writeFile(join(app, 'workspaces.json'), original);
+    const access = await make();
+    expect(await access.lastWorkspacePath()).toBeNull();
+    const opened = await access.open(join(dir, 'ws'));
+    const backups = (await readdir(app)).filter((file) => file.startsWith('workspaces.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(await readFile(join(app, backups[0]!), 'utf8')).toBe(original);
+    const restarted = await make();
+    expect((await restarted.open(join(dir, 'ws'))).id).toBe(opened.id);
+  });
+
+  it('retains valid workspace identities when another record is damaged', async () => {
+    const first = await make();
+    const opened = await first.open(join(dir, 'ws'));
+    const file = join(dir, 'app', 'workspaces.json');
+    const registry = JSON.parse(await readFile(file, 'utf8'));
+    registry.entries.push(null, { ...registry.entries[0], id: '../bad', path: join(dir, 'outside') });
+    await writeFile(file, JSON.stringify(registry));
+    const repaired = await make();
+    expect(await repaired.lastWorkspacePath()).toBe(first.root);
+    const recovered = await make();
+    expect((await recovered.open(join(dir, 'ws'))).id).toBe(opened.id);
+    expect(JSON.parse(await readFile(file, 'utf8')).entries).toHaveLength(1);
+  });
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('protects an original that could not be moved aside', async () => {
+    const app = join(dir, 'app');
+    const file = join(app, 'workspaces.json');
+    await mkdir(app);
+    await writeFile(file, '{"entries":null}');
+    await chmod(app, 0o555);
+    const access = await make().finally(() => chmod(app, 0o755));
+    // Even if the folder becomes writable again, this session has no backup.
+    await expect(access.open(join(dir, 'ws'))).rejects.toThrow(/back up workspaces.json/);
+    expect(await readFile(file, 'utf8')).toBe('{"entries":null}');
+    const restarted = await make();
+    await expect(restarted.open(join(dir, 'ws'))).resolves.toMatchObject({ label: 'ws' });
+  });
+
   it('resolves paths inside the granted root and rejects without a workspace', async () => {
     const access = await make();
     await expect(access.resolve('notes/a.md' as WsPath)).rejects.toThrow(AccessError);

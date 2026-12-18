@@ -3,13 +3,21 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { logDiagnostic } from './diagnostics';
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
 /**
  * Small JSON files in the app data folder (never in the workspace). Writes are
  * atomic: temp file, then rename. Not a block: process glue for main-process state.
  */
 export async function readJson<T>(file: string, fallback: T): Promise<T> {
   const read = await readJsonFile<T>(file);
-  if (read.state === 'ok') return read.value;
+  if (read.state === 'ok') {
+    if (!isPlainObject(fallback) || isPlainObject(read.value)) return read.value;
+    // Valid JSON of the wrong shape (e.g. `null` or `[]` where an object is expected).
+    reportDamaged({ file, backup: await moveAside(file) });
+    return fallback;
+  }
   if (read.state === 'missing') return fallback;
   // Damaged or unreadable: keep it aside so the next write cannot destroy it, and say so.
   reportDamaged({ file, backup: read.state === 'corrupt' ? read.backup : await moveAside(file) });

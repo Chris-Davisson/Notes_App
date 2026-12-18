@@ -32,6 +32,9 @@ export interface TextIndexOptions {
   /** Automatic restarts before giving up (until retry()); each waits `restartBackoffMs`, doubling. */
   restartLimit?: number;
   restartBackoffMs?: number;
+  /** A worker that stays ready this long earns back its whole restart allowance. */
+  stableResetMs?: number;
+  now?(): number;
   onReady?(): void;
   /** Search stopped and will not come back on its own: offer retry(). */
   onFailed?(): void;
@@ -69,6 +72,7 @@ export function workerChannel(scriptPath: string): TextIndexChannel {
 const WHOLE_WORKSPACE: FileChange = { type: 'create', stat: { path: '' as WsPath, kind: 'dir', size: 0, mtimeMs: 0 } };
 
 export function createTextIndex(options: TextIndexOptions) {
+  const now = options.now ?? Date.now;
   let channel = options.channel;
   let nextId = 0;
   /** Each waiting request with what to answer if the worker dies first. */
@@ -76,6 +80,7 @@ export function createTextIndex(options: TextIndexOptions) {
   let markReady: () => void = () => {};
   const ready = new Promise<void>((resolve) => (markReady = resolve));
   let failures = 0;
+  let readySince = 0;
   let state: 'running' | 'restarting' | 'failed' | 'closed' = 'running';
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -83,8 +88,9 @@ export function createTextIndex(options: TextIndexOptions) {
     channel = next;
     state = 'running';
     next.onMessage((message) => {
-      if (next !== channel) return;
+      if (next !== channel || state !== 'running') return;
       if (message.type === 'ready') {
+        readySince = now();
         performance.mark('text-index:ready');
         markReady();
         options.onReady?.();
@@ -105,30 +111,48 @@ export function createTextIndex(options: TextIndexOptions) {
     }
   };
 
+  const startReplacement = () => {
+    const restart = options.restart;
+    if (!restart || state === 'closed') return;
+    try {
+      connect(restart(), true);
+    } catch (error) {
+      fail(error);
+    }
+  };
+
   /** Nothing waits forever on a dead worker; restarts are bounded, then retry() is up to the user. */
   const fail = (error: unknown) => {
     if (state === 'closed') return;
     logDiagnostic('text-index-failed', error);
+    const stableMs = options.stableResetMs ?? 0;
+    if (stableMs > 0 && readySince && now() - readySince >= stableMs) failures = 0;
+    readySince = 0;
     const restart = options.restart;
     const limit = options.restartLimit ?? 0;
     const giveUp = !restart || failures >= limit;
     state = giveUp ? 'failed' : 'restarting';
-    for (const waiting of pending.values()) waiting.resolve(emptyFor(waiting.empty) as never);
-    pending.clear();
+    settlePending();
     void channel.close().catch(() => {});
     if (giveUp) {
+      markReady();
       options.onFailed?.();
       return;
     }
     failures++;
     restartTimer = setTimeout(() => {
-      if (state === 'restarting') connect(restart(), true);
+      if (state === 'restarting') startReplacement();
     }, (options.restartBackoffMs ?? 0) * 2 ** (failures - 1));
   };
 
   /** While restarting a search reads as still indexing; once given up, as unavailable. */
   const emptyFor = (empty: unknown) =>
     empty === SEARCH_EMPTY ? { hits: [], total: 0, ready: false, ...(state === 'failed' ? { unavailable: true } : {}) } : empty;
+
+  const settlePending = () => {
+    for (const waiting of pending.values()) waiting.resolve(emptyFor(waiting.empty) as never);
+    pending.clear();
+  };
 
   connect(channel, false);
 
@@ -167,11 +191,13 @@ export function createTextIndex(options: TextIndexOptions) {
     retry(): void {
       if (state !== 'failed' || !options.restart) return;
       failures = 0;
-      connect(options.restart(), true);
+      startReplacement();
     },
     close: () => {
       state = 'closed';
       clearTimeout(restartTimer);
+      settlePending();
+      markReady();
       return channel.close();
     },
   };

@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Workspace-level undoable operations with `mtime`-checked undo and redo (`docs/VISION.md` Clarification 8).
+Records workspace operations and checks file revisions during undo and redo. Recent Operations displays the stack.
 
 ## Contract
 

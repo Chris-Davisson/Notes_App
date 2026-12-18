@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
 import type { SyncAction } from '../../contracts/sync';
+import { type DamagedFile, onDamaged } from '../app-data';
 import { tempWorkspace } from '../test-fixtures';
 import { cloneSource, createSync } from '.';
 import { checkedPath, cloudWriter, diskFolder, hash, marker } from './folder';
@@ -253,4 +254,23 @@ it('keeps a destination-only child against a folder deletion and can send it on 
   expect(await readdir(ws.abs('B'))).not.toContain('Assets');
   await reconcile(here, there, pulled.baseline, 'push');
   expect(await note('B/Assets/new.md')).toBe('new');
+});
+
+it('moves a corrupt sync profile aside, reports it, and leaves sync off on restore', async () => {
+  const seen: DamagedFile[] = [];
+  const off = onDamaged((entry) => seen.push(entry));
+  try {
+    const profileFile = ws.abs('profile/sync/A.json');
+    await mkdir(ws.abs('profile/sync'), { recursive: true });
+    await writeFile(profileFile, '{ broken sync state');
+    const a = open('A');
+    const status = await a.restore();
+    expect(status.mode).toBe('off');
+    expect(status.error).toBeUndefined();
+    const backups = (await readdir(ws.abs('profile/sync'))).filter((name) => name.startsWith('A.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(seen.filter((e) => e.file === profileFile)).toEqual([{ file: profileFile, backup: join(ws.abs('profile/sync'), backups[0]!) }]);
+  } finally {
+    off();
+  }
 });

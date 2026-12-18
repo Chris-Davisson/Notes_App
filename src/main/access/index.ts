@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, realpath, stat } from 'node:fs/promises';
-import { basename, dirname, join, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, sep } from 'node:path';
+import { z } from 'zod';
 import type { ReattachCandidate, WorkspaceInfo } from '../../contracts/access';
 import type { WsPath } from '../../contracts/paths';
-import { readJson, writeJsonAtomic } from '../app-data';
+import { moveAside, readJsonFile, reportDamaged, writeJsonAtomic } from '../app-data';
 
 /**
  * Block: access (main). The granted workspace root, workspace identity, and the
@@ -17,17 +18,18 @@ export class AccessError extends Error {
   }
 }
 
-interface RegistryEntry {
-  id: string;
-  path: string;
-  label: string;
-  lastOpenedMs: number;
-}
+// IDs become directory names for History and keys for other workspace data.
+const registryEntry = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+  path: z.string().refine((path) => isAbsolute(path) && !path.includes('\0')),
+  label: z.string(),
+  lastOpenedMs: z.number().nonnegative(),
+});
 
 interface Registry {
   version: 1;
   lastPath: string | null;
-  entries: RegistryEntry[];
+  entries: z.infer<typeof registryEntry>[];
 }
 
 export interface AccessOptions {
@@ -39,14 +41,45 @@ export interface AccessOptions {
 
 export class Access {
   private registry: Registry = { version: 1, lastPath: null, entries: [] };
+  private protectedRegistry = false;
   private current: { info: WorkspaceInfo; root: string; isNew: boolean } | null = null;
 
   private constructor(private readonly options: AccessOptions) {}
 
   static async create(options: AccessOptions): Promise<Access> {
     const access = new Access(options);
-    access.registry = await readJson<Registry>(options.registryFile, access.registry);
+    const file = options.registryFile;
+    const read = await readJsonFile<unknown>(file);
+    if (read.state === 'missing') return access;
+    if (read.state === 'ok' && access.restoreRegistry(read.value)) return access;
+    const backup = read.state === 'corrupt' ? read.backup : await moveAside(file);
+    reportDamaged({ file, backup });
+    access.protectedRegistry = !backup;
+    if (backup && access.registry.entries.length) {
+      await writeJsonAtomic(file, access.registry).catch((error: unknown) => console.warn('Could not save recovered workspaces', error));
+    }
     return access;
+  }
+
+  /** Keep valid identities even if another record needs repair. True if the entire file was valid. */
+  private restoreRegistry(value: unknown): boolean {
+    const parsed = z.object({ version: z.literal(1), entries: z.array(z.unknown()), lastPath: z.unknown().optional() }).safeParse(value);
+    if (!parsed.success) return false;
+    const { entries, lastPath } = parsed.data;
+    const ids = new Set<string>();
+    const paths = new Set<string>();
+    for (const raw of entries) {
+      const entry = registryEntry.safeParse(raw);
+      if (!entry.success) continue;
+      const { id, path } = entry.data;
+      const key = this.options.caseInsensitive ? path.toLowerCase() : path;
+      if (ids.has(id) || paths.has(key)) continue;
+      ids.add(id);
+      paths.add(key);
+      this.registry.entries.push(entry.data);
+      if (typeof lastPath === 'string' && this.same(path, lastPath)) this.registry.lastPath = path;
+    }
+    return this.registry.entries.length === entries.length && this.registry.lastPath === lastPath;
   }
 
   get workspace(): WorkspaceInfo | null {
@@ -70,6 +103,7 @@ export class Access {
 
   /** Validate and persist the new grant before retiring a working session. */
   async open(folder: string, beforeActivate?: () => Promise<void>): Promise<WorkspaceInfo> {
+    if (this.protectedRegistry) throw new AccessError('Could not back up workspaces.json. Check the app data folder permissions and restart Notes App.');
     const root = await realpath(folder);
     if (!(await stat(root)).isDirectory()) throw new AccessError(`Not a folder: ${folder}`);
     const now = (this.options.now ?? Date.now)();

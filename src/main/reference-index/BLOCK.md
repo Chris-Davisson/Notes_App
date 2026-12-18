@@ -4,7 +4,7 @@
 
 ## Purpose
 
-Maps target paths to every referencing location across the workspace; plans move/rename rewrites; detects external moves via tombstones; powers Broken References, Links panel, and Context Bundles (`docs/VISION.md` Clarification 7).
+Indexes references by target, plans rewrites for moves and matches external moves. Broken References, Links and Context Bundles query the index.
 
 ## Contract
 
@@ -12,7 +12,7 @@ Maps target paths to every referencing location across the workspace; plans move
 
 ## Behavior
 
-- **Sources.** `.md`, `.markdown`, `.mdx`, and `.kanban` (links, images, reference definitions, `[[wikilinks]]`), `.canvas` and `.page` (file nodes, through `src/shared/canvas-format`), `.html` and `.htm` (relative `href`/`src`). Markdown is read with the fast scanner in `src/shared/references/scan.ts`, not `md-bridge`: parsing every note with remark at open would blow `indexOnOpen`. The scanner copies every target it returns (`detach`) so sliced strings never retain full note buffers in memory. The scanner finds at least what `md-bridge` finds (checked over the corpus) and may find more. Anything that acts on a reference re-reads the file with `md-bridge` first: Broken References confirmation, move rewrites, and repairs.
+- **Sources.** `.md`, `.markdown`, `.mdx`, and `.kanban` (links, images, reference definitions, `[[wikilinks]]`), `.canvas` and `.page` (file nodes, through `src/shared/canvas-format`), `.html` and `.htm` (relative `href`/`src`). At startup, `src/shared/references/scan.ts` scans Markdown references. The scanner copies every target it returns (`detach`) so sliced strings never retain full note buffers in memory. The scanner finds at least what `md-bridge` finds (checked over the corpus) and may find more. Anything that acts on a reference re-reads the file with `md-bridge` first: Broken References confirmation, move rewrites, and repairs.
 - **Resolution.** Markdown and HTML targets resolve against the source file's folder, or the workspace root when starting with `/`, returning the target file's canonical on-disk path when it exists on case-insensitive filesystems. `#fragment`, `?query`, percent-encoding, and backslash escapes are handled as `md-bridge` does. `.canvas` and `.page` file nodes hold workspace paths. Wikilinks resolve by file name, lower-cased, narrowed by any folders they name: one match resolves, more is `ambiguous`, none is `broken`. Rewrites encode literal hashes and percent signs before reattaching the original query and fragment. Path references keep their target whether or not it exists, so a file reappearing fixes them.
 - **Building and updating.** A `workspace-scanner` consumer in the open-time background pass. After that, watcher changes (`external`) and `write-path` mutations (`self`) mark files dirty; dirty files re-read in chunks, yielding between them, and every query waits for pending re-reads first. `afterWrite` hands over the text, so an app write costs no read. `afterMove` moves the index's records to the new paths and re-reads moved notes, whose relative links now resolve from another folder.
 - **Hashes** for move detection: the scanner's byte hash for files within `textSizeLimitBytes`, else sha256 of size plus the first and last `largeFileHashEdgeBytes`.

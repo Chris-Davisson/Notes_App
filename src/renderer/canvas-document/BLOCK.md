@@ -4,7 +4,7 @@
 
 ## Purpose
 
-`.canvas` and `.page` (JSON Canvas 1.0) load and save over a `buffer-store` buffer, with per-document command-object undo (`docs/VISION.md` Clarifications 5 and 8).
+Loads and saves JSON Canvas nodes and edges for `.canvas` and `.page` files through a shared buffer. Each document has its own spatial undo and redo stack.
 
 ## Contract
 
@@ -17,7 +17,7 @@
 - Commands: `add`, `move`, `resize`, `editText`, `delete` (removes connected edges), `connect` (validates both ends), `label` (edge or group; empty deletes field), `group` (inserted below everything), `replace` (same id: Extract to Note File, Locate), `style` (colors, arrowheads, curve/line styles, lock flags), and `reorder` (front/back above groups). Positions and sizes round to integers.
 - `merge` collapses consecutive commands with the same key (typing in a card) into one undo step until `seal()`. New commands clear redo.
 - Loading never dirties the buffer. Commands serialize with the file's original indentation, line endings, and trailing newline, emitted as one user edit per microtask. Autosave, `mtime` checks, conflicts, and History stay in `buffer-store`.
-- A `reloaded` buffer or an external edit from another view reloads the board and clears undo/redo stacks (`docs/VISION.md` Clarification 8).
+- A `reloaded` buffer or an external edit from another view reloads the board and clears undo/redo stacks.
 
 ## Dependencies
 
