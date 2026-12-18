@@ -89,6 +89,16 @@ export function stepSelection(
   return selectRangeTo(rows, state, targetPath, false, fallbackAnchor);
 }
 
+/** Retarget focus and any selected descendants before reconciling a move's new row order. */
+export function moveSelection(state: TreeSelection, from: WsPath, to: WsPath, caseInsensitive: boolean): TreeSelection {
+  const relocate = (path: WsPath) => wsIsWithin(path, from, caseInsensitive) ? (to + path.slice(from.length)) as WsPath : path;
+  return {
+    focused: state.focused && relocate(state.focused),
+    anchor: state.anchor && relocate(state.anchor),
+    selected: new Set([...state.selected].map(relocate)),
+  };
+}
+
 /** Prunes paths that are no longer visible in `rows`; keeps focus on the nearest surviving row if everything selected was deleted. */
 export function reconcileSelection(rows: readonly TreeRow[], state: TreeSelection, previousRows?: readonly TreeRow[]): TreeSelection {
   if (rows.length === 0) return EMPTY_SELECTION;
@@ -102,6 +112,15 @@ export function reconcileSelection(rows: readonly TreeRow[], state: TreeSelectio
     if (oldIdx >= 0) {
       const candidate = rows[Math.min(oldIdx, rows.length - 1)];
       if (candidate) focused = candidate.path;
+    }
+  }
+  // A file moved into a collapsed folder has no previous index under its new name.
+  if (!focused && state.focused) {
+    for (let parent = wsDirname(state.focused); parent; parent = wsDirname(parent)) {
+      if (visible.has(parent)) {
+        focused = parent;
+        break;
+      }
     }
   }
   if (!focused && kept.size > 0) focused = [...kept][0]!;

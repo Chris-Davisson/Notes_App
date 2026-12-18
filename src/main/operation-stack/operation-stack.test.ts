@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ afterEach(async () => {
   if (appData) await rm(appData, { recursive: true, force: true });
 });
 
-async function setup(files: Record<string, string>) {
+async function setup(files: Record<string, string | Uint8Array>, trashUndoMaxBytes?: number) {
   ws = await tempWorkspace(files);
   appData = await mkdtemp(join(tmpdir(), 'notes-ops-'));
   const access = await Access.create({ registryFile: join(appData, 'reg.json'), caseInsensitive: false });
@@ -57,7 +57,7 @@ async function setup(files: Record<string, string>) {
   });
   const lists: OperationSummary[][] = [];
   let n = 0;
-  const ops = createOperationStack({ writePath, history, access, newId: () => `op${++n}`, onChanged: (list) => lists.push(list) });
+  const ops = createOperationStack({ writePath, history, access, trashUndoMaxBytes, newId: () => `op${++n}`, onChanged: (list) => lists.push(list) });
   /** Changes a file's content and pushes its mtime forward, as an agent would. */
   const agent = async (path: string, text: string) => {
     await writeFile(ws.abs(path), text);
@@ -69,6 +69,70 @@ async function setup(files: Record<string, string>) {
 }
 
 describe('operation-stack', () => {
+  it('replays a rename and delete in sequence, including original bytes and Deleted Files history', async () => {
+    const original = '\ufeff# Title\r\nNote\r\n';
+    const { ops, exists } = await setup({ 'original.md': original });
+    const name = p('renamed.md');
+    await ops.move(p('original.md'), name);
+    expect(await ops.trash(name)).toMatchObject({ ok: true, operation: { kind: 'trash', touched: [name], undone: false } });
+    expect(await exists(name)).toBe(false);
+    expect(await history.listDeleted()).toMatchObject([{ path: name }]);
+    expect(await ops.undo('op2', false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs(name), 'utf8')).toBe(original);
+    expect(await history.listDeleted()).toEqual([]);
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs('original.md'), 'utf8')).toBe(original);
+    expect(await ops.redo('op1', false)).toEqual({ ok: true });
+    expect(await ops.redo('op2', false)).toEqual({ ok: true });
+    expect(await exists(name)).toBe(false);
+  });
+
+  it('never replaces a newly created file or re-trashes an edited file, even with force', async () => {
+    const binary = Buffer.from([0, 255, 1]);
+    const name = p('data.bin');
+    const { ops } = await setup({ [name]: binary });
+    await ops.trash(name);
+    await writeFile(ws.abs(name), 'replacement');
+    expect(await ops.undo('op1', true)).toMatchObject({ ok: false, reason: 'changedSince' });
+    expect(await readFile(ws.abs(name), 'utf8')).toBe('replacement');
+    await rm(ws.abs(name));
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await readFile(ws.abs(name))).toEqual(binary);
+    const { atime, mtime } = await stat(ws.abs(name));
+    await writeFile(ws.abs(name), 'new');
+    await utimes(ws.abs(name), atime, mtime);
+    expect(await ops.redo('op1', true)).toMatchObject({ ok: false, reason: 'changedSince' });
+    expect(await readFile(ws.abs(name), 'utf8')).toBe('new');
+    expect(ops.list()[0]?.undone).toBe(true);
+  });
+
+  it('restores an entire folder as one operation and refuses to trash new descendants on redo', async () => {
+    const { ops, exists } = await setup({ 'dir/sub/a.md': 'A', 'dir/photo.png': Buffer.from([0, 128]) });
+    await mkdir(ws.abs('dir/empty'));
+    expect(await ops.trash(p('dir'))).toMatchObject({ ok: true, operation: { kind: 'trash' } });
+    expect(await exists('dir')).toBe(false);
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    expect(await exists('dir/empty')).toBe(true);
+    expect(await readFile(ws.abs('dir/sub/a.md'), 'utf8')).toBe('A');
+    expect(await readFile(ws.abs('dir/photo.png'))).toEqual(Buffer.from([0, 128]));
+    expect(await ops.redo('op1', false)).toEqual({ ok: true });
+    expect(await ops.undo('op1', false)).toEqual({ ok: true });
+    await writeFile(ws.abs('dir/sub/new.md'), 'keep');
+    expect(await ops.redo('op1', true)).toMatchObject({ ok: false, reason: 'changedSince' });
+    expect(await readFile(ws.abs('dir/sub/new.md'), 'utf8')).toBe('keep');
+  });
+
+  it('bounds deletion snapshots, evicts the oldest delete first and leaves oversized items intact', async () => {
+    const { ops, exists } = await setup({ 'a': 'a', 'b': 'b', 'c': 'c'.repeat(1500) }, 1000);
+    await ops.trash(p('a'));
+    await ops.trash(p('b'));
+    expect(ops.list().map((op) => op.touched)).toEqual([['b']]);
+    expect(await ops.trash(p('c'))).toMatchObject({ ok: false, reason: 'error', message: expect.stringContaining('too large') });
+    expect(await exists('c')).toBe(true);
+    expect(await ops.undo('op2', false)).toEqual({ ok: true });
+    expect(await exists('b')).toBe(true);
+  });
+
   it('undoes and redoes a new linked board without replacing another file or deleting later edits', async () => {
     const { ops, exists } = await setup({ 'Source.md': 'Call Bob' });
     const board = p('Tasks.kanban');

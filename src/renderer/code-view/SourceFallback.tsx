@@ -34,7 +34,7 @@ function language(path: string) {
 }
 
 /** Independent of Monaco and its lazy chunk. Use the same live buffer even if the primary editor cannot mount. */
-export default function SourceFallback({ path, buffers, viewKey, autoFocus }: CodeViewProps & { viewKey: string; autoFocus: boolean }) {
+export default function SourceFallback({ path, buffers, viewKey, autoFocus, onReady }: CodeViewProps & { viewKey: string; autoFocus: boolean; onReady?(): void }) {
   const engine = useContext(ThemeContext);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -80,6 +80,7 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus }: Co
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: 'external', annotations: Transaction.addToHistory.of(false) });
     });
     const stopUndo = registerUndoRedo(viewKey, {
+      focus: () => view.focus(),
       undo: () => undo(view), redo: () => redo(view),
       canUndo: () => undoDepth(view.state) > 0, canRedo: () => redoDepth(view.state) > 0,
       subscribe: (fn) => { listeners.add(fn); return () => listeners.delete(fn); },
@@ -90,7 +91,8 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus }: Co
       view.dispatch({ selection: { anchor }, scrollIntoView: true });
     });
     if (autoFocus) view.focus();
+    onReady?.();
     return () => { formatter.cancel(); unsubscribe(); stopUndo(); stopReveal(); stopVim?.(); view.destroy(); };
-  }, [path, buffers, viewKey, autoFocus, engine]);
+  }, [path, buffers, viewKey, onReady, engine]);
   return <div ref={host} className="code-view code-fallback" data-testid="code-fallback" />;
 }

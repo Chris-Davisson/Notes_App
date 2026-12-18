@@ -8,6 +8,7 @@ import {
   type MouseEvent,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -23,19 +24,21 @@ import {
 import type { WsPath } from '../../contracts/paths';
 import { behavior } from '../../shared/config';
 import type { AppSettings } from '../../contracts/theme-engine';
+import type { FileTreeHandle } from '.';
 import { fileLabel, isHiddenPath } from './display';
 import { wsBasename, wsDirname, wsIsWithin } from '../../shared/workspace-path';
 import { lengthToken } from '../tokens';
 import {
   EMPTY_SELECTION,
   findRowByPrefix,
+  moveSelection,
   parentRowPath,
   reconcileSelection,
   selectAllRows,
   selectRangeTo,
   selectSingle,
   stepSelection,
-   toggleItemSelection,
+  toggleItemSelection,
   topLevelPaths,
   type TreeSelection,
 } from './selection';
@@ -54,6 +57,7 @@ interface TreeClipboard {
 }
 
 interface Props extends FileTreeViewProps {
+  tree: FileTreeHandle;
   importDrop(data: DataTransfer, dir: WsPath, intoTree: boolean): Promise<WsPath[]>;
   locked: boolean;
   onLockChange(locked: boolean): void;
@@ -72,14 +76,18 @@ interface Props extends FileTreeViewProps {
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onFocusEditor, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const allRows = useSyncExternalStore(tree.subscribe, tree.rows);
   const rows = useMemo(() => showHiddenFiles ? allRows : allRows.filter(({ path }) => !isHiddenPath(path)), [allRows, showHiddenFiles]);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const focusTree = useCallback(() => scrollRef.current?.focus({ preventScroll: true }), []);
+  const treeId = useId();
+  const pendingCommand = useRef<Promise<boolean> | null>(null);
   const rowHeight = lengthToken('size', 'nav-row');
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scrollRef.current, estimateSize: () => rowHeight, overscan: 12 });
 
   const [selection, setSelection] = useState<TreeSelection>(EMPTY_SELECTION);
+  const focusedIndex = useMemo(() => rows.findIndex((r) => r.path === selection.focused), [rows, selection.focused]);
   const prevRowsRef = useRef<readonly TreeRow[]>(rows);
   const [clipboard, setClipboard] = useState<TreeClipboard | null>(null);
   const [dropTarget, setDropTarget] = useState<WsPath | null>(null);
@@ -98,10 +106,15 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
   const clipGuardRef = useRef(0);
   const handledRenameTokenRef = useRef(0);
 
+  useEffect(() => tree.onMove((from, to) => {
+    setSelection((cur) => moveSelection(cur, from, to, caseInsensitive));
+  }), [tree, caseInsensitive]);
+
   // Reconcile selection when rows change (e.g., after trashing, collapsing, or external deletes).
   useEffect(() => {
-    setSelection((cur) => reconcileSelection(rows, cur, prevRowsRef.current));
+    const previous = prevRowsRef.current;
     prevRowsRef.current = rows;
+    setSelection((cur) => reconcileSelection(rows, cur, previous));
   }, [rows]);
 
   // Honor one-shot inline rename requests for newly created items (e.g. New Board).
@@ -116,29 +129,44 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     setEditing({ mode: 'rename', path: row.path, name: row.name });
   }, [renameRequest, rows, virtualizer]);
 
-  const scrollToPath = useCallback(
-    (path: WsPath) => {
-      const idx = rows.findIndex((r) => r.path === path);
-      if (idx >= 0) virtualizer.scrollToIndex(idx);
-    },
-    [rows, virtualizer],
-  );
+  // Wait for the virtualizer to see the new row order after a rename or a pinned-file reveal.
+  useEffect(() => {
+    if (focusedIndex >= 0 && document.activeElement === scrollRef.current) virtualizer.scrollToIndex(focusedIndex);
+  }, [focusedIndex, virtualizer]);
 
   const runSequential = useCallback(
     async (commands: readonly TreeCommand[]) => {
       if (commands.length === 0) return;
+      focusTree();
       setError(null);
-      for (const cmd of commands) {
+      const execute = async () => {
+        let changed = false;
         try {
-          await tree.run(cmd);
+          for (const cmd of commands) {
+            if (!(await tree.run(cmd))) break;
+            changed = true;
+          }
         } catch (e) {
           setError(e instanceof Error ? e.message : String(e));
-          break;
         }
-      }
+        return changed;
+      };
+      const pending = execute();
+      pendingCommand.current = pending;
+      await pending;
+      if (pendingCommand.current === pending) pendingCommand.current = null;
+      // A closed move prompt can leave focus on the document. Respect an explicit click elsewhere.
+      if (document.activeElement === document.body) focusTree();
     },
-    [tree],
+    [tree, focusTree],
   );
+
+  // A quick Undo must wait for the operation to reach Recent Operations. If the
+  // user cancelled it, don't accidentally undo the preceding operation.
+  const runHistory = async (action: () => void) => {
+    if (pendingCommand.current && !(await pendingCommand.current)) return;
+    if (scrollRef.current) action();
+  };
 
   const run = useCallback(
     (command: TreeCommand) => {
@@ -148,7 +176,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
   );
 
   const rowMap = useMemo(() => new Map(rows.map((r) => [r.path, r])), [rows]);
-  const focusedRow = selection.focused ? (rowMap.get(selection.focused) ?? null) : null;
+  const focusedRow = rows[focusedIndex] ?? null;
   const folderFor = (row: TreeRow | null): WsPath => (!row ? ROOT : row.kind === 'dir' ? row.path : wsDirname(row.path));
 
   /** Effective paths for an action: top-level deduplicated selection, or focused row. */
@@ -161,15 +189,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     [selection, rows, caseInsensitive],
   );
 
-  const activateRow = (row: TreeRow, keepTreeFocus = false) => {
+  const activateRow = (row: TreeRow, focusEditor = false) => {
     setSelection(selectSingle(row.path));
     if (row.kind === 'dir') {
       tree.toggle(row.path);
     } else {
-      onOpen(row.path);
-      if (keepTreeFocus) {
-        requestAnimationFrame(() => scrollRef.current?.focus({ preventScroll: true }));
-      }
+      onOpen(row.path, focusEditor);
     }
   };
 
@@ -225,21 +250,20 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     });
   };
 
-  const applyStep = (targetIdx: number, shiftKey: boolean) => {
+  const applyStep = (targetIdx: number, shiftKey: boolean, preview = false) => {
     if (rows.length === 0) return;
     const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
     setSelection((cur) => stepSelection(rows, cur, clamped, shiftKey, activePath));
-    virtualizer.scrollToIndex(clamped);
+    const target = rows[clamped]!;
+    if (preview && !shiftKey && target.kind === 'file' && target.path !== activePath) onOpen(target.path);
   };
 
   const jumpToParent = (row: TreeRow | undefined) => {
     if (!row) return false;
     const parent = parentRowPath(row.path);
     if (!parent) return false;
-    const idx = rows.findIndex((r) => r.path === parent);
-    if (idx < 0) return false;
+    if (!rowMap.has(parent)) return false;
     setSelection(selectSingle(parent));
-    virtualizer.scrollToIndex(idx);
     return true;
   };
 
@@ -249,8 +273,14 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     const key = event.key;
     const lower = key.toLowerCase();
 
-    const currentFocusPath = selection.focused ?? (activePath && rowMap.has(activePath) ? activePath : rows[0]?.path ?? null);
-    const index = currentFocusPath ? rows.findIndex((r) => r.path === currentFocusPath) : -1;
+    if (key === 'Tab' && activePath && onFocusEditor && !mod && !event.altKey && !event.shiftKey) {
+      event.preventDefault();
+      onFocusEditor();
+      return;
+    }
+
+    const currentFocusPath = focusedRow?.path ?? (activePath && rowMap.has(activePath) ? activePath : rows[0]?.path ?? null);
+    const index = focusedRow ? focusedIndex : rows.findIndex((r) => r.path === currentFocusPath);
     const row = index >= 0 ? rows[index] : undefined;
 
     // 1. Escape: close menu, clear clipboard cut, or collapse multi-selection to single focus.
@@ -278,7 +308,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
         if (!row.expanded) tree.toggle(row.path);
         else if (rows[index + 1] && wsDirname(rows[index + 1]!.path) === row.path) applyStep(index + 1, false);
       } else {
-        onOpen(row.path);
+        onOpen(row.path, true);
       }
       event.preventDefault();
       return;
@@ -286,12 +316,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
     // 3. Vertical navigation & Shift range extension
     if (key === 'ArrowDown' && !mod && !event.altKey) {
-      applyStep(index < 0 ? 0 : index + 1, event.shiftKey);
+      applyStep(index < 0 ? 0 : index + 1, event.shiftKey, true);
       event.preventDefault();
       return;
     }
     if (key === 'ArrowUp' && !mod && !event.altKey) {
-      applyStep(index <= 0 ? 0 : index - 1, event.shiftKey);
+      applyStep(index <= 0 ? 0 : index - 1, event.shiftKey, true);
       event.preventDefault();
       return;
     }
@@ -321,7 +351,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
         for (const d of targets) tree.expandSubtree?.(d, true);
       } else if (row.kind === 'dir') {
         if (!row.expanded) tree.toggle(row.path);
-        else if (rows[index + 1] && wsIsWithin(rows[index + 1]!.path, row.path, caseInsensitive)) applyStep(index + 1, false);
+        else if (rows[index + 1] && wsIsWithin(rows[index + 1]!.path, row.path, caseInsensitive)) applyStep(index + 1, false, true);
       }
       event.preventDefault();
       return;
@@ -391,12 +421,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
     // 7b. Workspace operation Undo (Mod+Z) & Redo (Mod+Shift+Z / Ctrl+Y)
     if (mod && !event.shiftKey && !event.altKey && lower === 'z' && onUndoOperation) {
-      onUndoOperation();
+      void runHistory(onUndoOperation);
       event.preventDefault();
       return;
     }
     if (((mod && event.shiftKey && !event.altKey && lower === 'z') || (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && lower === 'y')) && onRedoOperation) {
-      onRedoOperation();
+      void runHistory(onRedoOperation);
       event.preventDefault();
       return;
     }
@@ -426,13 +456,13 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       } else if (selectedFiles.length > 1) {
         for (const f of selectedFiles) onOpenInNewTab(f);
       } else {
-        activateRow(row, false);
+        activateRow(row, true);
       }
       event.preventDefault();
       return;
     }
     if (key === ' ' && !mod && !event.shiftKey && !event.altKey) {
-      activateRow(row, true);
+      activateRow(row);
       event.preventDefault();
       return;
     }
@@ -447,13 +477,13 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       if (matchIdx >= 0) {
         const hit = rows[matchIdx]!;
         setSelection(selectSingle(hit.path));
-        virtualizer.scrollToIndex(matchIdx);
       }
       event.preventDefault();
     }
   };
 
   const onRowClick = (e: MouseEvent, row: TreeRow) => {
+    focusTree();
     if (ctrlHandledRef.current) {
       ctrlHandledRef.current = false;
       return;
@@ -461,7 +491,6 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     if (e.shiftKey) {
       e.preventDefault();
       setSelection((cur) => selectRangeTo(rows, cur, row.path, e.metaKey || e.ctrlKey, activePath));
-      scrollToPath(row.path);
       return;
     }
     if (e.metaKey || e.ctrlKey) {
@@ -469,7 +498,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       setSelection((cur) => toggleItemSelection(cur, row.path));
       return;
     }
-    if (e.detail <= 1) activateRow(row, false);
+    if (e.detail <= 1) activateRow(row);
   };
 
   const finishDrag = () => {
@@ -548,7 +577,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     const name = value.trim();
     const e = editing;
     setEditing(null);
-    scrollRef.current?.focus({ preventScroll: true });
+    focusTree();
     if (!e || !name || /[\\/]/.test(name)) return;
     if (e.mode === 'rename') {
       if (name !== e.name) run({ type: 'rename', path: e.path, newName: name });
@@ -596,6 +625,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
   };
 
   const cutSet = useMemo(() => new Set(clipboard?.mode === 'cut' ? clipboard.paths : []), [clipboard]);
+  const items = virtualizer.getVirtualItems();
 
   return (
     <div className="file-tree" data-testid="file-tree" data-ready={rows.length > 0 ? 'true' : 'false'}>
@@ -638,12 +668,13 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
                   e.dataTransfer.setData(DRAG_TYPE, path);
                   e.dataTransfer.setData(MULTI_DRAG_TYPE, path);
                 }}
-                onClick={() => {
+                onClick={(e) => {
+                  if (e.detail > 1) return;
+                  focusTree();
+                  tree.reveal(path);
+                  setSelection(selectSingle(path));
                   if (kind === 'dir') {
-                    tree.reveal(path);
-                    if (!rowMap.get(path)?.expanded) tree.toggle(path);
-                    setSelection(selectSingle(path));
-                    requestAnimationFrame(() => scrollToPath(path));
+                    if (!tree.rows().find((row) => row.path === path)?.expanded) tree.toggle(path);
                   } else onOpen(path);
                 }}
                 onDoubleClick={() => kind === 'file' && onOpenInNewTab(path)}
@@ -667,6 +698,8 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
         ref={scrollRef}
         className="file-tree__scroll"
         role="tree"
+        aria-label="Workspace files"
+        aria-activedescendant={!editing && items.some(({ index }) => index === focusedIndex) ? `${treeId}-${focusedIndex}` : undefined}
         aria-multiselectable="true"
         tabIndex={0}
         onFocus={onFocus}
@@ -709,7 +742,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
         onDrop={(e) => drop(e, ROOT)}
       >
         <div className="file-tree__rows" style={{ height: virtualizer.getTotalSize() }}>
-          {virtualizer.getVirtualItems().map((item) => {
+          {items.map((item) => {
             const row = rows[item.index]!;
             const { label, tag } = fileLabel(row.name, row.kind === 'file' ? fileExtensions : 'inline');
             const isEditing = editing?.mode === 'rename' && editing.path === row.path;
@@ -731,7 +764,9 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
             return (
               <div
                 key={row.path}
+                id={`${treeId}-${item.index}`}
                 role="treeitem"
+                aria-level={row.depth + 1}
                 aria-selected={isSelected}
                 aria-expanded={row.kind === 'dir' ? row.expanded : undefined}
                 className={classes}
@@ -799,7 +834,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
                     e.stopPropagation();
                     ctrlHandledRef.current = true;
                     setSelection((cur) => toggleItemSelection(cur, row.path));
-                    scrollRef.current?.focus({ preventScroll: true });
+                    focusTree();
                     queueMicrotask(() => {
                       ctrlHandledRef.current = false;
                     });
@@ -834,6 +869,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
                   onClick={(e) => {
                     if (row.kind !== 'dir' || e.shiftKey || e.metaKey || e.ctrlKey) return;
                     e.stopPropagation();
+                    focusTree();
                     setSelection((cur) => (cur.selected.has(row.path) ? { ...cur, focused: row.path } : selectSingle(row.path)));
                     tree.toggle(row.path);
                   }}

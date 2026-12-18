@@ -84,6 +84,7 @@ export const INVOKE_CHANNELS = {
   'history:listDeleted': true,
   'history:recordLocalUnsaved': true,
   'ops:move': true,
+  'ops:trash': true,
   'ops:addTask': true,
   'ops:restore': true,
   'ops:list': true,

@@ -497,6 +497,16 @@
 .pane-tools:not(:popover-open) { display: contents; }
 .pane-more, .pane-splits .app-shell__icon span { display: none; }
 
+.workspace-sync:popover-open {
+  display: grid;
+}
+
+.workspace-sync .app-shell__icon {
+  justify-content: flex-start;
+  padding-inline: var(--ui-gap);
+}
+
+.workspace-sync:popover-open,
 .pane-tools:popover-open {
   position-area: bottom span-left;
   position-try-fallbacks: flip-block, flip-inline;

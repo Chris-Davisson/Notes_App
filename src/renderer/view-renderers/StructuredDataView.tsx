@@ -12,6 +12,7 @@ import {
 import { DEFAULT_CANVAS_FORMAT, serializeCanvas } from '../../shared/canvas-format';
 import { extensionOf } from '../../shared/mime';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
+import { SvgSequence } from './SvgSequence';
 import { useBufferUndoRedo } from './undo-redo';
 
 /**
@@ -631,12 +632,8 @@ function SvgStudio({ path, services }: { path: WsPath; services: ViewServices })
         }}
       >
         {text.trim() ? (
-          <img
-            src={meta.dataUri}
-            alt={wsBasename(path)}
-            style={{ transform: `scale(${zoom})`, transformOrigin: 'center center' }}
-            draggable={false}
-          />
+          <SvgSequence key={path} src={meta.dataUri} alt={wsBasename(path)} path={path}
+            workspaceId={services.workspaceId} files={services.files} zoom={zoom} />
         ) : (
           <span className="studio__meta">Empty SVG document</span>
         )}

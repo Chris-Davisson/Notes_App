@@ -14,6 +14,7 @@ export const behaviorSchema = z
     richSaveDebounceMs: ms,
     closeFlushTimeoutMs: ms,
     syncTimeoutMs: count,
+    syncDiscoveryMs: count,
     syncFileLimitBytes: count,
     updateCheckTimeoutMs: ms,
     textSizeLimitBytes: bytes,
@@ -30,6 +31,7 @@ export const behaviorSchema = z
     historyFullRetentionDays: count,
     historyDailyRetentionDays: count,
     historyMaxBytes: bytes,
+    trashUndoMaxBytes: count,
     tombstoneWindowMs: ms,
     tombstoneMinBytes: bytes,
     largeFileHashEdgeBytes: bytes,
@@ -54,6 +56,7 @@ export const behaviorSchema = z
     minPaneSizePx: z.number().nonnegative(),
     /** A tree double-click within this of its first click undoes that click's tab replace (Phase 3 decision 1). */
     treeDoubleClickMs: ms,
+    svgFrameMs: count.min(100).max(60000),
     readingPlacePollMs: ms,
     /** Narrowest and widest the sidebar can be dragged; main's area keeps `minPaneSizePx` too. */
     sidebarWidthRange: z.tuple([z.number().positive(), z.number().positive()]),

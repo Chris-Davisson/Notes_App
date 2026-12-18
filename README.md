@@ -46,16 +46,18 @@ Local-first, AI-native note-taking, OneNote-style Notebook, infinite whiteboard,
 
 ## Sync a workspace
 
-Sync is manual. Set it up in **Settings → Sync**. After the first copy, press **Sync now** beside the workspace name or in Settings whenever you want to exchange saved changes. Opening or editing a note never starts a sync. Resolve outstanding drafts first.
+Sync is manual. Set it up in **Settings → Sync**. After the first copy, use the sync button beside the workspace name or the controls in Settings to transfer saved changes. Opening or editing a note never starts a sync. Resolve outstanding drafts first.
 
 - **Different networks, such as work and home** — Choose **Create cloud copy** and pick a location managed by iCloud Drive, Dropbox, OneDrive or Google Drive. Keep the copy downloaded on both computers, including its hidden `.notes-sync.json` marker. Before leaving work, sync and wait for your provider to upload the copy. At home, let your provider finish downloading, then sync. Repeat in reverse when leaving home. Your provider controls replication and any conflicts between its own replicas.
-- **Same private IPv4 subnet** — Choose **Make this the main computer**, then **Copy pairing code**. Keep the main workspace open. Only share the code with trusted computers as it grants read, write and deletion access. Press **Sync now** on the paired computer to push and pull in one pass. If the main computer’s address changes, disconnect and pair again.
+- **Same private IPv4 subnet** — Choose **Make this the main computer**, then **Copy pairing code**. Keep the main workspace open and **Listening**. It waits for requests without starting transfers. Only share the code with trusted computers as it grants read, write and deletion access. **Pause listening** stops network sync and remembers the pairing, even across restarts. To switch networks, pause, choose the current address and press **Start listening**.
 
 On a second computer choose **Clone from cloud folder** or **Clone from network** on the welcome screen or in **Settings → Sync**. Select the cloud copy or enter the pairing code. Pick a local parent folder. Choosing Documents for a workspace named Work Notes creates and opens `Documents/Work Notes`. Other files in Documents stay separate. Cloning refuses an existing destination. **Advanced → Link this existing workspace** deliberately merges both folders after confirmation.
 
-Saved files, folders and deletions travel both ways. Hidden paths, symbolic links, ignored build and dependency folders, drafts, app settings and History stay local. A file over 128 MiB pauses sync. Keep backups, especially for binary files that History cannot restore.
+On a network clone, choose **Pull from main** to receive changes, **Push to main** to send yours, or **Sync both ways** to do both. Each action looks for the paired main computer on the local network and falls back to its last known address. Nearby can stay off. For cloud folders, **Sync now** exchanges changes both ways.
 
-If both sides changed a file since the last check, the shared version keeps its name and the local version gets a sibling with “conflict” in the name. An edit wins over a concurrent deletion. Open **Settings → Sync** for status and **External changes** to review incoming edits. **Disconnect** keeps all copies. Disconnecting the main computer revokes its pairing code for everyone.
+Saved files, folders and deletions follow the chosen direction. Hidden paths, symbolic links, ignored build and dependency folders, drafts, app settings and History stay local. A file over 128 MiB pauses sync. Keep backups, especially for binary files that History cannot restore.
+
+Pull and Push leave conflicting files untouched and list them in **Settings → Sync**. Changes in the other direction stay pending. When syncing both ways, if both sides edited a file, the shared version keeps its name and the local version gets a sibling with “conflict” in the name. An edit wins over a concurrent deletion. Open **Settings → Sync** for status and **External changes** to review incoming edits. **Disconnect** keeps all copies. Disconnecting the main computer revokes its pairing code for everyone.
 
 ## Send a file or text with Nearby
 

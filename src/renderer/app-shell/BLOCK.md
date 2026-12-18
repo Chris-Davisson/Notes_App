@@ -20,7 +20,7 @@ file-tree, buffer-store, pane-layout, view-renderers, code-view, markdown-view, 
 
 ## Notes
 
-- The sidebar offers manual sync on paired and cloud workspaces. `Nearby.tsx` opens a dialog to discover devices and send one saved file or selected or typed text. Welcome also offers Nearby and cloning into a new workspace.
+- The sidebar offers Pull, Push and Sync both ways on paired workspaces and Sync now on cloud workspaces. `Nearby.tsx` opens a dialog to discover devices and send one saved file or selected or typed text. Welcome also offers Nearby and cloning into a new workspace.
 
 - The shell reports the active file path to `agent-support` and answers session-scoped checks with a clean-editor flag. Agent saves refresh the affected buffer, show a notice and refresh the tree for new files. Settings receives the current session ID.
 

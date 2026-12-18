@@ -4,7 +4,7 @@ import type { WsPath } from './paths';
  * Block: operation-stack (main). Workspace-level undoable operations
  * (VISION Clarification 8). Undo checks the mtime of every touched file first.
  */
-export type OperationKind = 'move' | 'restore' | 'referenceRepair' | 'addTask';
+export type OperationKind = 'move' | 'trash' | 'restore' | 'referenceRepair' | 'addTask';
 
 /** A Markdown line or stable Page column. An unselected page links to the file. */
 export type TaskAnchor = { kind: 'line'; line: number } | { kind: 'node'; id: string } | { kind: 'page' };
@@ -36,7 +36,7 @@ export interface OperationSummary {
   kind: OperationKind;
   label: string;
   time: number;
-  /** Every file the operation wrote or moved. For a move, the moved file or folder comes first. */
+  /** Paths affected by this operation. Moves and deletions list the file or folder first. */
   touched: WsPath[];
   /** Original path before a `move` operation, used to retarget open tabs on undo/redo. */
   from?: WsPath;
@@ -68,6 +68,8 @@ export interface OperationInvoke {
   'ops:addTask': { args: [request: AddTaskRequest, sessionId: string]; result: AddTaskResult };
   /** A move and, with `rewriteReferences`, every link rewrite it needs: one operation, one undo. */
   'ops:move': { args: [from: WsPath, to: WsPath, options?: MoveOptions]; result: OperationResult };
+  /** Send to the OS Trash and keep a workspace-session undo snapshot. */
+  'ops:trash': { args: [path: WsPath]; result: OperationResult };
   /** Points every link in `source` written as `raw` at `target` instead (Broken References). */
   'ops:repairReference': { args: [source: WsPath, raw: string, target: WsPath]; result: OperationResult };
   'ops:restore': { args: [path: WsPath, hash: string]; result: OperationResult };

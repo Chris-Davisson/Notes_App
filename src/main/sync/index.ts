@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { SyncAction, SyncStatus } from '../../contracts/sync';
+import type { SyncAction, SyncDirection, SyncStatus } from '../../contracts/sync';
 import { isSafeFileName, wsPathFromAbsolute } from '../../shared/workspace-path';
 import { statOrNull } from '../fs-stat';
 import type { WritePath } from '../write-path';
 import { cloudWriter, diskFolder, manifest, marker, type Folder } from './folder';
 import { addresses, listen, newKey, parseCode, peer } from './network';
+import { answerProbes, locateMain } from './discovery';
 import { reconcile } from './reconcile';
 
 interface Options {
@@ -20,7 +21,7 @@ interface Options {
 }
 
 type Connection =
-  | { mode: 'host'; address: string; port: number; key: string }
+  | { mode: 'host'; address: string; port: number; key: string; paused?: boolean }
   | { mode: 'pair'; code: string }
   | { mode: 'cloud'; folder: string; cloudId: string };
 
@@ -30,6 +31,7 @@ interface State {
   connection: Connection;
   entries: [string, string][];
   last?: number;
+  direction?: SyncDirection;
   changes?: SyncStatus['changes'];
 }
 
@@ -118,6 +120,7 @@ function cloudFolder(folder: string, cloudId: string, trash: Options['trash'], a
 export function createSync({ root, file, cloned, writer, trash, changed, copy }: Options) {
   let state: State | undefined;
   let server: Awaited<ReturnType<typeof listen>> | undefined;
+  let responder: Awaited<ReturnType<typeof answerProbes>>;
   let remote: Folder | undefined;
   let closed = false;
   let busy = false;
@@ -140,9 +143,13 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
     const connection = state?.connection;
     const destination = connection?.mode === 'cloud' ? connection.folder :
       connection?.mode === 'host' ? connection.address : connection?.code.split(':')[1];
+    const available = addresses().map(item => item.address);
+    const moved = server && connection?.mode === 'host' && !available.includes(connection.address);
     return {
-      mode: connection?.mode ?? 'off', destination, busy, error,
-      addresses: addresses().map(item => item.address),
+      mode: connection?.mode ?? 'off', destination, busy,
+      error: moved ? 'The listening address is unavailable. Pause listening, then start again on the current network.' : error,
+      listening: !!server, discovery: !!responder, direction: state?.direction,
+      addresses: available,
       last: state?.last, changes: state?.changes,
     };
   }
@@ -156,7 +163,7 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
   }
 
   async function host(connection: Extract<Connection, { mode: 'host' }>) {
-    if (!addresses().some(item => item.address === connection.address)) throw new Error('Reconnect to the original network or disconnect and pair again.');
+    if (!addresses().some(item => item.address === connection.address)) throw new Error('Choose a current private network address and start listening again.');
     server = await listen(local, connection.address, connection.port, connection.key, () => {
       if (!closed && state) {
         state.last = Date.now();
@@ -164,15 +171,23 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
       }
     }, basename(root));
     connection.port = server.port;
+    const socket = await answerProbes(connection.address, server.port, connection.key);
+    responder = socket;
+    socket?.once('error', () => {
+      if (responder !== socket) return;
+      socket.close();
+      responder = undefined;
+      if (!closed) changed(status());
+    });
   }
 
-  async function run() {
+  async function run(direction: SyncDirection = 'now', setup = false) {
     if (!state) return;
     active();
-    const { connection } = state;
+    let { connection } = state;
     if (state.root !== root || await markerId(root) !== state.id) throw new Error('Workspace sync marker changed. Disconnect and set up sync again.');
     if (connection.mode === 'host') {
-      if (!server) await host(connection);
+      if (!server && !connection.paused) await host(connection);
       return;
     }
     if (connection.mode === 'cloud') {
@@ -180,11 +195,15 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
       separate(root, folder);
       separate(profile, folder);
       remote ??= cloudFolder(folder, cloudId, trash, active);
-    } else remote ??= peer(connection.code, controller.signal);
-    const { baseline, ...changes } = await reconcile(local, remote, manifest(state.entries));
+    } else {
+      const code = setup ? connection.code : await locateMain(connection.code, controller.signal);
+      connection = { mode: 'pair', code };
+      remote = peer(code, controller.signal);
+    }
+    const { baseline, ...changes } = await reconcile(local, remote, manifest(state.entries), direction);
     active();
     const entries = [...baseline];
-    await save({ ...state, entries, last: Date.now(), changes });
+    await save({ ...state, connection, entries, last: Date.now(), changes, direction });
   }
 
   async function start(action: SyncAction, picked?: string) {
@@ -223,11 +242,13 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
       if (await markerId(root) === id) await unlink(join(root, marker));
       throw cause;
     }
-    await run();
+    await run('now', true);
   }
 
   async function stop() {
     controller.abort();
+    responder?.close();
+    responder = undefined;
     await server?.close();
     server = undefined;
     remote = undefined;
@@ -250,9 +271,31 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
         // inspect the cloud copy just because this workspace was opened.
         if (state.connection.mode === 'host') await run();
         return;
+      case 'pause':
+        if (state?.connection.mode !== 'host') throw new Error('Only the main computer can pause listening.');
+        await stop();
+        await save({ ...state, connection: { ...state.connection, paused: true } });
+        return;
+      case 'listen': {
+        if (state?.connection.mode !== 'host' || server) throw new Error('Pause listening before changing networks.');
+        if (state.root !== root || await markerId(root) !== state.id) throw new Error('Workspace sync marker changed. Disconnect and set up sync again.');
+        const connection = { ...state.connection, address: action.address, paused: false };
+        await host(connection);
+        try {
+          await save({ ...state, connection });
+        } catch (cause) {
+          await stop();
+          throw cause;
+        }
+        return;
+      }
+      case 'pull':
+      case 'push':
+        if (state?.connection.mode !== 'pair') throw new Error('Use a paired workspace to pull or push.');
+        return run(action.kind);
       case 'now': return run();
       case 'copyCode':
-        if (!server) throw new Error('Start hosting first.');
+        if (!server || status().error) throw new Error('Start listening on the current network first.');
         copy(server.code);
         return;
       case 'disconnect':

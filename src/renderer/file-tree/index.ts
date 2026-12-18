@@ -30,6 +30,9 @@ export interface FileTreeOptions {
   /** The tree already knows the new paths when the shell retargets its tabs. */
   afterMove?(from: WsPath, to: WsPath, rewritten: WsPath[]): void;
   onMoveRefreshError?(to: WsPath): void;
+  /** Allow the shell to protect unsaved buffers before deleting a file or folder. */
+  beforeTrash?(path: WsPath): Promise<boolean>;
+  afterTrash?(paths: WsPath[]): void;
 }
 
 export type FileTreeHandle = FileTree & {
@@ -49,13 +52,15 @@ export type FileTreeHandle = FileTree & {
   refresh(): Promise<void>;
   /** Follow a confirmed move, including a move replayed by Undo or Redo. */
   followMove(from: WsPath, to: WsPath, rewritten?: WsPath[]): Promise<void>;
+  /** Keep the selection on its original item when its path or sort position changes. */
+  onMove(listener: (from: WsPath, to: WsPath) => void): () => void;
   /** Applies Settings → Sort files. */
   setSort(sort: TreeSort): void;
 };
 
 export class TreeCommandError extends Error {
-  constructor(readonly reason: string, command: TreeCommand) {
-    super(`${command.type} failed: ${reason}`);
+  constructor(readonly reason: string, command: TreeCommand, message?: string) {
+    super(message ?? `${command.type} failed: ${reason}`);
   }
 }
 
@@ -63,6 +68,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
   const { api, workspaceId } = options;
   const model = new TreeModel(options.caseInsensitive);
   const listeners = new Set<() => void>();
+  const moveListeners = new Set<(from: WsPath, to: WsPath) => void>();
   const notify = () => listeners.forEach((l) => l());
   const saveExpanded = () => void api.invoke('appState:set', workspaceId, EXPANDED_KEY, model.expandedPaths());
   const key = (path: WsPath) => model.key(path);
@@ -99,6 +105,7 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     arrange();
     saveOrder();
     savePins();
+    moveListeners.forEach((listener) => listener(from, to));
     options.afterMove?.(from, to, rewritten);
     saveExpanded();
     notify();
@@ -208,9 +215,13 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
           if (command.targetDir) model.reveal(dest);
           break;
         }
-        case 'trash':
-          check(await api.invoke('fs:trash', command.path), command);
+        case 'trash': {
+          if (options.beforeTrash && !(await options.beforeTrash(command.path))) return false;
+          const result = await api.invoke('ops:trash', command.path);
+          if (!result.ok) throw new TreeCommandError(result.reason, command, result.message);
+          options.afterTrash?.(result.operation.touched);
           break;
+        }
       }
       saveExpanded();
       await refresh();
@@ -219,6 +230,10 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    onMove(listener) {
+      moveListeners.add(listener);
+      return () => moveListeners.delete(listener);
     },
     connect: () =>
       api.on('watcher:externalChanges', (changes) => {

@@ -1,4 +1,5 @@
 import type { WsPath } from '../../contracts/paths';
+import type { SyncDirection } from '../../contracts/sync';
 import { wsBasename, wsDirname, wsJoin } from '../../shared/workspace-path';
 import { type Folder, type Manifest, hash } from './folder';
 
@@ -10,7 +11,7 @@ export interface SyncResult {
 }
 
 /** A client remembers the last agreed bytes. Never compare clocks across machines. */
-export async function reconcile(local: Folder, remote: Folder, baseline: Manifest): Promise<SyncResult> {
+export async function reconcile(local: Folder, remote: Folder, baseline: Manifest, direction: SyncDirection = 'now'): Promise<SyncResult> {
   const [here, there] = await Promise.all([local.list(), remote.list()]);
   const paths = new Set([...here.keys(), ...there.keys()]);
   const names = new Set<string>();
@@ -24,6 +25,7 @@ export async function reconcile(local: Folder, remote: Folder, baseline: Manifes
 
   const result: SyncResult = { baseline: new Map(), pushed: 0, pulled: 0, conflicts: [] };
   const removeDirs: WsPath[] = [];
+  const target = direction === 'push' ? there : here;
   const availableCopy = (copy: WsPath, digest: string) => {
     if (!names.has(copy.toLowerCase())) return true;
     // An interrupted run can leave one or both conflict copies behind.
@@ -44,6 +46,28 @@ export async function reconcile(local: Folder, remote: Folder, baseline: Manifes
     const a = here.get(path) ?? null, b = there.get(path) ?? null, old = baseline.get(path) ?? null;
     if (a === b) {
       if (a) result.baseline.set(path, a);
+      continue;
+    }
+    // Never acknowledge a change we didn't transfer. In particular, a pull
+    // must leave a local edit (or deletion) available to the next push.
+    if (direction !== 'now') {
+      const source = direction === 'push' ? a : b;
+      const destination = direction === 'push' ? b : a;
+      if (destination !== old) {
+        if (source !== old) result.conflicts.push(path);
+        if (old) result.baseline.set(path, old);
+        continue;
+      }
+      if (old === 'dir' && !source) {
+        removeDirs.push(path);
+        continue;
+      }
+      if (direction === 'push') await transfer(local, remote, path, b, a);
+      else await transfer(remote, local, path, a, b);
+      if (source) {
+        target.set(path, source);
+        result.baseline.set(path, source);
+      } else target.delete(path);
       continue;
     }
     if (old === 'dir' && (a === 'dir' || b === 'dir')) {
@@ -81,13 +105,16 @@ export async function reconcile(local: Folder, remote: Folder, baseline: Manifes
     if (next) result.baseline.set(path, next);
   }
   for (const path of removeDirs.reverse()) {
-    const keep = [...result.baseline.keys()].some(child => child.startsWith(path + '/'));
+    // A destination-only child can be absent from the shared baseline.
+    const children = direction === 'now' ? result.baseline : target;
+    const keep = [...children.keys()].some(child => child.startsWith(path + '/'));
     const localDir = here.has(path);
     if (keep) {
       // syncFile already creates missing ancestors.
       result.baseline.set(path, 'dir');
     } else if (localDir) await transfer(remote, local, path, 'dir', null);
     else await transfer(local, remote, path, 'dir', null);
+    if (!keep && direction !== 'now') target.delete(path);
   }
   return result;
 }

@@ -1,5 +1,6 @@
 import { Nearby } from './Nearby';
-import { syncAction, syncSummary, useSyncStatus } from '../sync';
+import type { SyncDirection } from '../../contracts/sync';
+import { syncAction, syncSummary, transfers, useSyncStatus } from '../sync';
 import { createDropHandler } from './drops';
 import { preferredView } from '../../shared/file-kind/views';
 import { fileKindOf } from '../../shared/file-kind';
@@ -60,6 +61,7 @@ import { clampSidebarWidth } from './sidebar-width';
 import { RecoveryNotices, useWorkspaceExit } from './recovery';
 import { ViewBoundary } from './ViewBoundary';
 import { useTabHolds } from './tab-holds';
+import { useTreeHistory } from './tree-history';
 import './app-shell.css';
 
 /** Per workspace: the pane session (Phase 3 decision 4). */
@@ -103,6 +105,10 @@ export function AppShell() {
     if (!registry) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
+      // The tree queues these keys behind pending file operations. Inline
+      // rename fields keep native text undo, including with a custom keymap.
+      if (!document.body.inert && e.target instanceof Element && e.target.closest('.file-tree__scroll') &&
+          (e.metaKey || e.ctrlKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase())) return;
       if (document.body.inert || registry.dispatch(e)) {
         e.preventDefault();
         e.stopPropagation();
@@ -200,7 +206,19 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   );
   /** Only a tab the user opens takes focus; tabs restored at startup do not. */
   const [focusTab, setFocusTab] = useState<string | null>(null);
+  const focusEditor = useRef<() => void>(null);
+  const [treeFocused, setTreeFocused] = useState(false);
+  const trackFocus = (target: EventTarget) => {
+    if (!(target instanceof Element) || target.closest('.app-shell__undo-group, .pane-more, .palette')) return;
+    const inTree = !!target.closest('.file-tree__scroll');
+    setTreeFocused(inTree);
+    if (inTree) setFocusTab(null);
+  };
   const sync = useSyncStatus(workspace.sessionId);
+  function transfer(kind: SyncDirection) {
+    void syncAction(workspace.sessionId, { kind }, buffers)
+      .then(result => setNotice(syncSummary(result))).catch(error => setNotice(String(error)));
+  }
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
   const [taskPrompt, setTaskPrompt] = useState<TaskSource | null>(null);
@@ -276,16 +294,32 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     [engine],
   );
 
+  const unsavedUnder = useCallback((path: WsPath) =>
+    buffers.unsavedPaths().filter(p => wsIsWithin(p, path, info.caseInsensitivePaths)), [buffers, info]);
   const tree = useMemo<FileTreeHandle>(
     () =>
       createFileTree({
         api,
         workspaceId: workspace.id,
         caseInsensitive: info.caseInsensitivePaths,
+        async beforeTrash(path) {
+          if (buffers.isAutoSave()) await Promise.all(unsavedUnder(path).map(p => buffers.save(p)));
+          if (!unsavedUnder(path).length) return true;
+          setNotice('Save or resolve unsaved changes before moving this item to Trash.');
+          return false;
+        },
+        // Closing clean tabs is driven by the tree. Reading a missing file as
+        // an external edit would leave a spurious conflict blocking Undo.
+        afterTrash: paths => paths.filter(p => buffers.hasUnsaved(p)).forEach(p => void buffers.refresh(p)),
         // VISION Clarification 7: show what a move rewrites before it runs, unless the workspace says always.
         async confirmMove(from, to) {
           const image = fileKindOf(from) === 'image';
           if (image && buffers.isAutoSave()) await buffers.flushAll();
+          else if (buffers.isAutoSave()) await Promise.all(unsavedUnder(from).map(p => buffers.save(p)));
+          if (unsavedUnder(from).length) {
+            setNotice('Save or resolve unsaved changes before moving or renaming this item.');
+            return null;
+          }
           const skip = buffers.unsavedPaths();
           const plan = await api.invoke('refs:planMove', from, to, skip);
           const update: MoveOptions = { rewriteReferences: true, skip };
@@ -307,7 +341,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         },
         onMoveRefreshError: (to) => setNotice(`Moved to ${to}. Could not refresh the file list.`),
       }),
-    [workspace.id, info, buffers],
+    [workspace.id, info, buffers, unsavedUnder],
   );
   const fileTab = useCallback((path: WsPath, view?: ViewMode): TabContent => ({
     type: 'file', path, view: view ?? preferredView(path, engine.settings()?.defaultViews),
@@ -466,24 +500,27 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
    */
   const lastReplace = useRef<{ path: WsPath; pane: string; tab: string; previous: TabContent; at: number } | null>(null);
   const openInPlace = useCallback(
-    (path: WsPath, view?: ViewMode) => {
+    (path: WsPath, view?: ViewMode, focus = true) => {
       setDrawerOpen(false);
       const l = latest.current;
       const content = fileTab(path, view);
       const pane = l ? findPane(l, l.activePane) : undefined;
       const tab = activeTab(pane);
-      if (tab && sameContent(tab.content, content)) return;
+      if (tab && sameContent(tab.content, content)) {
+        if (focus) focusEditor.current?.();
+        return;
+      }
       // A terminal is never replaced (its shell would die), a dirty file in Manual Save stays open, and a file already open in the pane is focused.
       const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.hasUnsaved(tab.content.path);
       if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual || pane.tabs.some((t) => sameContent(t.content, content))) {
         lastReplace.current = null;
-        openContent(content);
+        openContent(content, undefined, focus);
         return;
       }
       const fresh: Tab = { id: newId(), content };
       lastReplace.current = { path, pane: pane.id, tab: fresh.id, previous: tab.content, at: performance.now() };
       setLayout((cur) => (cur ? applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId) : cur));
-      setFocusTab(fresh.id);
+      setFocusTab(focus ? fresh.id : null);
     },
     [openContent, buffers, setLayout, fileTab],
   );
@@ -724,34 +761,28 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       if (op.kind === 'move' && op.from && op.touched[0]) {
         await tree.followMove(op.from, op.touched[0]);
       } else await tree.refresh();
-      for (const path of op.touched) await buffers.refresh(path);
+      for (const path of op.touched) {
+        if (op.kind !== 'trash' || buffers.hasUnsaved(path)) await buffers.refresh(path);
+      }
     },
     [tree, buffers],
   );
 
-  const allowTaskAction = useCallback((op: OperationSummary) => {
+  const allowOperation = useCallback((op: OperationSummary) => {
+    if (op.kind === 'trash' || op.kind === 'move') {
+      const source = op.undone && op.from ? op.from : op.touched[0];
+      if (source && unsavedUnder(source).length) {
+        setNotice('Save or resolve unsaved changes before undoing or redoing this file change.');
+        return false;
+      }
+    }
     if (op.kind !== 'addTask' || !op.touched.some((path) => buffers.hasUnsaved(path))) return true;
     setNotice('The board has unsaved changes. Review them before undoing or redoing this task.');
     return false;
-  }, [buffers]);
+  }, [buffers, unsavedUnder]);
 
-  const undoLatestOperation = useCallback(async () => {
-    const list = await api.invoke('ops:list');
-    const target = list.find((o) => !o.undone);
-    if (!target || !allowTaskAction(target)) return;
-    const res = await api.invoke('ops:undo', target.id, false);
-    if (res.ok) await undone(target);
-    else setNotice(res.reason === 'changedSince' ? 'Files changed since that operation — review it in Recent Operations.' : `Undo failed: ${res.message ?? res.reason}`);
-  }, [undone, allowTaskAction]);
-
-  const redoLatestOperation = useCallback(async () => {
-    const list = await api.invoke('ops:list');
-    const target = list.find((o) => o.undone);
-    if (!target || !allowTaskAction(target)) return;
-    const res = await api.invoke('ops:redo', target.id, false);
-    if (res.ok) await redone(target);
-    else setNotice(res.reason === 'changedSince' ? 'Files changed since that undo — review it in Recent Operations.' : `Redo failed: ${res.message ?? res.reason}`);
-  }, [redone, allowTaskAction]);
+  const { operations, actions } = useTreeHistory(allowOperation, undone, redone, setNotice);
+  const treeHistory = treeFocused && !notebookMode && !collapsed && !layout?.zen ? actions : undefined;
 
   // A move made outside the app had its references rewritten in main: show it with Undo.
   useEffect(
@@ -840,10 +871,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         id: 'undoActive',
         title: 'Undo',
         enabled: () => {
+          if (treeHistory) return !!treeHistory.undoLabel;
           const t = active().tab;
           return Boolean(t && getUndoRedo(t.id)?.canUndo());
         },
         run: () => {
+          if (treeHistory) return treeHistory.undo();
           const t = active().tab;
           if (t) getUndoRedo(t.id)?.undo();
         },
@@ -852,10 +885,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         id: 'redoActive',
         title: 'Redo',
         enabled: () => {
+          if (treeHistory) return !!treeHistory.redoLabel;
           const t = active().tab;
           return Boolean(t && getUndoRedo(t.id)?.canRedo());
         },
         run: () => {
+          if (treeHistory) return treeHistory.redo();
           const t = active().tab;
           if (t) getUndoRedo(t.id)?.redo();
         },
@@ -904,6 +939,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         id: 'focusTree',
         title: 'Focus File Tree',
         run: () => {
+          setWideCollapsed(false);
+          setDrawerOpen(true);
           if (latest.current?.zen) dispatch({ type: 'toggleZen' });
           requestAnimationFrame(() => {
             sidebar.current?.querySelector<HTMLElement>('.file-tree__scroll')?.focus({ preventScroll: true });
@@ -988,7 +1025,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       },
     ];
     return registry.register(commands);
-  }, [registry, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, viewModes, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, treeHistory, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, viewModes, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -1014,6 +1051,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         buffers={buffers}
         fatigue={fatigue}
         focusTab={focusTab}
+        focusEditor={active ? focusEditor : undefined}
+        treeHistory={active ? treeHistory : undefined}
         bufferReady={bufferReady}
         dispatch={dispatch}
         onPainted={painted}
@@ -1033,13 +1072,15 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         notebookMode={notebookMode}
       />
     ),
-    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, workspace.sessionId, terminals, registry, tree, autoSave, engine, notebookMode],
+    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, treeHistory, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, workspace.sessionId, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
   return (
     <FileIconTheme.Provider value={settings?.fileIconTheme ?? 'default'}>
     <div
       className={`app-shell${narrow ? ' is-narrow' : ''}${collapsed ? ' is-collapsed' : ''}${layout?.zen ? ' is-zen' : ''}${notebookMode ? ' is-notebook' : ''}`}
+      onFocusCapture={e => trackFocus(e.target)}
+      onPointerDownCapture={e => trackFocus(e.target)}
       style={sidebarWidth === null ? undefined : ({ '--app-sidebar-width': `${sidebarWidth}px` } as CSSProperties)}
     >
       <aside className="app-shell__sidebar" ref={sidebar} hidden={layout?.zen}>
@@ -1063,10 +1104,20 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
             <span className="app-shell__title">{workspace.label}</span>
             <Icon name="down" />
           </button>
-          {(sync?.mode === 'pair' || sync?.mode === 'cloud') && <button type="button" className="app-shell__icon" data-testid="sync-now"
-            title={sync.busy ? 'Syncing…' : 'Sync now'} aria-label="Sync workspace now" disabled={sync.busy}
-            onClick={() => void syncAction(workspace.sessionId, { kind: 'now' }, buffers)
-              .then(result => setNotice(syncSummary(result))).catch(error => setNotice(String(error)))}>
+          {sync?.mode === 'pair' && <>
+            <button type="button" className="app-shell__icon" data-testid="sync-now" popoverTarget="workspace-sync"
+              title={sync.busy ? 'Syncing…' : 'Pull or push changes'} aria-label="Workspace sync" disabled={sync.busy}>
+              <Icon name="sync" />
+            </button>
+            <div id="workspace-sync" className="workspace-sync" popover="auto" role="group" aria-label="Transfer changes">
+              {transfers.map(({ kind, label }) => <button key={kind} type="button" className="app-shell__icon"
+                popoverTarget="workspace-sync" popoverTargetAction="hide" disabled={sync.busy} onClick={() => transfer(kind)}>
+                <Icon name={kind === 'now' ? 'sync' : kind} />{label}
+              </button>)}
+            </div>
+          </>}
+          {sync?.mode === 'cloud' && <button type="button" className="app-shell__icon" data-testid="sync-now"
+            title={sync.busy ? 'Syncing…' : 'Sync now'} aria-label="Sync workspace now" disabled={sync.busy} onClick={() => transfer('now')}>
             <Icon name="sync" />
           </button>}
           <button type="button" className="app-shell__icon" data-testid="open-settings" title="Settings"
@@ -1101,10 +1152,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               activePath={activePath}
               renameRequest={renameRequest}
               caseInsensitive={info.caseInsensitivePaths}
-              onOpen={openInPlace}
+              onOpen={(path, focus) => openInPlace(path, undefined, focus || narrow)}
+              onFocusEditor={() => focusEditor.current?.()}
               onOpenInNewTab={openInNewTab}
-              onUndoOperation={() => void undoLatestOperation()}
-              onRedoOperation={() => void redoLatestOperation()}
+              onUndoOperation={actions.undo}
+              onRedoOperation={actions.redo}
               creationItems={creationItems}
               onNewFile={(dir) => void createDocument(dir, 'file')}
               extraItems={(row, selectedPaths) => {
@@ -1136,7 +1188,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         <div className="workspace-foot">
           {!notebookMode && <>
             {shows(settings, 'showRecentOperations') && <RecentOperations
-              allowAction={allowTaskAction}
+              ops={operations}
+              allowAction={allowOperation}
               onUndone={(op) => void undone(op)}
               onRedone={(op) => void redone(op)}
               onShowHistory={(path) => openContent({ type: 'history', path })}
@@ -1221,7 +1274,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               build: async (exclude) => taskBundle(createdTask, exclude),
             })}>Preview context</button>
             <button type="button" data-testid="task-undo" onClick={async () => {
-              if (!allowTaskAction(createdTask.operation)) return;
+              if (!allowOperation(createdTask.operation)) return;
               const result = await api.invoke('ops:undo', createdTask.operation.id, false);
               if (result.ok) await undone(createdTask.operation);
               else if (result.reason === 'changedSince') {

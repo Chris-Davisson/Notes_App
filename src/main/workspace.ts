@@ -401,6 +401,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     current().startBackground();
     return current().ops.move(from, to, options);
   });
+  handle('ops:trash', (path) => current().ops.trash(path));
   handle('ops:repairReference', (source, raw, target) => current().ops.repairReference(source, raw, target));
   handle('ops:addTask', (request, sessionId) => current(sessionId ?? '').ops.addTask(request));
   /** Current text of a file for the reference index, or null. */

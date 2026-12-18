@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useContext, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useId, useContext, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
@@ -22,6 +22,7 @@ import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { ViewRenderer } from '../view-renderers/ViewRenderer';
 import { ViewBoundary } from './ViewBoundary';
 import { displayPageTitle } from './binder-model';
+import type { TreeHistory } from './tree-history';
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
 const UNDO_HINT = IS_MAC ? 'Undo (⌘Z)' : 'Undo (Ctrl+Z)';
@@ -48,6 +49,8 @@ export interface PaneViewProps {
   fatigue: ConflictFatigue;
   /** The tab that takes focus when it mounts (one the user just opened), or null. */
   focusTab: string | null;
+  focusEditor?: Ref<() => void>;
+  treeHistory?: TreeHistory;
   /** Whether the tab's buffer hold has landed, so its text view can mount. */
   bufferReady(tab: Tab): boolean;
   dispatch(command: LayoutCommand): void;
@@ -98,7 +101,20 @@ export function PaneView(props: PaneViewProps) {
       setPreparingDocument(false);
     }
   };
-  const undoRedo = useUndoRedo(tab?.id);
+  const editorHistory = useUndoRedo(tab?.id);
+  const { treeHistory } = props;
+  const contentRef = useRef<HTMLDivElement>(null);
+  const focusEditor = useCallback(() => {
+    const pane = contentRef.current;
+    if (!pane) return;
+    // If Tab arrives before a lazy editor mounts, the pane holds focus. Only
+    // transfer it when ready if the user hasn't moved elsewhere by then.
+    pane.focus({ preventScroll: true });
+    const focus = getUndoRedo(tab?.id)?.focus;
+    if (focus) focus();
+    else pane.querySelector<HTMLElement>('.whiteboard, .nb-page, .kb-root, .article, iframe, audio, video')?.focus({ preventScroll: true });
+  }, [tab?.id]);
+  useImperativeHandle(props.focusEditor, () => focusEditor, [focusEditor]);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
   const collapsed = useSyncExternalStore(fatigue.subscribe, () => (path ? fatigue.isCollapsed(path) : false));
   const showMakeTask = useShows('showMakeTask');
@@ -119,8 +135,9 @@ export function PaneView(props: PaneViewProps) {
   const onReady = useCallback(() => {
     if (!tab) return;
     setReadyTab(tab.id);
+    if (contentRef.current === document.activeElement) focusEditor();
     onPainted(tab);
-  }, [tab, onPainted]);
+  }, [tab, onPainted, focusEditor]);
 
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
@@ -155,16 +172,17 @@ export function PaneView(props: PaneViewProps) {
   const [showFormatting, setShowFormatting] = useState(false);
   const actions = (
     <>
-      {undoRedo.available && (
+      {(treeHistory || editorHistory.available) && (
         <span className="app-shell__undo-group" role="group" aria-label="Undo and Redo">
           <button
             type="button"
             className="app-shell__icon"
             data-testid="pane-undo"
-            disabled={!undoRedo.canUndo}
-            title={UNDO_HINT}
+            disabled={treeHistory ? !treeHistory.undoLabel : !editorHistory.canUndo}
+            title={treeHistory ? (treeHistory.undoLabel ? 'Undo ' + treeHistory.undoLabel : 'No file change to undo') : UNDO_HINT}
             aria-label="Undo"
-            onClick={() => getUndoRedo(tab?.id)?.undo()}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => treeHistory ? treeHistory.undo() : getUndoRedo(tab?.id)?.undo()}
           >
             <Icon name="undo" />
           </button>
@@ -172,10 +190,11 @@ export function PaneView(props: PaneViewProps) {
             type="button"
             className="app-shell__icon"
             data-testid="pane-redo"
-            disabled={!undoRedo.canRedo}
-            title={REDO_HINT}
+            disabled={treeHistory ? !treeHistory.redoLabel : !editorHistory.canRedo}
+            title={treeHistory ? (treeHistory.redoLabel ? 'Redo ' + treeHistory.redoLabel : 'No file change to redo') : REDO_HINT}
             aria-label="Redo"
-            onClick={() => getUndoRedo(tab?.id)?.redo()}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => treeHistory ? treeHistory.redo() : getUndoRedo(tab?.id)?.redo()}
           >
             <Icon name="redo" />
           </button>
@@ -322,6 +341,8 @@ export function PaneView(props: PaneViewProps) {
         </div>
       )}
       <div
+        ref={contentRef}
+        tabIndex={-1}
         className="app-shell__content"
         data-hide-format={props.zen && !showFormatting ? true : undefined}
         data-testid={active ? 'pane-ready' : 'pane'}
@@ -334,7 +355,7 @@ export function PaneView(props: PaneViewProps) {
           alternate={path && alternate ? { label: viewLabelFor(path, alternate), open: () => switchView(alternate) } : undefined}
           fallback={tab && path && view === 'code' && hasSourceBackup(path) && buffer && buffer.readOnlyReason !== 'binary' ? (
             <Suspense fallback={<div role="status">Opening text editor…</div>}>
-              <SourceFallback path={path} viewKey={tab.id} buffers={buffers} autoFocus={props.focusTab === tab.id} />
+              <SourceFallback path={path} viewKey={tab.id} buffers={buffers} autoFocus={props.focusTab === tab.id} onReady={onReady} />
             </Suspense>
           ) : undefined}
           onFailure={onReady}

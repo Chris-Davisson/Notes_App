@@ -20,6 +20,8 @@ export async function checkCodeEditors(page, workspace) {
     await lines.elementHandle());
     await delay(600);
     assert.equal(await disk(file), sample, 'opening formatted code must not write to disk');
+    assert.ok(await page.getByTestId('file-tree').getByRole('tree').evaluate((tree) => tree === document.activeElement));
+    await page.keyboard.press('Tab');
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+a' : 'Control+a');
     const edited = sample.replace('42', '84');
     await page.keyboard.insertText(edited);

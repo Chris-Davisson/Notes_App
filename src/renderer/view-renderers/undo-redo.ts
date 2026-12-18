@@ -10,6 +10,8 @@ import { behavior } from '../../shared/config';
  * reflect live `canUndo`/`canRedo` state and trigger the active view's stack.
  */
 export interface UndoRedoController {
+  /** Focus an already mounted editor without rebuilding its text model or edit history. */
+  focus?(): void;
   canUndo(): boolean;
   canRedo(): boolean;
   undo(): boolean;

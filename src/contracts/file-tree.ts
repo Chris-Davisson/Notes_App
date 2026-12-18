@@ -50,8 +50,9 @@ export interface FileTree {
 export interface FileTreeViewProps {
   tree: FileTree;
   activePath: WsPath | null;
-  /** A click (or Enter): the file replaces the active tab (Phase 3 decision 1). */
-  onOpen(path: WsPath): void;
+  /** Preview in the active tab. Explicit opens such as Enter also move focus into the file. */
+  onOpen(path: WsPath, focusEditor?: boolean): void;
+  onFocusEditor?(): void;
   /** A double-click, or Open in New Tab: the file gets a tab of its own. */
   onOpenInNewTab(path: WsPath): void;
 }

@@ -197,3 +197,60 @@ it('clones into a new named subfolder without uploading anything from its parent
   expect(await note('Cloud/A/Plan.md')).toBe('later');
   expect((await success(b)).changes).toEqual({ pushed: 0, pulled: 0, conflicts: [] });
 });
+
+it('retains the common revision for skipped edits and deletions until the opposite transfer', async () => {
+  const folder = (name: string) => diskFolder(ws.abs(name), cloudWriter(ws.abs(name), trash), async () => {});
+  const here = folder('A'), there = folder('B');
+  const { baseline } = await reconcile(here, there, new Map());
+  await edit('B/Plan.md', 'new shared plan');
+  await unlink(ws.abs('A/Local.page'));
+  await edit('A/New.md', 'only here');
+  const pulled = await reconcile(here, there, baseline, 'pull');
+  expect(pulled).toMatchObject({ pushed: 0, pulled: 1, conflicts: [] });
+  expect(await note('A/Plan.md')).toBe('new shared plan');
+  expect(await note('B/Local.page')).toBe('local');
+  expect(await readdir(ws.abs('B'))).not.toContain('New.md');
+  await rm(ws.abs('B/Assets'), { recursive: true });
+  const pushed = await reconcile(here, there, pulled.baseline, 'push');
+  expect(pushed).toMatchObject({ pushed: 2, pulled: 0, conflicts: [] });
+  expect(await note('B/New.md')).toBe('only here');
+  expect(await readdir(ws.abs('B'))).not.toContain('Local.page');
+  expect(await readdir(ws.abs('A/Assets'))).toContain('pic.png');
+  expect(await reconcile(here, there, pushed.baseline, 'pull')).toMatchObject({ pushed: 0, pulled: 2 });
+  expect(await readdir(ws.abs('A'))).not.toContain('Assets');
+});
+
+it('skips conflicting edits and edit/delete races in either direction without writing conflict copies', async () => {
+  const folder = (name: string) => diskFolder(ws.abs(name), cloudWriter(ws.abs(name), trash), async () => {});
+  const here = folder('A'), there = folder('B');
+  const { baseline } = await reconcile(here, there, new Map());
+  await edit('A/Plan.md', 'local');
+  await edit('B/Plan.md', 'shared');
+  await unlink(ws.abs('B/Local.page'));
+  await edit('A/Local.page', 'updated');
+  const pulled = await reconcile(here, there, baseline, 'pull');
+  const pushed = await reconcile(here, there, pulled.baseline, 'push');
+  for (const result of [pulled, pushed]) {
+    expect(result).toEqual({ pushed: 0, pulled: 0, conflicts: ['Local.page', 'Plan.md'], baseline });
+  }
+  expect(await note('A/Plan.md')).toBe('local');
+  expect(await note('B/Plan.md')).toBe('shared');
+  expect(await note('A/Local.page')).toBe('updated');
+  expect(await readdir(ws.abs('B'))).not.toContain('Local.page');
+  for (const root of ['A', 'B']) expect((await readdir(ws.abs(root))).some(name => name.includes('conflict'))).toBe(false);
+  expect((await reconcile(here, there, pushed.baseline)).conflicts).toEqual(['Local.page', 'Plan.md']);
+  expect(await note('B/Local.page')).toBe('updated');
+});
+
+it('keeps a destination-only child against a folder deletion and can send it on the next push', async () => {
+  const folder = (name: string) => diskFolder(ws.abs(name), cloudWriter(ws.abs(name), trash), async () => {});
+  const here = folder('A'), there = folder('B');
+  const { baseline } = await reconcile(here, there, new Map());
+  await edit('A/Assets/new.md', 'new');
+  await rm(ws.abs('B/Assets'), { recursive: true });
+  const pulled = await reconcile(here, there, baseline, 'pull');
+  expect(await readdir(ws.abs('A/Assets'))).toEqual(['new.md']);
+  expect(await readdir(ws.abs('B'))).not.toContain('Assets');
+  await reconcile(here, there, pulled.baseline, 'push');
+  expect(await note('B/Assets/new.md')).toBe('new');
+});

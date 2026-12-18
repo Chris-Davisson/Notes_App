@@ -105,6 +105,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     if (place) surface.restorePlace(place);
     const releaseCommands = holdMarkdownCommands(services);
     const releaseUndoRedo = registerUndoRedo(viewKey, {
+      focus: () => surface.focus(),
       canUndo: () => surface.canUndo(),
       canRedo: () => surface.canRedo(),
       undo: () => surface.undo(),

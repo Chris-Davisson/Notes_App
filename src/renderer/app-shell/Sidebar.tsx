@@ -7,30 +7,21 @@ import { api } from '../ipc';
 
 /** Recent Operations (VISION Clarification 8): every workspace operation with Undo and Redo, newest first. */
 export function RecentOperations({
+  ops,
   allowAction,
   onUndone,
   onRedone,
   onShowHistory,
 }: {
+  ops: OperationSummary[];
   allowAction(op: OperationSummary): boolean;
   onUndone(op: OperationSummary): void;
   onRedone?(op: OperationSummary): void;
   onShowHistory(path: WsPath): void;
 }) {
-  const [ops, setOps] = useState<OperationSummary[]>([]);
   const [expanded, setExpanded] = useState(false);
   const [confirm, setConfirm] = useState<{ op: OperationSummary; action: 'undo' | 'redo'; changed: WsPath[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    void api.invoke('ops:list').then((list) => live && setOps(list));
-    const off = api.on('ops:changed', setOps);
-    return () => {
-      live = false;
-      off();
-    };
-  }, []);
 
   const runAction = async (action: 'undo' | 'redo', op: OperationSummary, force: boolean) => {
     if (!allowAction(op)) return;
@@ -81,7 +72,7 @@ export function RecentOperations({
                     </button>
                   ))}
                   <span className="recent-ops__actions">
-                    {op.kind !== 'addTask' && <button type="button" className="app-shell__link" onClick={() => void runAction(confirm.action, op, true)}>
+                    {op.kind !== 'addTask' && op.kind !== 'trash' && <button type="button" className="app-shell__link" onClick={() => void runAction(confirm.action, op, true)}>
                       {confirm.action === 'undo' ? 'Undo anyway' : 'Redo anyway'}
                     </button>}
                     <button type="button" className="app-shell__link" onClick={() => setConfirm(null)}>

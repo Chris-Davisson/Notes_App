@@ -1,4 +1,6 @@
 import type { Blockquote, Definition, Nodes, PhrasingContent, RootContent } from 'mdast';
+import { SvgSequence } from '../view-renderers/SvgSequence';
+import { cycleInterval } from '../view-renderers/svg-frames';
 import { Fragment, type ReactNode } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { WhiteboardFiles } from '../../contracts/views';
@@ -57,6 +59,9 @@ export function renderMarkdown(text: string, context?: CardMarkdownContext): Rea
   } finally {
     ctx = null;
   }
+  // A live sequence subscribes to the current workspace's files. Never cache
+  // that subscription source across workspace sessions.
+  if (context?.links && text.includes('?cycle')) return out;
   rendered.set(key, out);
   if (rendered.size > CACHE_ENTRIES) rendered.delete(rendered.keys().next().value!);
   return out;
@@ -81,21 +86,20 @@ function rootBlocksWithBlanks(nodes: readonly RootContent[]): ReactNode {
   return out;
 }
 
-function imageSrc(url: string | undefined): string | null {
-  if (!ctx || !url || /^[a-z][a-z\d+.-]*:/i.test(url)) return null;
-  const path = resolveLinkTarget(ctx.boardPath, url);
-  const stat = path ? ctx.files.stat(path) : undefined;
-  return path && stat?.kind === 'file' ? mediaUrl(ctx.workspaceId, path, stat.mtimeMs) : null;
-}
-
 function image(url: string | undefined, alt: string | null | undefined): ReactNode {
-  const src = imageSrc(url);
-  if (src) {
-    return (
-      <span className="rich-image">
-        <img src={src} alt={alt ?? ''} loading="lazy" draggable={false} />
-      </span>
-    );
+  if (ctx && url && !/^[a-z][a-z\d+.-]*:/i.test(url)) {
+    const path = resolveLinkTarget(ctx.boardPath, url);
+    const stat = path ? ctx.files.stat(path) : undefined;
+    if (path && stat?.kind === 'file') {
+      const src = mediaUrl(ctx.workspaceId, path, stat.mtimeMs);
+      const interval = ctx.links && /\.svg$/i.test(path) && cycleInterval(url);
+      return (
+        <span className="rich-image">
+          {interval ? <SvgSequence key={url} path={path} workspaceId={ctx.workspaceId} files={ctx.files} src={src}
+            alt={alt ?? ''} interval={interval} /> : <img src={src} alt={alt ?? ''} loading="lazy" draggable={false} />}
+        </span>
+      );
+    }
   }
   return alt || url ? <span className="rich-image is-missing">{alt || url}</span> : null;
 }

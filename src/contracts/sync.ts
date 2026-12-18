@@ -1,12 +1,19 @@
+export type SyncDirection = 'pull' | 'push' | 'now';
+
 export type SyncAction =
+  | { kind: 'listen'; address: string }
+  | { kind: 'pause' | SyncDirection }
   | { kind: 'host'; address: string }
   | { kind: 'pair'; code: string }
-  | { kind: 'createCloud' | 'joinCloud' | 'now' | 'disconnect' | 'copyCode' };
+  | { kind: 'createCloud' | 'joinCloud' | 'disconnect' | 'copyCode' };
 
 export interface SyncStatus {
   mode: 'off' | 'host' | 'pair' | 'cloud';
   addresses: string[];
   destination?: string;
+  listening?: boolean;
+  discovery?: boolean;
+  direction?: SyncDirection;
   busy: boolean;
   last?: number;
   changes?: { pushed: number; pulled: number; conflicts: string[] };

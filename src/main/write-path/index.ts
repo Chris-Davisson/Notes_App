@@ -25,7 +25,7 @@ import { type IgnoreMatcher, isWriteTemp, WRITE_TEMP_PREFIX } from '../../shared
 import { extensionOf } from '../../shared/mime';
 import { pdfPageSizes } from '../../shared/pdf-pages';
 import { decode, encode } from '../../shared/text-codec';
-import { wsDirname, wsJoin, wsPathKey } from '../../shared/workspace-path';
+import { toWsPath, wsDirname, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { AccessError } from '../access';
 import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { toFileStat } from '../fs-stat';
@@ -76,6 +76,13 @@ class WriteConflict extends Error {
 }
 
 export type WritePath = ReturnType<typeof createWritePath>;
+
+/** Main-only. Keep original bytes, including native documents, outside renderer IPC. */
+export interface TrashSnapshot {
+  path: WsPath;
+  entries: Map<WsPath, { mode: number; mtimeMs: number; bytes: Buffer | null }>;
+  size: number;
+}
 
 export function createWritePath(options: WritePathOptions) {
   const fs = options.fs ?? nodeFs;
@@ -155,12 +162,13 @@ export function createWritePath(options: WritePathOptions) {
   }
 
   /** Recheck the target after staging, including after every retry delay. */
-  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array, current?: Stats | null, expect = true, mode = current?.mode): Promise<FileStat> {
+  async function atomicWrite(path: WsPath, absolute: string, bytes: Uint8Array, current?: Stats | null, expect = true, mode = current?.mode, mtimeMs?: number): Promise<FileStat> {
     const tmp = tempBeside(absolute);
     let renamed = false;
     try {
       await fs.writeFile(tmp, bytes, { flag: 'wx', ...(mode === undefined ? {} : { mode: mode & 0o777 }) });
       if (!current) {
+        if (mtimeMs !== undefined) await nodeFs.utimes(tmp, new Date(), mtimeMs / 1000);
         try {
           return await publishNew(path, tmp, absolute);
         } catch (error) {
@@ -201,7 +209,8 @@ export function createWritePath(options: WritePathOptions) {
     return (await loadRichDocs()).markdownToRichDoc(format, text, original);
   }
 
-  async function guard(run: () => Promise<MutationResult>): Promise<MutationResult> {
+  type MutationWith<T> = (Extract<MutationResult, { ok: true }> & T) | Extract<MutationResult, { ok: false }>;
+  async function guard<T = unknown>(run: () => Promise<MutationWith<NoInfer<T>>>): Promise<MutationWith<T>> {
     try {
       return await run();
     } catch (error) {
@@ -762,6 +771,90 @@ export function createWritePath(options: WritePathOptions) {
         await nodeFs.rmdir(absolute);
         options.onSynced?.([{ type: 'delete', path }]);
         return { ok: true, stat: toFileStat(path, s) };
+      }));
+    },
+
+    /** Keep an exact snapshot for tree Undo. Redo checks the whole subtree, including ignored names. */
+    trashForUndo(path: WsPath, maxBytes: number, expected?: TrashSnapshot) {
+      return locked([path], () => guard<{ snapshot: TrashSnapshot }>(async () => {
+        if (!path || toWsPath(path) !== path) throw new Error('Choose a file or folder inside the workspace.');
+        const snapshot: TrashSnapshot = { path, entries: new Map(), size: 0 };
+        const versions = new Map<string, Stats>();
+        const capture = async (item: WsPath) => {
+          const absolute = await options.access.resolve(item);
+          const s = await fs.lstat(absolute);
+          if (!s.isFile() && !s.isDirectory()) throw new Error('Cannot undo deletion of links or special files. Use the system file manager to delete this item.');
+          const prior = expected?.entries.get(item);
+          if (expected && (!prior || prior.mtimeMs !== s.mtimeMs || prior.mode !== s.mode || (prior.bytes === null) !== s.isDirectory())) {
+            throw new WriteConflict(toFileStat(item, s));
+          }
+          // Charge metadata even for empty files and folders to bound wide trees.
+          snapshot.size += (s.isFile() ? s.size : 0) + 512 + item.length * 2;
+          if (snapshot.size > maxBytes) throw new Error('This item is too large for Undo. Use the system file manager to delete it.');
+          const bytes = s.isFile() ? await fs.readFile(absolute) : null;
+          if (bytes && (bytes.length !== s.size || (prior?.bytes && !bytes.equals(prior.bytes)))) throw new WriteConflict(toFileStat(item, s));
+          versions.set(absolute, s);
+          snapshot.entries.set(item, { mode: s.mode, mtimeMs: s.mtimeMs, bytes: prior?.bytes ?? bytes });
+          if (s.isDirectory()) {
+            for (const name of await fs.readdir(absolute)) {
+              const child = wsJoin(item, name);
+              if (name.includes('\\') || isWriteTemp(name) || snapshot.entries.has(child)) throw new Error('Cannot safely undo deletion of this folder.');
+              await capture(child);
+            }
+          }
+        };
+        await capture(path);
+        if (expected && expected.entries.size !== snapshot.entries.size) throw new WriteConflict(null);
+        await hooks.beforeDelete(path);
+        // A save or a new child during History recording must stay on disk.
+        for (const [absolute, before] of versions) {
+          if (!sameVersion(before, await fs.lstat(absolute))) throw new WriteConflict(null);
+        }
+        const absolute = await options.access.resolve(path);
+        for (const item of snapshot.entries.keys()) options.watcher.expectSelfChange({ type: 'absent', path: item });
+        await options.trash(absolute);
+        changed([{ type: 'delete', path }]);
+        return { ok: true, stat: toFileStat(path, versions.get(absolute)!), snapshot };
+      }));
+    },
+
+    /** Recreate only missing entries, using exclusive creation for every file and folder. */
+    restoreTrash(snapshot: TrashSnapshot) {
+      const { path, entries } = snapshot;
+      return locked([...entries.keys()], () => guard<{ restored: Map<WsPath, FileStat> }>(async () => {
+        const target = await options.access.resolve(path, 'new');
+        if (await stat(target)) return { ok: false, reason: 'exists' };
+        const parents = await ensureParentDirs(path, target);
+        const restored = new Map<WsPath, FileStat>();
+        try {
+          for (const [item, entry] of entries) {
+            const absolute = await options.access.resolve(item, 'new');
+            if (entry.bytes === null) {
+              await fs.mkdir(absolute, { mode: entry.mode & 0o777 });
+              const dir = toFileStat(item, await fs.lstat(absolute));
+              restored.set(item, dir);
+              options.watcher.expectSelfChange({ type: 'present', path: item, mtimeMs: dir.mtimeMs, size: 0 });
+            } else {
+              const file = await atomicWrite(item, absolute, entry.bytes, null, true, entry.mode, entry.mtimeMs);
+              restored.set(item, file);
+              if (!ignored(item) && file.size <= options.textSizeLimitBytes) {
+                const read = await this.readText(item);
+                if (read.ok) await hooks.afterWrite(item, read.content.text, 'restore');
+              }
+            }
+          }
+          // Creating children changes directory timestamps.
+          for (const [item, entry] of entries) {
+            if (entry.bytes !== null) continue;
+            const absolute = await options.access.resolve(item);
+            const dir = toFileStat(item, await fs.lstat(absolute));
+            restored.set(item, dir);
+            options.watcher.expectSelfChange({ type: 'present', path: item, mtimeMs: dir.mtimeMs, size: 0 });
+          }
+          return { ok: true, stat: restored.get(path)!, restored };
+        } finally {
+          changed([...parents, ...restored.values()].filter((s) => !ignored(s.path)).map((stat) => ({ type: 'create', stat })));
+        }
       }));
     },
 

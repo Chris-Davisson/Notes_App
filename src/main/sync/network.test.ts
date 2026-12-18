@@ -89,3 +89,57 @@ it('resumes the same invitation after a host restart, catches up offline changes
     await ws.dispose();
   }
 });
+
+it('only answers the paired clone, finds a moved listener and stops answering on pause', async () => {
+  const { locateMain } = await import('./discovery');
+  const ws = await tempWorkspace({ 'Main/Home.md': 'home', 'Peer/Here.md': 'here' });
+  const address = '127.0.0.1';
+  const interfaces = vi.spyOn(network, 'addresses').mockReturnValue([{
+    address, family: 'IPv4', netmask: '255.0.0.0', cidr: address + '/8', internal: true, mac: '00:00:00:00:00:00',
+  }]);
+  let code = '';
+  const open = (name: string) => createSync({
+    root: ws.abs(name), file: ws.abs('profile/sync/' + name + '.json'),
+    writer: cloudWriter(ws.abs(name), unlink), trash: unlink,
+    copy: value => { code = value; }, changed() {},
+  });
+  let main = open('Main');
+  const client = open('Peer');
+  const signal = new AbortController().signal;
+  try {
+    expect(await main.action({ kind: 'host', address })).toMatchObject({ listening: true, discovery: true });
+    await main.action({ kind: 'copyCode' });
+    const original = code;
+    const stale = code.replace(/:\d+:/, ':1:');
+    expect(await locateMain(stale, signal)).toBe(code);
+    expect(main.status().last).toBeUndefined();
+    const unrelated = stale.replace(parseCode(code).key, newKey());
+    expect(await locateMain(unrelated, signal)).toBe(unrelated);
+    expect((await client.action({ kind: 'pair', code })).error).toBeUndefined();
+    interfaces.mockReturnValueOnce([]);
+    expect(main.status().error).toMatch(/address is unavailable/);
+    expect(await main.action({ kind: 'pause' })).toMatchObject({ mode: 'host', listening: false, discovery: false });
+    await main.close();
+    main = open('Main');
+    expect(await main.restore()).toMatchObject({ mode: 'host', listening: false });
+    expect(await locateMain(stale, signal)).toBe(stale);
+    await expect(peer(code, signal).list()).rejects.toThrow();
+    await writeFile(ws.abs('Peer/Here.md'), 'local');
+    await writeFile(ws.abs('Main/Home.md'), 'remote');
+    expect(await main.action({ kind: 'listen', address })).toMatchObject({ listening: true });
+    await main.action({ kind: 'copyCode' });
+    expect(code).toBe(original);
+    expect((await client.action({ kind: 'pull' })).changes).toEqual({ pulled: 1, pushed: 0, conflicts: [] });
+    expect(await readFile(ws.abs('Peer/Home.md'), 'utf8')).toBe('remote');
+    expect(await readFile(ws.abs('Main/Here.md'), 'utf8')).toBe('here');
+    await writeFile(ws.abs('Main/Home.md'), 'newer');
+    expect((await client.action({ kind: 'push' })).changes).toEqual({ pulled: 0, pushed: 1, conflicts: [] });
+    expect(await readFile(ws.abs('Main/Here.md'), 'utf8')).toBe('local');
+    expect(await readFile(ws.abs('Peer/Home.md'), 'utf8')).toBe('remote');
+  } finally {
+    await client.close();
+    await main.close();
+    interfaces.mockRestore();
+    await ws.dispose();
+  }
+});

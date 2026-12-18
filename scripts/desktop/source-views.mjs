@@ -1,11 +1,12 @@
 /** Exercise the extracted Windows package or a local production build. */
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
+import { testFileTree } from './file-tree.mjs';
 
 const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-text-'));
 const workspace = join(root, 'Workspace');
@@ -17,6 +18,10 @@ let app;
 try {
   await mkdir(profile);
   await mkdir(workspace);
+  await cp(new URL('../../fixtures/svg-cycle/', import.meta.url), join(workspace, 'Art'), { recursive: true });
+  await mkdir(join(workspace, 'Browse', 'Archive'), { recursive: true });
+  await writeFile(join(workspace, 'Browse', 'A.md'), '');
+  await writeFile(join(workspace, 'Browse', 'B.md'), 'Keep this\r\n');
   for (const name of ['Switch.md', 'Default.md']) await writeFile(join(workspace, name), sample);
   const html = '<body>\r\n  <p>Windows</p>\r\n</body>\r\n';
   for (const name of ['Preview.html', 'Source.htm']) await writeFile(join(workspace, name), html);
@@ -64,6 +69,34 @@ try {
   await open('Default.md');
   await show.waitFor();
   await resize(...originalSize);
+  await testFileTree({ app, page, workspace, saved });
+
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open('Art');
+  await open('Art/Sequence.md');
+  const animation = page.getByRole('group', { name: 'SVG animation' });
+  const frameLoaded = (path) => page.waitForFunction(name => {
+    const img = document.querySelector('.svg-sequence img, .media-view--image img');
+    return img?.currentSrc.includes(name) && img.complete && img.naturalWidth > 0;
+  }, path);
+  await frameLoaded('page-02.svg');
+  await animation.getByText('Pause').click();
+  const paused = await animation.innerText();
+  await delay(800);
+  assert.equal(await animation.innerText(), paused);
+  await animation.getByLabel('Next frame').click();
+  assert.notEqual(await animation.innerText(), paused);
+  await open('Art/page-01.svg');
+  await animation.getByLabel('Frame duration').selectOption('250');
+  await animation.getByText('Play').click();
+  await frameLoaded('page-03.svg');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open('Art/Sequence.md');
+  await animation.getByText('Play').waitFor();
+  await frameLoaded('page-01.svg');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await open('Art');
+  console.log('OK  SVG playback in Article and Preview, frame stepping and reduced motion');
   await by('open-settings').click();
   await by('settings-tab-general').click();
   // Simulate a different build and intercept the browser handoff without downloading anything.
@@ -106,6 +139,7 @@ try {
   await saved('Properties.md', note.replace('status: draft\r\n', ''));
   await open('Properties.md');
   await page.locator('[aria-label="Remove tags"]').waitFor({ state: 'attached' });
+  await page.keyboard.press('Tab');
   assert.ok(await by('pane-undo').isEnabled(), 'Undo should survive a tree switch');
   await page.keyboard.press(modifier + '+z');
   await remove.waitFor({ state: 'attached' });
@@ -114,15 +148,18 @@ try {
   await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
   await open('Properties.md');
   await remove.waitFor({ state: 'attached' });
+  await page.keyboard.press('Tab');
   await by('pane-redo').click();
   await remove.waitFor({ state: 'detached' });
   await saved('Properties.md', note.replace('status: draft\r\n', ''));
   await open('Switch.md');
   await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();
+  await page.keyboard.press('Tab');
   assert.ok(await by('pane-undo').isDisabled(), 'History belongs to the file that was edited');
   await writeFile(join(workspace, 'Properties.md'), 'Changed outside the editor');
   await open('Properties.md');
   await by('pane-ready').filter({ hasText: 'Changed outside the editor' }).waitFor();
+  await page.keyboard.press('Tab');
   assert.ok(await by('pane-undo').isDisabled(), 'Stale history must not undo external changes');
   await open('Switch.md');
   await by('pane-ready').filter({ hasText: 'Windows' }).waitFor();

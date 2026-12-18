@@ -119,6 +119,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     }
     const releaseCommands = holdRichCommands(services);
     const releaseUndoRedo = registerUndoRedo(viewKey, {
+      focus: () => surface.focus(),
       canUndo: () => surface.canUndo(),
       canRedo: () => surface.canRedo(),
       undo: () => surface.undo(),

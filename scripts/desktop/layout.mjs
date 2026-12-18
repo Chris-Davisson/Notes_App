@@ -100,6 +100,7 @@ try {
   await open(source);
   await by('md-content').waitFor();
   await by('links-panel').getByText('Interview guide.md', { exact: true }).waitFor();
+  await page.keyboard.press('Tab');
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'Control+End');
   const preferences = async (patch) => {
     await page.evaluate((values) => window.notesApi.invoke('settings:set', values), patch);

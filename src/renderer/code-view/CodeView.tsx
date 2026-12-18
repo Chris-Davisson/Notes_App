@@ -127,6 +127,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       }
     });
     const releaseUndoRedo = registerUndoRedo(viewKey, {
+      focus: () => editor.focus(),
       canUndo: () => !isReadOnly && model.getAlternativeVersionId() > minAltVersion,
       canRedo: () => !isReadOnly && model.getAlternativeVersionId() < maxAltVersion,
       undo: () => {
@@ -205,7 +206,8 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       editor.dispose();
       model.dispose();
     };
-  }, [path, buffers, onReady, autoFocus, viewKey, engine]);
+    // autoFocus applies only on mount. Moving focus to the tree must preserve Monaco's model.
+  }, [path, buffers, onReady, viewKey, engine]);
 
   if (paintFailed) throw new Error('Source editor did not render a line');
   return (

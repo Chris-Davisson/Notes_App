@@ -31,13 +31,21 @@ export function newKey() {
   return randomBytes(32).toString('base64url');
 }
 
-export function parseCode(code: string) {
+export function invitation(code: string) {
   const match = /^notes1:([\d.]+):(\d{1,5}):([A-Za-z0-9_-]{43})$/.exec(code.trim());
   if (!match || !isIPv4(match[1]!) || !Number(match[2]) || Number(match[2]) > 65535 ||
     Buffer.from(match[3]!, 'base64url').toString('base64url') !== match[3]) throw new Error('Paste the complete pairing code from the main computer.');
   const host = match[1]!;
-  if (host !== '127.0.0.1' && !addresses().some(item => sameNetwork(item.address, host))) throw new Error('Join the same local network as the main computer.');
+  if (host !== '127.0.0.1' && ipaddr.IPv4.parse(host).range() !== 'private') throw new Error('Choose a private network address.');
   return { host, port: Number(match[2]), key: match[3]! };
+}
+
+export function parseCode(code: string) {
+  const parsed = invitation(code);
+  if (parsed.host !== '127.0.0.1' && !addresses().some(item => sameNetwork(item.address, parsed.host))) {
+    throw new Error('Join the same local network as the main computer.');
+  }
+  return parsed;
 }
 
 export async function body(message: IncomingMessage, max = limit) {
@@ -126,7 +134,7 @@ export function peer(code: string, signal: AbortSignal): Folder & { name(): Prom
         } else void body(res).then(resolve, reject);
       });
       req.setTimeout(timeout, () => req.destroy());
-      req.on('error', () => reject(new Error('Check the pairing code and keep both workspaces open on the same network. Try again when both computers are online.')));
+      req.on('error', () => reject(new Error('Cannot reach the main computer. Check the pairing code and make sure the main workspace is listening on the same network.')));
       req.end(bytes);
     });
   }

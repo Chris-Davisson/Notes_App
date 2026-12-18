@@ -94,6 +94,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
 | `syncTimeoutMs` | 30 s | Timeout for a local network sync request. |
+| `syncDiscoveryMs` | 900 ms | Wait for the paired main computer to answer a manual discovery request before trying its saved address. |
 | `syncFileLimitBytes` | 128 MiB | Maximum sync file or network payload. |
 | `updateCheckTimeoutMs` | 10 s | Timeout for the manual GitHub build check in Settings. |
 | `closeFlushTimeoutMs` | 2 s | Delay before showing one cancellable wait dialog. Only close and quit allow a separately confirmed exit while the editor has not replied. |
@@ -106,6 +107,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `historySessionIdleMs` | 2 min | A gap this long ends an editing session |
 | `historySessionIntervalMs` | 5 min | At most one version per interval inside a session |
 | `historyFullRetentionDays` / `historyDailyRetentionDays` | 7 / 90 | Keep all versions, then one per day |
+| `trashUndoMaxBytes` | 128 MiB | Workspace session budget for file tree delete snapshots, oldest evicted first |
 | `historyMaxBytes` | 1 GB | Total history cap, oldest evicted first |
 | `tombstoneWindowMs` | 3 s | Delete-then-create window for external move detection |
 | `tombstoneMinBytes` | 64 bytes | Files at or below this size never match as moves |
@@ -125,6 +127,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `minPaneSizePx` | 160 px | Smallest a pane can be dragged to in a split |
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `readingPlacePollMs` | 1500 ms | How often an open PDF's current page is read, so it reopens where you left off |
+| `svgFrameMs` | 500 ms | Default interval between numbered SVG frames in articles and Preview |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
 | `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |

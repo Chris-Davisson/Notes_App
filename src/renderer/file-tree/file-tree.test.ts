@@ -6,6 +6,7 @@ import { TreeModel } from './model';
 import {
   EMPTY_SELECTION,
   findRowByPrefix,
+  moveSelection,
   parentRowPath,
   reconcileSelection,
   selectAllRows,
@@ -83,10 +84,12 @@ describe('file-tree model', () => {
       },
     } as Pick<NotesApi, 'invoke' | 'on'>;
     const observed: WsPath[][] = [];
+    let selection = selectSingle(before.path);
     const tree = createFileTree({
       workspaceId: 'workspace', api, caseInsensitive: false,
       afterMove: () => observed.push(tree.files()),
     });
+    const unsubscribe = tree.onMove((from, to) => { selection = moveSelection(selection, from, to, false); });
     const load = tree.load();
     requests.shift()!([before]);
     await load;
@@ -94,19 +97,60 @@ describe('file-tree model', () => {
     const rename = tree.run({ type: 'rename', path: before.path, newName: after.path });
     await Promise.resolve();
     expect(observed).toEqual([[after.path]]);
+    expect(selection.focused).toBe(after.path);
     requests.shift()!([before]);
     await stale;
     expect(tree.has(after.path)).toBe(true);
     requests.shift()!([after]);
     expect(await rename).toBe(true);
     const undo = tree.followMove(after.path, before.path);
+    expect(selection.focused).toBe(before.path);
     const redo = tree.followMove(before.path, after.path);
     requests.pop()!([after]);
     await redo;
     requests.pop()!([before]);
     await undo;
     expect(tree.files()).toEqual([after.path]);
+    expect(selection.focused).toBe(after.path);
+    unsubscribe();
     expect(observed).toEqual([[after.path], [before.path], [after.path]]);
+  });
+
+  it('protects unsaved buffers, reports failed trash operations and refreshes after successful ones', async () => {
+    const folder = dir('notes');
+    const note = file('notes/example.md');
+    const touched = [folder.path, note.path];
+    let allowed = false;
+    let deleted = false;
+    const calls: WsPath[] = [];
+    const refreshed: WsPath[][] = [];
+    const api = {
+      async invoke(channel: string, path: WsPath) {
+        if (channel === 'scanner:getEntries') return deleted ? [] : [folder, note];
+        if (channel !== 'ops:trash') return;
+        calls.push(path);
+        if (calls.length === 1) return { ok: false, reason: 'error', message: 'Could not back up file.' };
+        deleted = true;
+        return { ok: true, operation: { touched } };
+      },
+    } as Pick<NotesApi, 'invoke' | 'on'>;
+    const tree = createFileTree({
+      workspaceId: 'workspace', api, caseInsensitive: false,
+      beforeTrash: async (path) => path === folder.path && allowed,
+      afterTrash: (paths) => refreshed.push(paths),
+    });
+    await tree.load();
+    const trash = () => tree.run({ type: 'trash', path: folder.path });
+    expect(await trash()).toBe(false);
+    expect(calls).toHaveLength(0);
+    allowed = true;
+    await expect(trash()).rejects.toThrow('Could not back up file.');
+    expect(refreshed).toEqual([]);
+    expect(tree.files()).toEqual([note.path]);
+    expect(await trash()).toBe(true);
+    expect(calls).toEqual([folder.path, folder.path]);
+    expect(refreshed).toEqual([touched]);
+    expect(tree.files()).toEqual([]);
   });
 
   it('keeps the moved file and reports a listing failure without cancelling the rename', async () => {
@@ -209,6 +253,19 @@ describe('file-tree multi-selection and keyboard navigation', () => {
     const reconciled = reconcileSelection(afterRows, before, rows);
     expect(reconciled.focused).toBe('zeta.md');
     expect([...reconciled.selected]).toEqual(['zeta.md']);
+  });
+
+  it('follows a folder rename and focuses the target folder for a move into a collapsed branch', () => {
+    const rows = buildSampleRows();
+    const selected = selectRangeTo(rows, selectSingle('alpha/one.md' as WsPath), 'alpha/two.md' as WsPath);
+    const renamed = moveSelection(selected, 'ALPHA' as WsPath, 'Archive' as WsPath, true);
+    expect(renamed.anchor).toBe('Archive/one.md');
+    expect(renamed.focused).toBe('Archive/two.md');
+    expect([...renamed.selected]).toEqual(['Archive/one.md', 'Archive/two.md']);
+
+    const moved = moveSelection(selected, 'alpha' as WsPath, 'beta/alpha' as WsPath, false);
+    const remaining = rows.filter((r) => !r.path.startsWith('alpha'));
+    expect(reconcileSelection(remaining, moved, rows)).toEqual(selectSingle('beta' as WsPath));
   });
 
   it('resolves parent folder paths and wraps type-ahead prefix search', () => {

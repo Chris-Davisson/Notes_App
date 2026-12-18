@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
 import type { AddTaskRequest, AddTaskResult, MoveOptions, OperationResult, OperationSummary, RedoResult, UndoResult } from '../../contracts/operation-stack';
 import type { WsPath } from '../../contracts/paths';
-import type { MutationResult, ReadTextResult, WriteTextRequest } from '../../contracts/write-path';
+import type { MutationResult } from '../../contracts/write-path';
+import { behavior } from '../../shared/config';
 import type { RewriteResult } from '../../shared/references/rewrite';
 import { insertLinkedTask } from '../../shared/kanban-format/tasks';
 import { sourceType } from '../../shared/references/scan';
 import { wsBasename, wsDirname, wsIsWithin, wsPathKey } from '../../shared/workspace-path';
 import type { RewriteSource } from '../reference-index';
+import type { TrashSnapshot, WritePath } from '../write-path';
 
 /**
  * Block: operation-stack (main). Workspace-level undoable operations (VISION
@@ -20,12 +22,8 @@ import type { RewriteSource } from '../reference-index';
  * the move and all its rewrites are one operation and one undo.
  */
 export interface OperationStackOptions {
-  writePath: {
-    readText(path: WsPath): Promise<ReadTextResult>;
-    writeText(request: WriteTextRequest): Promise<MutationResult>;
-    move(request: { from: WsPath; to: WsPath }): Promise<MutationResult>;
-    trash(path: WsPath, expectedHash?: string): Promise<MutationResult>;
-  };
+  writePath: Pick<WritePath, 'readText' | 'writeText' | 'move' | 'trash' | 'trashForUndo' | 'restoreTrash'>;
+  trashUndoMaxBytes?: number;
   history: { readBlob(hash: string): Promise<string | null> };
   access: { resolve(path: WsPath): Promise<string> };
   references?: {
@@ -52,6 +50,7 @@ interface Rewritten {
 
 /** What undo and redo need, per kind. `mtimeMs` is the touched file's mtime right after the operation. */
 type Inverse =
+  | { kind: 'trash'; snapshot: TrashSnapshot }
   | { kind: 'task'; path: WsPath; previous: string | null; next: string; bom: boolean; version: AddTaskRequest['version'] }
   | { kind: 'move'; from: WsPath; to: WsPath; mtimeMs: number; undoneMtimeMs: number | null; rewrites: Rewritten[] }
   | {
@@ -87,6 +86,8 @@ export function createOperationStack(options: OperationStackOptions) {
     return path;
   };
   const operations: Operation[] = [];
+  const trashBudget = options.trashUndoMaxBytes ?? behavior('trashUndoMaxBytes');
+  let trashBytes = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
   /** One operation or undo at a time, so an undo's mtime check and its write see the same disk. */
@@ -161,6 +162,38 @@ export function createOperationStack(options: OperationStackOptions) {
 
   const linkNote = (links: number, files: number) => (links ? ` (${plural(links, 'link')} in ${plural(files, 'file')})` : '');
 
+  /** A recovered file can have a slightly different timestamp on disk. Keep earlier moves undoable. */
+  function restoredVersion(snapshot: TrashSnapshot, path: WsPath, mtimeMs: number) {
+    const entry = snapshot.entries.get(path)!;
+    if (entry.mtimeMs === mtimeMs) return;
+    for (const { inverse: inv, summary } of operations) {
+      if (summary.undone || inv.kind !== 'move') continue;
+      if (key(inv.to) === key(path) && inv.mtimeMs === entry.mtimeMs) inv.mtimeMs = mtimeMs;
+      for (const r of inv.rewrites) {
+        if (key(r.path) === key(path) && r.mtimeMs === entry.mtimeMs) r.mtimeMs = mtimeMs;
+      }
+    }
+    entry.mtimeMs = mtimeMs;
+  }
+
+  async function replayTrash(op: Operation, snapshot: TrashSnapshot, undo: boolean): Promise<UndoResult & RedoResult> {
+    const result = undo
+      ? await options.writePath.restoreTrash(snapshot)
+      : await options.writePath.trashForUndo(snapshot.path, trashBudget, snapshot);
+    if (!result.ok) {
+      if (result.reason === 'conflict' || result.reason === 'exists' || result.reason === 'notFound') {
+        return { ok: false, reason: 'changedSince', changed: [snapshot.path] };
+      }
+      return { ok: false, reason: 'error', message: result.message ?? result.reason };
+    }
+    if ('restored' in result) {
+      for (const [path, stat] of result.restored) restoredVersion(snapshot, path, stat.mtimeMs);
+    }
+    op.summary.undone = undo;
+    changed();
+    return { ok: true };
+  }
+
   // Task undo must never replace later board work, even if a caller requests
   // a forced undo or a manual edit retained the previous modification time.
   async function replayTask(op: Operation, inv: Extract<Inverse, { kind: 'task' }>, undo: boolean): Promise<UndoResult & RedoResult> {
@@ -184,6 +217,20 @@ export function createOperationStack(options: OperationStackOptions) {
 
   return {
     list,
+
+    trash: (path: WsPath): Promise<OperationResult> =>
+      serial(async () => {
+        const result = await options.writePath.trashForUndo(path, trashBudget);
+        if (!result.ok) return failed(result);
+        const { snapshot } = result;
+        trashBytes += snapshot.size;
+        while (trashBytes > trashBudget) {
+          const oldest = operations.findIndex((op) => op.inverse.kind === 'trash');
+          const { inverse } = operations.splice(oldest, 1)[0]!;
+          if (inverse.kind === 'trash') trashBytes -= inverse.snapshot.size;
+        }
+        return push('trash', `Delete ${wsBasename(path)}`, [...snapshot.entries.keys()], { kind: 'trash', snapshot });
+      }),
 
     addTask: (request: AddTaskRequest, beforeWrite?: () => Promise<void>): Promise<AddTaskResult> =>
       serial(async () => {
@@ -302,6 +349,7 @@ export function createOperationStack(options: OperationStackOptions) {
         if (!op) return { ok: false, reason: 'notFound' };
         if (op.summary.undone) return { ok: false, reason: 'alreadyUndone' };
         const inv = op.inverse;
+        if (inv.kind === 'trash') return replayTrash(op, inv.snapshot, true);
         if (inv.kind === 'task') return replayTask(op, inv, true);
 
         const expected: { path: WsPath; mtimeMs: number }[] =
@@ -348,6 +396,7 @@ export function createOperationStack(options: OperationStackOptions) {
         if (!op) return { ok: false, reason: 'notFound' };
         if (!op.summary.undone) return { ok: false, reason: 'notUndone' };
         const inv = op.inverse;
+        if (inv.kind === 'trash') return replayTrash(op, inv.snapshot, false);
         if (inv.kind === 'task') return replayTask(op, inv, false);
 
         const expected: { path: WsPath; mtimeMs: number | null }[] =
