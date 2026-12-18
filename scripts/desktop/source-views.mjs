@@ -80,23 +80,63 @@ try {
     return img?.currentSrc.includes(name) && img.complete && img.naturalWidth > 0;
   }, path);
   await frameLoaded('page-02.svg');
-  await animation.getByText('Pause').click();
-  const paused = await animation.innerText();
+  // Re-clicking an open Article row keeps Article view instead of resetting to Markdown.
+  await open('Art/Sequence.md');
+  await by('article-view').waitFor();
+  assert.equal(await animation.getByLabel('Previous frame').count(), 0);
+  assert.equal(await animation.getByLabel('Next frame').count(), 0);
+  const toggleBtn = animation.getByRole('button', { name: 'Pause animation' });
+  const btnStyle = await toggleBtn.evaluate((btn) => {
+    const cs = getComputedStyle(btn);
+    const wrapRect = btn.closest('.svg-sequence').getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    return {
+      borderWidth: cs.borderTopWidth,
+      text: btn.textContent.trim(),
+      nearRight: Math.abs(wrapRect.right - btnRect.right) <= 24,
+      nearBottom: Math.abs(wrapRect.bottom - btnRect.bottom) <= 24,
+    };
+  });
+  assert.equal(btnStyle.borderWidth, '0px', 'pause/play button should have no border');
+  assert.equal(btnStyle.text, '', 'pause/play button should be icon-only');
+  assert.equal(btnStyle.nearRight && btnStyle.nearBottom, true, 'pause/play icon should sit in the bottom right');
+
+  await toggleBtn.click();
+  await animation.getByRole('button', { name: 'Play animation' }).waitFor();
+  const currentFrame = () => animation.locator('img').evaluate((img) => img.currentSrc);
+  const pausedSrc = await currentFrame();
   await delay(800);
-  assert.equal(await animation.innerText(), paused);
-  await animation.getByLabel('Next frame').click();
-  assert.notEqual(await animation.innerText(), paused);
+  assert.equal(await currentFrame(), pausedSrc);
+
+  // Markdown live preview also plays ?cycle SVG sequences with the borderless bottom-right pause/play icon.
+  await switchView('markdown');
+  await by('pane-ready').locator('.cm-content').waitFor();
+  await frameLoaded('page-02.svg');
+  assert.equal(await animation.getByLabel('Previous frame').count(), 0);
+  assert.equal(await animation.getByLabel('Next frame').count(), 0);
+  await animation.getByRole('button', { name: 'Pause animation' }).click();
+  await animation.getByRole('button', { name: 'Play animation' }).waitFor();
+  const mdPausedSrc = await currentFrame();
+  await delay(800);
+  assert.equal(await currentFrame(), mdPausedSrc);
+  await switchView('article');
+  await by('article-view').waitFor();
+
   await open('Art/page-01.svg');
+  assert.equal(await animation.getByLabel('Previous frame').count(), 0);
+  assert.equal(await animation.getByLabel('Next frame').count(), 0);
   await animation.getByLabel('Frame duration').selectOption('250');
-  await animation.getByText('Play').click();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Space');
   await frameLoaded('page-03.svg');
+  await page.keyboard.press('Space');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open('Art/Sequence.md');
-  await animation.getByText('Play').waitFor();
+  await animation.getByRole('button', { name: 'Play animation' }).waitFor();
   await frameLoaded('page-01.svg');
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await open('Art');
-  console.log('OK  SVG playback in Article and Preview, frame stepping and reduced motion');
+  console.log('OK  SVG playback in Article, Markdown live preview, and SVG Preview with bottom-right icon toggle and reduced motion');
   await by('open-settings').click();
   await by('settings-tab-general').click();
   // Simulate a different build and intercept the browser handoff without downloading anything.

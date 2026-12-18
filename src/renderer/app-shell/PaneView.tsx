@@ -49,6 +49,8 @@ export interface PaneViewProps {
   fatigue: ConflictFatigue;
   /** The tab that takes focus when it mounts (one the user just opened), or null. */
   focusTab: string | null;
+  /** True for tabs restored at startup (keeps restored media silent). */
+  isRestoredTab?(id: string): boolean;
   focusEditor?: Ref<() => void>;
   treeHistory?: TreeHistory;
   /** Whether the tab's buffer hold has landed, so its text view can mount. */
@@ -112,7 +114,7 @@ export function PaneView(props: PaneViewProps) {
     pane.focus({ preventScroll: true });
     const focus = getUndoRedo(tab?.id)?.focus;
     if (focus) focus();
-    else pane.querySelector<HTMLElement>('.whiteboard, .nb-page, .kb-root, .article, iframe, audio, video')?.focus({ preventScroll: true });
+    else pane.querySelector<HTMLElement>('.whiteboard, .nb-page, .kb-root, .article, .studio, iframe, audio, video')?.focus({ preventScroll: true });
   }, [tab?.id]);
   useImperativeHandle(props.focusEditor, () => focusEditor, [focusEditor]);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
@@ -132,12 +134,17 @@ export function PaneView(props: PaneViewProps) {
   }, [buffers, path]);
 
   const onPainted = props.onPainted;
+  const tabRef = useRef(tab);
+  tabRef.current = tab;
+  const focusEditorRef = useRef(focusEditor);
+  focusEditorRef.current = focusEditor;
   const onReady = useCallback(() => {
-    if (!tab) return;
-    setReadyTab(tab.id);
-    if (contentRef.current === document.activeElement) focusEditor();
-    onPainted(tab);
-  }, [tab, onPainted, focusEditor]);
+    const currentTab = tabRef.current;
+    if (!currentTab) return;
+    setReadyTab(currentTab.id);
+    if (contentRef.current === document.activeElement) focusEditorRef.current();
+    onPainted(currentTab);
+  }, [onPainted]);
 
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
@@ -179,7 +186,7 @@ export function PaneView(props: PaneViewProps) {
             className="app-shell__icon"
             data-testid="pane-undo"
             disabled={treeHistory ? !treeHistory.undoLabel : !editorHistory.canUndo}
-            title={treeHistory ? (treeHistory.undoLabel ? 'Undo ' + treeHistory.undoLabel : 'No file change to undo') : UNDO_HINT}
+            title={treeHistory ? (treeHistory.undoLabel ? `Undo ${treeHistory.undoLabel} (${IS_MAC ? '⌘Z' : 'Ctrl+Z'})` : 'No file change to undo') : UNDO_HINT}
             aria-label="Undo"
             onMouseDown={e => e.preventDefault()}
             onClick={() => treeHistory ? treeHistory.undo() : getUndoRedo(tab?.id)?.undo()}
@@ -191,7 +198,7 @@ export function PaneView(props: PaneViewProps) {
             className="app-shell__icon"
             data-testid="pane-redo"
             disabled={treeHistory ? !treeHistory.redoLabel : !editorHistory.canRedo}
-            title={treeHistory ? (treeHistory.redoLabel ? 'Redo ' + treeHistory.redoLabel : 'No file change to redo') : REDO_HINT}
+            title={treeHistory ? (treeHistory.redoLabel ? `Redo ${treeHistory.redoLabel} (${IS_MAC ? '⌘⇧Z' : 'Ctrl+Shift+Z / Ctrl+Y'})` : 'No file change to redo') : REDO_HINT}
             aria-label="Redo"
             onMouseDown={e => e.preventDefault()}
             onClick={() => treeHistory ? treeHistory.redo() : getUndoRedo(tab?.id)?.redo()}
@@ -288,7 +295,7 @@ export function PaneView(props: PaneViewProps) {
             <Icon name="type" />
           </button>
         )}
-        <button type="button" className="app-shell__icon pane-more" popoverTarget={toolsId} title="More pane actions" aria-label="More pane actions">
+        <button type="button" className="app-shell__icon pane-more" popoverTarget={toolsId} title="More pane actions" aria-label="More pane actions" onMouseDown={(e) => e.preventDefault()}>
           <Icon name="more" />
         </button>
         <div id={toolsId} className="pane-tools" popover="auto" role="group" aria-label="Pane actions"
@@ -370,6 +377,7 @@ export function PaneView(props: PaneViewProps) {
               services={services}
               viewKey={tab.id}
               autoFocus={props.focusTab === tab.id}
+              userOpened={props.isRestoredTab ? !props.isRestoredTab(tab.id) : props.focusTab === tab.id}
               onSwitchView={switchView}
               onReady={onReady}
             />

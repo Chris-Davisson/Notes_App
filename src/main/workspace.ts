@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { AGENT_GUIDE } from '../shared/agent-guide';
 import { createAgentSupport } from './agent-support';
 import type { WorkspaceInfo } from '../contracts/access';
-import type { WsPath } from '../contracts/paths';
+import type { FileStat, WsPath } from '../contracts/paths';
 import type { BoardNeighbour } from '../contracts/reference-index';
 import type { FileChange } from '../contracts/watcher';
 import type { ScanSummary } from '../contracts/workspace-scanner';
@@ -59,6 +59,10 @@ export interface WorkspaceHost {
   disconnectAgents(): void;
   /** The open session's history, for tests. */
   readonly history: History | null;
+  /** The open session's write-path, for capability-checked main-process bridges. */
+  readonly writePath: WritePath | null;
+  /** Snapshot of the open session's scanned workspace entries. */
+  entries(): readonly FileStat[];
   /** `app:workspaceShown`: the renderer painted this workspace, so the background pass may start. */
   startBackground(workspaceId: string): void;
 }
@@ -74,8 +78,8 @@ export interface WorkspaceHostOptions {
    * (tests, which have no renderer).
    */
   deferBackground?: boolean;
-  /** Every file change, the app's own writes and outside ones alike (web-sandbox hot reload, Phase 5 decision 6). */
-  onFilesChanged?(changes: FileChange[]): void;
+  /** Every file change, the app's own writes and outside ones alike (web-sandbox hot reload & trust checks). */
+  onFilesChanged?(changes: FileChange[], source: 'self' | 'external'): void;
   /** The open workspace is closing or being replaced (web-sandbox revokes its tokens). */
   onClosed?(): void;
   /** The text index's worker thread (Phase 6 decision 1); without it, nothing is searchable. */
@@ -179,7 +183,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       void history.recordExternal(changes);
       refs.applyChanges(changes, 'external');
       text?.applyChanges(changes);
-      hostOptions.onFilesChanged?.(changes);
+      hostOptions.onFilesChanged?.(changes, 'external');
     };
     const writePath = createWritePath({
       onSynced: external,
@@ -196,7 +200,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         scanner.apply(changes);
         refs.applyChanges(changes, 'self');
         text?.applyChanges(changes);
-        hostOptions.onFilesChanged?.(changes);
+        hostOptions.onFilesChanged?.(changes, 'self');
       },
     });
     ops = createOperationStack({ writePath, history, access: grant, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
@@ -229,7 +233,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
               void history.recordExternal(missed);
               refs.applyChanges(missed, 'external');
               text?.applyChanges(missed);
-              hostOptions.onFilesChanged?.(missed);
+              hostOptions.onFilesChanged?.(missed, 'external');
             }
           })
           .catch((error: unknown) => console.error('reconcile failed', error))
@@ -501,6 +505,12 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     },
     get history() {
       return session?.history ?? null;
+    },
+    get writePath() {
+      return session?.writePath ?? null;
+    },
+    entries() {
+      return session ? session.scanner.list() : [];
     },
     startBackground(workspaceId) {
       if (session && access.workspace?.id === workspaceId) session.startBackground();

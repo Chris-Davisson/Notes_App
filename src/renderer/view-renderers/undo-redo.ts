@@ -33,6 +33,20 @@ const BOTH: UndoRedoSnapshot = Object.freeze({ available: true, canUndo: true, c
 
 const controllers = new Map<string, UndoRedoController>();
 const watchers = new Map<string, Set<() => void>>();
+const focusedEditHandlers = new Set<(action: 'undo' | 'redo') => boolean>();
+
+/** Lets lazy editors mounted outside a tab (e.g. a board code card) answer native Edit menu Undo/Redo. */
+export function registerFocusedEdit(handler: (action: 'undo' | 'redo') => boolean): () => void {
+  focusedEditHandlers.add(handler);
+  return () => focusedEditHandlers.delete(handler);
+}
+
+export function dispatchFocusedEdit(action: 'undo' | 'redo'): boolean {
+  for (const handler of focusedEditHandlers) {
+    if (handler(action)) return true;
+  }
+  return false;
+}
 
 function emitKey(viewKey: string): void {
   for (const fn of watchers.get(viewKey) ?? []) fn();

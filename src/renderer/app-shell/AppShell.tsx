@@ -9,9 +9,10 @@ import { appendToNote } from './note-actions';
 import { NewFilePrompt } from './NewFilePrompt';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { WorkspaceInfo } from '../../contracts/access';
-import { AUTO_UPDATE_LINKS_KEY, type AppInfo } from '../../contracts/app';
+import { AUTO_UPDATE_LINKS_KEY, type AppInfo, type EditAction } from '../../contracts/app';
 import type { FileBuffer } from '../../contracts/buffer-store';
 import type { Bundle, BundleScope } from '../../contracts/context-bundler';
+import type { LlmConfig, LlmTaskInvocation } from '../../contracts/llm';
 import type { LinkedTask, MoveOptions, OperationSummary } from '../../contracts/operation-stack';
 import type { Layout, LayoutCommand, PaneNode, SplitEdge, Tab, TabContent } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
@@ -39,12 +40,15 @@ import { PaneLayoutView } from '../pane-layout/PaneLayoutView';
 import { createTerminalSessions } from '../terminal-view/sessions';
 import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
+import { setSettingsPage } from '../theme-engine/settings-page';
 import { shellModeOf, shows } from '../../contracts/theme-engine';
+import { buildArticle } from '../article-view/build';
 import { dispatchActiveFormat } from '../view-renderers/active-format';
+import { llmSource } from '../view-renderers/llm-source';
 import { requestReveal, requestTitleFocus } from '../view-renderers/reveal';
 import { canMakeTask, taskSource, type TaskSource } from '../view-renderers/task-source';
 import { allowedViewsFor, needsBuffer, viewRuleFor } from '../view-renderers/rules';
-import { getUndoRedo } from '../view-renderers/undo-redo';
+import { dispatchFocusedEdit, getUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
 import { pendingPageEdits } from '../whiteboard-view/page-draft';
 import { CardEditor, TextCardEditor } from './CardEditor';
@@ -62,6 +66,7 @@ import { RecoveryNotices, useWorkspaceExit } from './recovery';
 import { ViewBoundary } from './ViewBoundary';
 import { useTabHolds } from './tab-holds';
 import { useTreeHistory } from './tree-history';
+import { executeLlmInvocation, type LlmDoneState } from './llm-runner';
 import './app-shell.css';
 
 /** Per workspace: the pane session (Phase 3 decision 4). */
@@ -88,6 +93,7 @@ interface MovePromptState {
 export function AppShell() {
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceInfo | null>(null);
+  const editActionRef = useRef<((action: EditAction) => void) | null>(null);
   const theme = useMemo(() => createThemeEngine(api, getConfig().tokens, document.documentElement), []);
   const registry = useMemo(() => (info ? createCommandRegistry(behavior('keymap'), info.platform === 'darwin') : null), [info]);
   const cycleTheme = useCallback(() => void theme.cycle(), [theme]);
@@ -106,8 +112,8 @@ export function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('dialog[open]')) return;
       // The tree queues these keys behind pending file operations. Inline
-      // rename fields keep native text undo, including with a custom keymap.
-      if (!document.body.inert && e.target instanceof Element && e.target.closest('.file-tree__scroll') &&
+      // rename/create fields keep native text undo, including with a custom keymap.
+      if (!document.body.inert && e.target instanceof Element && e.target.closest('.file-tree') &&
           (e.metaKey || e.ctrlKey) && !e.altKey && ['z', 'y'].includes(e.key.toLowerCase())) return;
       if (document.body.inert || registry.dispatch(e)) {
         e.preventDefault();
@@ -118,10 +124,15 @@ export function AppShell() {
     // Hotkeys pressed inside a Live Web page reach main, not this window (Phase 5 decision 9).
     const offWeb = api.on('web:key', (input) => registry.dispatch(input));
     const offFormat = api.on('app:formatAction', (action) => dispatchActiveFormat(action));
+    const offEdit = api.on('app:editAction', (action) => {
+      if (editActionRef.current) editActionRef.current(action);
+      else if (!document.body.inert) api.send('app:nativeEdit', action);
+    });
     return () => {
       window.removeEventListener('keydown', onKey, true);
       offWeb();
       offFormat();
+      offEdit();
     };
   }, [registry]);
 
@@ -148,7 +159,7 @@ export function AppShell() {
   return workspace && buffers ? (
     <ThemeContext.Provider value={theme}>
       <ViewBoundary key={workspace.sessionId} label="the workspace">
-        <Workspace exit={exit} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} />
+        <Workspace exit={exit} workspace={workspace} info={info} buffers={buffers} registry={registry} cycleTheme={cycleTheme} editActionRef={editActionRef} />
       </ViewBoundary>
     </ThemeContext.Provider>
   ) : (
@@ -159,7 +170,7 @@ export function AppShell() {
   );
 }
 
-function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { exit: ReturnType<typeof useWorkspaceExit>; workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void }) {
+function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editActionRef }: { exit: ReturnType<typeof useWorkspaceExit>; workspace: WorkspaceInfo; info: AppInfo; buffers: BufferStoreHandle; registry: CommandRegistry; cycleTheme(): void; editActionRef: { current: ((action: EditAction) => void) | null } }) {
   const [appendFiles, setAppendFiles] = useState<WsPath[] | null>(null);
   const [movePrompt, setMovePrompt] = useState<MovePromptState | null>(null);
   const [unsavedPrompt, setUnsavedPrompt] = useState<{ path: WsPath; command: LayoutCommand } | null>(null);
@@ -206,11 +217,14 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
   );
   /** Only a tab the user opens takes focus; tabs restored at startup do not. */
   const [focusTab, setFocusTab] = useState<string | null>(null);
+  /** Tabs restored from saved layout on startup stay quiet for media autoplay preferences. */
+  const restoredTabs = useRef(new Set<string>());
   const focusEditor = useRef<() => void>(null);
+  const waitTreeWork = useRef<() => Promise<boolean>>(null);
   const [treeFocused, setTreeFocused] = useState(false);
   const trackFocus = (target: EventTarget) => {
-    if (!(target instanceof Element) || target.closest('.app-shell__undo-group, .pane-more, .palette')) return;
-    const inTree = !!target.closest('.file-tree__scroll');
+    if (!(target instanceof Element) || target.closest('.app-shell__undo-group, .pane-more, .pane-tools, .palette, .move-prompt, .move-prompt__backdrop')) return;
+    const inTree = !!target.closest('.file-tree');
     setTreeFocused(inTree);
     if (inTree) setFocusTab(null);
   };
@@ -407,6 +421,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         }, () => {});
       }
       // A restored terminal tab waits for Start: no shell runs until asked for (Phase 7 decision 5).
+      restoredTabs.current = new Set(panesOf(l.root).flatMap((p) => p.tabs.map((t) => t.id)));
       terminals.markRestored(panesOf(l.root).flatMap((p) => p.tabs.flatMap((t) => (t.content.type === 'terminal' ? [t.content.id] : []))));
       commitLayout(l);
       if (firstPaint.pending.size === 0) firstPaint.resolve();
@@ -473,6 +488,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
 
   /* ------------------------------------------------------------- opening */
   const [renameRequest, setRenameRequest] = useState<{ path: WsPath; token: number } | null>(null);
+  const [selectRequest, setSelectRequest] = useState<{ path: WsPath; token: number } | null>(null);
   const [draftReview, setDraftReview] = useState<WsPath | null>(null);
   const openContent = useCallback(
     (content: TabContent, pane?: string, focus = true) => {
@@ -506,20 +522,36 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       const content = fileTab(path, view);
       const pane = l ? findPane(l, l.activePane) : undefined;
       const tab = activeTab(pane);
-      if (tab && sameContent(tab.content, content)) {
+      const matchesTab = (candidate: TabContent) => (view ? sameContent(candidate, content) : candidate.type === 'file' && candidate.path === path);
+      if (tab && matchesTab(tab.content)) {
         if (focus) focusEditor.current?.();
+        return;
+      }
+      const existing = pane?.tabs.find((t) => matchesTab(t.content));
+      if (pane && existing) {
+        lastReplace.current = null;
+        setDraftReview(null);
+        setLayout((cur) => (cur ? applyLayout(cur, { type: 'activate', pane: pane.id, tab: existing.id }, newId) : cur));
+        setFocusTab(focus ? existing.id : null);
         return;
       }
       // A terminal is never replaced (its shell would die), a dirty file in Manual Save stays open, and a file already open in the pane is focused.
       const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.hasUnsaved(tab.content.path);
-      if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual || pane.tabs.some((t) => sameContent(t.content, content))) {
+      if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual) {
         lastReplace.current = null;
         openContent(content, undefined, focus);
         return;
       }
       const fresh: Tab = { id: newId(), content };
       lastReplace.current = { path, pane: pane.id, tab: fresh.id, previous: tab.content, at: performance.now() };
-      setLayout((cur) => (cur ? applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId) : cur));
+      setLayout((cur) => {
+        if (!cur) return cur;
+        const currentPane = findPane(cur, pane.id);
+        if (currentPane?.tabs.some((t) => t.id === tab.id)) {
+          return applyLayout(cur, { type: 'replace', pane: pane.id, tab: tab.id, with: fresh }, newId);
+        }
+        return applyLayout(cur, { type: 'open', pane: pane.id, content }, newId);
+      });
       setFocusTab(focus ? fresh.id : null);
     },
     [openContent, buffers, setLayout, fileTab],
@@ -637,6 +669,144 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     [buffers, workspace.label, workspace.sessionId],
   );
 
+  const [llmConfig, setLlmConfig] = useState<LlmConfig | null>(null);
+  const llmConfigRef = useRef<LlmConfig | null>(null);
+  llmConfigRef.current = llmConfig;
+  const [llmJob, setLlmJob] = useState<{ requestId: string; taskName: string; model: string } | null>(null);
+  const [llmDone, setLlmDone] = useState<LlmDoneState | null>(null);
+  const [llmError, setLlmError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void api.invoke('llm:getConfig').then((cfg) => live && setLlmConfig(cfg)).catch(() => {});
+    const off = api.on('llm:changed', (cfg) => live && setLlmConfig(cfg));
+    return () => {
+      live = false;
+      off();
+    };
+  }, []);
+
+  const openLlmSettings = useCallback(() => {
+    setSettingsPage('ai');
+    openContent({ type: 'settings' });
+  }, [openContent]);
+
+  const runLlmTask = useCallback(
+    (inv: LlmTaskInvocation) => {
+      const cfg = llmConfigRef.current;
+      const task = cfg?.tasks.find((t) => t.id === inv.taskId);
+      if (!cfg || !task) {
+        setLlmError('AI task configuration is still loading. Open Settings → AI to check your tasks.');
+        return;
+      }
+      const model = (task.model?.trim() || cfg.model.trim());
+      if (!model) {
+        setLlmError('No LLM model configured yet. Open Settings → AI to connect Ollama or another API.');
+        return;
+      }
+      const requestId = newId();
+      setLlmError(null);
+      setLlmDone(null);
+      setLlmJob({ requestId, taskName: task.name, model });
+      void executeLlmInvocation(requestId, task, inv, {
+        buffers,
+        svgDir: cfg.svgDir,
+        treeHas: (p) => tree.has(p),
+        refreshTree: () => tree.refresh(),
+      })
+        .then((res) => {
+          setLlmJob((cur) => (cur?.requestId === requestId ? null : cur));
+          if (res.ok) {
+            setLlmDone(res.done);
+          } else if (!res.cancelled) {
+            setLlmError(res.error);
+          }
+        })
+        .catch((err: unknown) => {
+          setLlmJob((cur) => (cur?.requestId === requestId ? null : cur));
+          setLlmError(err instanceof Error ? err.message : String(err));
+        });
+    },
+    [buffers, tree],
+  );
+
+  const runLlmTaskOnActive = useCallback(
+    (taskId: string) => {
+      const l = latest.current;
+      const pane = l ? findPane(l, l.activePane) : undefined;
+      const tab = pane ? activeTab(pane) : undefined;
+      if (!tab || tab.content.type !== 'file') {
+        setLlmError('Open a Markdown note or article first to run an AI task.');
+        return;
+      }
+      const path = tab.content.path;
+      const buf = buffers.get(path);
+      if (!buf || buf.state === 'readOnly') {
+        setLlmError(`Cannot run AI tasks on ${wsBasename(path)}.`);
+        return;
+      }
+      const task = llmConfigRef.current?.tasks.find((t) => t.id === taskId);
+      if (!task) return;
+      const text = buf.text;
+      const title = buildArticle(text, path).title;
+      const snap = llmSource(tab.id, path);
+      if (snap) {
+        const target = snap.sectionHeading
+          ? ({ kind: 'section', sectionHeading: snap.sectionHeading } as const)
+          : ({ kind: 'lead' } as const);
+        runLlmTask({
+          path,
+          taskId,
+          target,
+          targetLabel: snap.sectionHeading ? `section "${snap.sectionHeading}"` : wsBasename(path),
+          selectionRange: { from: snap.from, to: snap.to },
+          context: {
+            title,
+            part: snap.selection ? 'selection' : snap.sectionHeading ? 'section' : 'document',
+            ...(snap.sectionHeading ? { section: snap.sectionHeading } : {}),
+            text: task.kind === 'frontmatter' ? text.slice(0, 6000) : snap.snippet || text.slice(0, 4000),
+            ...(snap.selection ? { selection: snap.selection } : {}),
+          },
+        });
+        return;
+      }
+      const isSvg = task.kind === 'svg-icon' || task.kind === 'svg-cycle';
+      const target = isSvg && tab.content.view === 'article' ? ({ kind: 'infobox' } as const) : ({ kind: 'lead' } as const);
+      const selection = window.getSelection()?.toString().trim() || undefined;
+      runLlmTask({
+        path,
+        taskId,
+        target,
+        targetLabel: target.kind === 'infobox' ? 'Article infobox' : wsBasename(path),
+        context: {
+          title,
+          part: target.kind,
+          text: text.slice(0, 6000),
+          ...(selection ? { selection } : {}),
+        },
+      });
+    },
+    [buffers, runLlmTask],
+  );
+
+  useEffect(() => api.on('app:llmTask', (taskId) => runLlmTaskOnActive(taskId)), [runLlmTaskOnActive]);
+
+  const undoLlmDone = useCallback(async () => {
+    if (!llmDone) return;
+    const item = llmDone;
+    setLlmDone(null);
+    if (buffers.get(item.path)) {
+      buffers.edit(item.path, item.beforeText, 'user');
+    }
+    if (item.createdFiles.length > 0) {
+      for (const p of item.createdFiles) {
+        await api.invoke('fs:trash', p).catch(() => {});
+      }
+      await tree.refresh();
+    }
+    setConfirmation('Undid AI task.');
+  }, [llmDone, buffers, tree]);
+
   const services = useMemo<ViewServices>(() => {
     const s: ViewServices = {
       buffers,
@@ -652,9 +822,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       recordUnsaved: async (path, text) => {
         await api.invoke('history:recordLocalUnsaved', path, text, workspace.sessionId);
       },
+      runLlmTask,
+      openLlmSettings,
     };
     return s;
-  }, [buffers, workspace.id, workspace.sessionId, boardFiles, openFile, createNote, renameFile, registry, bundle]);
+  }, [buffers, workspace.id, workspace.sessionId, boardFiles, openFile, createNote, renameFile, registry, bundle, runLlmTask, openLlmSettings]);
 
   const activePaneNode = layout ? findPane(layout, layout.activePane) : undefined;
   const current = activePaneNode ? activeTab(activePaneNode) : undefined;
@@ -671,6 +843,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     void Promise.all([buffers.refresh(path), created && tree.refresh()])
       .catch(() => setNotice(`Saved ${path}. Reopen the workspace to refresh it.`));
   }), [workspace.sessionId, tree, buffers]);
+  useEffect(() => api.on('web:fileWritten', (path, created) => {
+    void Promise.all([buffers.refresh(path), created && tree.refresh()]).catch(() => {});
+  }), [tree, buffers]);
   const [section, setSection] = useState('' as WsPath);
   const parentDir = notebookMode ? section : activePath ? wsDirname(activePath) : ('' as WsPath);
   const destination = parentDir || workspace.label;
@@ -747,10 +922,20 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
       setCreatedTask((current) => current?.operation.id === op.id ? null : current);
       if (op.kind === 'move' && op.from && op.touched[0]) {
         await tree.followMove(op.touched[0], op.from);
-      } else await tree.refresh();
+      } else {
+        await tree.refresh();
+        if (op.kind === 'trash' && op.touched[0]) {
+          tree.reveal(op.touched[0]);
+          setSelectRequest((cur) => ({ path: op.touched[0]!, token: (cur?.token ?? 0) + 1 }));
+        }
+      }
       const moved = op.kind === 'move' ? op.touched[0] : undefined;
-      for (const path of op.touched) if (!moved || !wsIsWithin(path, moved, info.caseInsensitivePaths)) await buffers.refresh(path);
-      if (op.kind === 'move' && op.from) await buffers.refresh(op.from);
+      for (const path of op.touched) {
+        const target = op.kind === 'move' && op.from && moved && wsIsWithin(path, moved, info.caseInsensitivePaths)
+          ? (op.from + path.slice(moved.length)) as WsPath
+          : path;
+        await buffers.refresh(target);
+      }
     },
     [tree, buffers, info],
   );
@@ -770,8 +955,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
 
   const allowOperation = useCallback((op: OperationSummary) => {
     if (op.kind === 'trash' || op.kind === 'move') {
-      const source = op.undone && op.from ? op.from : op.touched[0];
-      if (source && unsavedUnder(source).length) {
+      const moved = op.kind === 'move' ? op.touched[0] : undefined;
+      const targets = op.touched.map((path) =>
+        op.undone && op.from && moved && wsIsWithin(path, moved, info.caseInsensitivePaths)
+          ? (op.from + path.slice(moved.length)) as WsPath
+          : path,
+      );
+      if (targets.some((path) => unsavedUnder(path).length > 0)) {
         setNotice('Save or resolve unsaved changes before undoing or redoing this file change.');
         return false;
       }
@@ -779,10 +969,93 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
     if (op.kind !== 'addTask' || !op.touched.some((path) => buffers.hasUnsaved(path))) return true;
     setNotice('The board has unsaved changes. Review them before undoing or redoing this task.');
     return false;
-  }, [buffers, unsavedUnder]);
+  }, [buffers, info.caseInsensitivePaths, unsavedUnder]);
 
   const { operations, actions } = useTreeHistory(allowOperation, undone, redone, setNotice);
-  const treeHistory = treeFocused && !notebookMode && !collapsed && !layout?.zen ? actions : undefined;
+  const queuedTreeActions = useMemo(() => {
+    const run = (action: EditAction) => {
+      const wait = waitTreeWork.current;
+      const go = () => (action === 'undo' ? actions.undo() : actions.redo());
+      if (!wait) return go();
+      void wait().then((ok) => { if (ok) go(); });
+    };
+    return {
+      undoLabel: actions.undoLabel,
+      redoLabel: actions.redoLabel,
+      undo: () => run('undo'),
+      redo: () => run('redo'),
+    };
+  }, [actions]);
+  const treeHistory = treeFocused && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
+
+  // Fallback for Undo/Redo shortcuts when the file tree owns focus logically
+  // (e.g. after closing a move prompt or clicking the narrow More popover).
+  useEffect(() => {
+    if (!treeHistory) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (document.body.inert || e.altKey || !(e.metaKey || e.ctrlKey)) return;
+      const lower = e.key.toLowerCase();
+      if (lower !== 'z' && lower !== 'y') return;
+      const target = e.target;
+      if (target instanceof Element) {
+        if (target.closest('.file-tree__scroll, dialog[open]')) return;
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
+        if (target instanceof HTMLElement && target.isContentEditable) return;
+      }
+      if (lower === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        treeHistory.undo();
+      } else if ((lower === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && !e.shiftKey && lower === 'y')) {
+        e.preventDefault();
+        e.stopPropagation();
+        treeHistory.redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [treeHistory]);
+
+  // Route macOS native Edit -> Undo / Redo to the tree, editor, card editor, or native input.
+  useEffect(() => {
+    editActionRef.current = (action) => {
+      if (document.body.inert) return;
+      const active = document.activeElement;
+      if (active instanceof Element) {
+        const nativeInput =
+          active instanceof HTMLInputElement ||
+          (active instanceof HTMLTextAreaElement && !active.closest('.monaco-editor')) ||
+          Boolean(active.closest('dialog[open]'));
+        if (nativeInput) {
+          api.send('app:nativeEdit', action);
+          return;
+        }
+        if (active.closest('.whiteboard, .nb-page')) {
+          if (active.closest('.monaco-editor') && dispatchFocusedEdit(action)) return;
+          if (active.closest('.cm-editor, .ProseMirror')) {
+            api.send('app:nativeEdit', action);
+            return;
+          }
+        }
+      }
+      if (treeHistory) {
+        if (action === 'undo') treeHistory.undo();
+        else treeHistory.redo();
+        return;
+      }
+      if (active instanceof Element && active.closest('.monaco-editor') && dispatchFocusedEdit(action)) return;
+      const l = latest.current;
+      const tab = activeTab(l ? findPane(l, l.activePane) : undefined);
+      const controller = tab ? getUndoRedo(tab.id) : undefined;
+      if (controller) {
+        if (action === 'undo') controller.undo();
+        else controller.redo();
+        return;
+      }
+      api.send('app:nativeEdit', action);
+    };
+    return () => { editActionRef.current = null; };
+  }, [editActionRef, treeHistory]);
 
   // A move made outside the app had its references rewritten in main: show it with Undo.
   useEffect(
@@ -1023,9 +1296,23 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
           });
         },
       },
+      {
+        id: 'openLlmSettings',
+        title: 'AI: Configure Local LLM & Tasks',
+        run: openLlmSettings,
+      },
+      ...(llmConfig?.tasks ?? []).map<Command>((task) => ({
+        id: `llm:${task.id}`,
+        title: `AI: ${task.name}`,
+        enabled: () => {
+          const c = active().tab?.content;
+          return c?.type === 'file' && /\.(md|markdown|mdx|txt)$/i.test(c.path);
+        },
+        run: () => runLlmTaskOnActive(task.id),
+      })),
     ];
     return registry.register(commands);
-  }, [registry, treeHistory, dispatch, openContent, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, viewModes, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
+  }, [registry, treeHistory, dispatch, openContent, openLlmSettings, llmConfig, runLlmTaskOnActive, cycleTheme, bundle, makeTask, createDocument, parentDir, newBoard, newPage, newKanban, notebookMode, viewModes, toggleShellMode, tree, openFile, info.selfSourceAvailable, buffers, autoSave, engine]);
 
   /* ------------------------------------------------------------- render */
   const tabMarker = useCallback(
@@ -1051,6 +1338,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
         buffers={buffers}
         fatigue={fatigue}
         focusTab={focusTab}
+        isRestoredTab={(id) => restoredTabs.current.has(id)}
         focusEditor={active ? focusEditor : undefined}
         treeHistory={active ? treeHistory : undefined}
         bufferReady={bufferReady}
@@ -1151,12 +1439,14 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               tree={tree}
               activePath={activePath}
               renameRequest={renameRequest}
+              selectRequest={selectRequest}
+              waitPendingRef={waitTreeWork}
               caseInsensitive={info.caseInsensitivePaths}
               onOpen={(path, focus) => openInPlace(path, undefined, focus || narrow)}
               onFocusEditor={() => focusEditor.current?.()}
               onOpenInNewTab={openInNewTab}
-              onUndoOperation={actions.undo}
-              onRedoOperation={actions.redo}
+              onUndoOperation={queuedTreeActions.undo}
+              onRedoOperation={queuedTreeActions.redo}
               creationItems={creationItems}
               onNewFile={(dir) => void createDocument(dir, 'file')}
               extraItems={(row, selectedPaths) => {
@@ -1283,6 +1573,62 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit }: { e
               } else setNotice(result.message ?? 'Could not undo the task.');
             }}>Undo</button>
             <button type="button" aria-label="Dismiss task confirmation" onClick={() => setCreatedTask(null)}>×</button>
+          </div>
+        )}
+        {llmJob && (
+          <div className="app-shell__toast" role="status" data-testid="llm-progress">
+            <span>{`Running "${llmJob.taskName}" with ${llmJob.model}…`}</span>
+            <button
+              type="button"
+              data-testid="llm-cancel"
+              onClick={() => {
+                void api.invoke('llm:cancel', llmJob.requestId);
+                setLlmJob(null);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+        {llmDone && (
+          <div className="app-shell__toast" role="status" data-testid="llm-done">
+            <span>{llmDone.summary}</span>
+            {llmDone.primarySvg && (
+              <button
+                type="button"
+                data-testid="llm-open-svg"
+                onClick={() => {
+                  openFile(llmDone.primarySvg!);
+                  setLlmDone(null);
+                }}
+              >
+                Open SVG
+              </button>
+            )}
+            <button type="button" data-testid="llm-undo" onClick={() => void undoLlmDone()}>
+              Undo
+            </button>
+            <button type="button" aria-label="Dismiss AI confirmation" onClick={() => setLlmDone(null)}>
+              ×
+            </button>
+          </div>
+        )}
+        {llmError && (
+          <div className="app-shell__toast" role="alert" data-testid="llm-error">
+            <span>{llmError}</span>
+            <button
+              type="button"
+              data-testid="llm-open-settings"
+              onClick={() => {
+                setLlmError(null);
+                openLlmSettings();
+              }}
+            >
+              AI Settings
+            </button>
+            <button type="button" aria-label="Dismiss AI error" onClick={() => setLlmError(null)}>
+              ×
+            </button>
           </div>
         )}
         {confirmation && (

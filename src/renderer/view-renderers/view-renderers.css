@@ -916,39 +916,94 @@
   .format-bar__sep { display: none; }
 }
 
-/* The controls sit below the illustration, leaving the whole frame visible. */
+/* Inline cycling SVG illustration: a quiet, borderless pause/play icon in the bottom-right corner. */
 .svg-sequence {
-  display: inline-flex;
-  flex-direction: column;
+  position: relative;
+  display: inline-block;
   max-width: 100%;
-  gap: var(--space-1);
+  line-height: 0;
   vertical-align: middle;
 }
 
-.svg-sequence__controls {
-  display: flex;
-  flex-wrap: wrap;
+.svg-sequence > img {
+  display: block;
+}
+
+.svg-sequence__toggle {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
+  width: var(--ui-control);
+  height: var(--ui-control);
+  padding: 0;
+  color: var(--color-text-muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  opacity: 0.72;
+  transition:
+    opacity var(--motion-fast) var(--motion-easing),
+    color var(--motion-fast) var(--motion-easing),
+    background-color var(--motion-fast) var(--motion-easing);
+}
+
+.svg-sequence > .svg-sequence__toggle {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+}
+
+.svg-sequence__toggle:hover,
+.svg-sequence__toggle:focus-visible {
+  opacity: 1;
+  color: var(--color-text);
+  background-color: color-mix(in srgb, var(--color-surface-hover) 65%, transparent);
+}
+
+.svg-sequence__toggle:focus-visible {
+  outline: var(--size-hairline) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-hairline));
+}
+
+.svg-sequence__icon {
+  width: var(--font-size-md);
+  height: var(--font-size-md);
+  display: block;
+}
+
+.svg-sequence__controls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   font: var(--font-size-xs) var(--font-ui);
-  font-variant-numeric: tabular-nums;
   color: var(--color-text-muted);
 }
 
-.svg-sequence__controls button,
-.svg-sequence__controls select {
+.svg-sequence__controls select,
+.svg-sequence__copy {
   color: inherit;
   font: inherit;
   padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-sm);
-  background: var(--color-surface);
+  background: var(--color-surface-raised);
   border: var(--size-hairline) solid var(--color-border);
   cursor: pointer;
+  transition: color var(--motion-fast) var(--motion-easing), background-color var(--motion-fast) var(--motion-easing);
 }
 
-.svg-sequence__controls button:first-child { min-width: 5em; }
-.svg-sequence__controls button:hover { color: var(--color-accent); }
+.svg-sequence__controls select:hover,
+.svg-sequence__copy:hover {
+  color: var(--color-text);
+  background: var(--color-surface-hover);
+}
+
+.svg-sequence__controls select:focus-visible,
+.svg-sequence__copy:focus-visible {
+  outline: var(--size-hairline) solid var(--color-focus-ring);
+  outline-offset: calc(-1 * var(--size-hairline));
+}
+
 .media-view--image:has(> .svg-sequence__controls) {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -959,7 +1014,6 @@
 .media-view--image > .svg-sequence__controls {
   position: sticky;
   bottom: 0;
-  padding: var(--space-1);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
+  justify-self: end;
+  z-index: var(--z-pane-header);
 }

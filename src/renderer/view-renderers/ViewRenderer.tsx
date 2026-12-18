@@ -52,7 +52,10 @@ export function ViewRenderer(props: ViewRendererProps) {
     services.buffers.get(path)?.readOnlyReason === 'binary';
   // A board's live HTML card (Phase 5 decision 30): the same Live Web frame, unfocused; nothing waits on it.
   const { buffers } = services;
-  const renderPage = useCallback((page: WsPath) => <LiveWebView path={page} buffers={buffers} autoFocus={false} onReady={noop} />, [buffers]);
+  const renderPage = useCallback(
+    (page: WsPath) => <LiveWebView path={page} buffers={buffers} autoFocus={false} card onOpenFile={services.open} onReady={noop} />,
+    [buffers, services.open],
+  );
   const renderArticle = useCallback(
     (note: WsPath, text: string) => (
       <Suspense fallback={null}>
@@ -162,9 +165,9 @@ export function ViewRenderer(props: ViewRendererProps) {
         </Suspense>
       );
     case 'media':
-      return <MediaView key={path} autoFocus={autoFocus} path={path} services={services} viewKey={viewKey} onReady={onReady} />;
+      return <MediaView key={path} autoFocus={autoFocus} {...(props.userOpened !== undefined ? { userOpened: props.userOpened } : {})} path={path} services={services} viewKey={viewKey} onReady={onReady} />;
     case 'web':
-      return <LiveWebView key={`${viewKey}:${path}`} path={path} buffers={services.buffers} autoFocus={autoFocus} onReady={onReady} />;
+      return <LiveWebView key={`${viewKey}:${path}`} path={path} buffers={services.buffers} autoFocus={autoFocus} onOpenFile={services.open} onReady={onReady} />;
   }
 }
 

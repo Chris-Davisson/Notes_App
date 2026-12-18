@@ -134,6 +134,20 @@ describe('live preview', () => {
     expect(active.some((s) => s.type === 'image' && !s.replace)).toBe(true);
   });
 
+  it('attaches numbered SVG sequences to live preview image specs when opted in with ?cycle', () => {
+    const seq = { frames: ['canvas-file://ws/page-01.svg', 'canvas-file://ws/page-02.svg'], interval: 700 };
+    const seqLinks: PreviewLinks = {
+      ...LINKS,
+      svgSequence: (src) => (src.includes('?cycle') ? seq : null),
+    };
+    const md = previewSpecs({ state: stateOf('![Anim](page-01.svg?cycle=700)\n![Static](page-01.svg)\n![[page-01.svg?cycle=700]]\n|'), focused: true, links: seqLinks });
+    const images = md.filter((s): s is Extract<PreviewSpec, { type: 'image' }> => s.type === 'image');
+    expect(images).toHaveLength(3);
+    expect(images[0]!.sequence).toEqual(seq);
+    expect(images[1]!.sequence).toBeUndefined();
+    expect(images[2]!.sequence).toEqual(seq);
+  });
+
   it('styles fenced code, hiding its fences away from the caret', () => {
     const state = stateOf('```ts\nconst a = 1;\n```\n|');
     expect(shown(state)).toBe('ts\nconst a = 1;\n\n');

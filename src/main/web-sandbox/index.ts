@@ -1,22 +1,37 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, sep } from 'node:path';
-import type { WsPath, WsPathKey } from '../../contracts/paths';
-import { parseWebUrl, WEB_INLINE_CSP, WEB_PAGE_CSP, webPageUrl, type WebMount } from '../../contracts/web-sandbox';
+import type { FileStat, WsPath, WsPathKey } from '../../contracts/paths';
+import {
+  parseWebUrl,
+  WEB_INLINE_CSP,
+  WEB_PAGE_CSP,
+  webPageUrl,
+  type WebAppPermissions,
+  type WebAppState,
+  type WebBridgeRequest,
+  type WebBridgeResponse,
+  type WebMount,
+} from '../../contracts/web-sandbox';
 import { fileKindOf } from '../../shared/file-kind';
 import { extensionOf, WEB_BINARY_TYPES, WEB_TEXT_TYPES } from '../../shared/mime';
 import { decode } from '../../shared/text-codec';
 import { toWsPath, wsBasename, wsDirname, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { fileResponse } from '../range-response';
+import type { WritePath } from '../write-path';
+import { EMPTY_WEB_APP_STATE, WebAppGrantStore } from './apps';
+import { executeWebBridge, pathInWebScope } from './bridge';
+import { injectWebSdk } from './sdk';
 
 export { frameNavigationAllowed, guardWebFrames, pdfNavigationAllowed, youtubeNavigationAllowed } from './frames';
+export { WebAppGrantStore, normalizeAllowedOrigin } from './apps';
+export { injectWebSdk } from './sdk';
 
 /**
  * Block: web-sandbox (main). `workspace-web://` pages (VISION Clarification 2,
- * Phase 5 decisions 1–9): capability tokens, scope to the page's folder (the
- * entry file alone at the workspace root), the page CSP on every response,
- * unsaved buffer text served in place of the file, and change detection for
- * hot reload. Local only: nothing here allows the network.
+ * Phase 5 decisions 1–9): capability tokens, folder/inline scopes, strict
+ * offline CSP on every response, unsaved buffer overlays, hot reload, and
+ * opt-in per-file capabilities (`window.notes` SDK) enforced strictly in main.
  */
 export interface WebSandboxDeps {
   /** The open workspace's id, or null with none open. */
@@ -30,6 +45,22 @@ export interface WebSandboxDeps {
   reloadDebounceMs: number;
   /** Pages whose loaded files changed; main emits `web:changed`. */
   onChanged(tokens: string[]): void;
+  /** Optional persistent per-file capability store (`<userData>/web-apps.json`). */
+  apps?: WebAppGrantStore;
+  /** Workspace file listing for `notes.listFiles` / `notes.openFile`. */
+  entries?: () => readonly FileStat[];
+  /** Active `write-path` for `notes.readText` / `notes.writeText`. */
+  writePath?: () => WritePath | null;
+  /** Timeout for approved `notes.fetch` calls (e.g. `syncTimeoutMs`). */
+  fetchTimeoutMs?: () => number;
+  /** Optional custom `fetch` implementation for tests. */
+  fetchFn?: typeof fetch;
+  /** Fired when a page's capability state changes or pauses on an external edit. */
+  onPermissionsChanged?: (path: WsPath, state: WebAppState) => void;
+  /** Fired when workspace files change inside a mounted page's granted Read scope. */
+  onWorkspaceFilesChanged?: (updates: { token: string; paths: WsPath[] }[]) => void;
+  /** Fired when a granted dashboard creates or updates a workspace file through `write-path`. */
+  onFileWritten?: (path: WsPath, created: boolean) => void;
 }
 
 export interface WebSandbox {
@@ -43,11 +74,16 @@ export interface WebSandbox {
   /** An open buffer's unsaved text (`null`: matches disk again). Kept only while a page is mounted. */
   setOverlay(path: WsPath, text: string | null): void;
   /** Files changed on disk (watcher or write-path). */
-  filesChanged(paths: readonly WsPath[]): void;
+  filesChanged(paths: readonly WsPath[], source?: 'self' | 'external'): void;
   /** The `workspace-web:` protocol handler. */
   handle(request: Request): Promise<Response>;
   /** Every file the page's current load requested, missing ones included. */
   loadedFiles(token: string): WsPath[];
+  getPermissions(path: WsPath): Promise<WebAppState>;
+  setPermissions(path: WsPath, permissions: WebAppPermissions): Promise<WebAppState>;
+  reapprove(path: WsPath): Promise<WebAppState>;
+  revokePermissions(path: WsPath): Promise<WebAppState>;
+  bridge(token: string, request: WebBridgeRequest): Promise<WebBridgeResponse>;
 }
 
 interface Loaded {
@@ -58,6 +94,7 @@ interface Loaded {
 
 interface Scope {
   token: string;
+  bridgeId: string;
   workspaceId: string;
   entry: WsPath;
   /** The page's folder; '' with `rootOnly`. */
@@ -94,10 +131,30 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
     timer = setTimeout(flush, deps.reloadDebounceMs);
   };
 
+  const markEntryStale = (entryPath: WsPath) => {
+    const k = key(entryPath);
+    for (const scope of scopes.values()) {
+      if (key(scope.entry) === k) markStale(scope.token);
+    }
+  };
+
   const inside = (scope: Scope, real: string) => {
     const r = fold(real);
     const root = fold(scope.rootReal);
     return scope.rootOnly ? r === root : r === root || r.startsWith(root.endsWith(sep) ? root : root + sep);
+  };
+
+  const stateForEntry = async (entry: WsPath): Promise<WebAppState> => {
+    if (!deps.apps) return { ...EMPTY_WEB_APP_STATE };
+    const wsId = deps.workspaceId();
+    if (!wsId) return { ...EMPTY_WEB_APP_STATE };
+    try {
+      const absolute = await deps.resolve(entry);
+      const overlayActive = overlays.has(key(entry));
+      return await deps.apps.getState(wsId, entry, absolute, overlayActive);
+    } catch {
+      return { ...EMPTY_WEB_APP_STATE };
+    }
   };
 
   /** What serving `path` would answer now, as a fingerprint. */
@@ -116,7 +173,19 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
     }
   };
 
-  const changed = (paths: readonly WsPath[]) => {
+  const notifyDashboardChanges = async (paths: readonly WsPath[]) => {
+    if (!deps.apps || !deps.onWorkspaceFilesChanged || scopes.size === 0 || paths.length === 0) return;
+    const updates: { token: string; paths: WsPath[] }[] = [];
+    for (const scope of scopes.values()) {
+      const st = await stateForEntry(scope.entry);
+      if (st.paused || st.read === 'none') continue;
+      const relevant = paths.filter((p) => pathInWebScope(p, scope, st.read, deps.caseInsensitive));
+      if (relevant.length > 0) updates.push({ token: scope.token, paths: relevant });
+    }
+    if (updates.length > 0) deps.onWorkspaceFilesChanged(updates);
+  };
+
+  const changed = (paths: readonly WsPath[], source: 'self' | 'external' = 'external') => {
     const byKey = new Map(paths.map((p) => [key(p), p]));
     for (const scope of scopes.values()) {
       for (const k of byKey.keys()) {
@@ -126,6 +195,31 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
           if (scopes.get(scope.token) === scope && scope.loaded.get(k) === record && now !== record.fingerprint) markStale(scope.token);
         });
       }
+    }
+
+    if (deps.apps) {
+      const wsId = deps.workspaceId();
+      if (wsId) {
+        for (const p of paths) {
+          if (fileKindOf(p) !== 'html') continue;
+          void deps
+            .resolve(p)
+            .then(async (abs) => {
+              if (!deps.apps || deps.workspaceId() !== wsId) return;
+              if (source === 'self') {
+                await deps.apps.onSelfSaved(wsId, p, abs);
+              } else {
+                const paused = await deps.apps.onExternalChanged(wsId, p, abs);
+                if (paused) {
+                  deps.onPermissionsChanged?.(p, paused);
+                  markEntryStale(p);
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      void notifyDashboardChanges(paths);
     }
   };
 
@@ -144,8 +238,14 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       const rootOnly = rootDir === '';
       const rootReal = await realpath(rootOnly ? absolute : dirname(absolute));
       const token = randomBytes(16).toString('hex');
-      scopes.set(token, { token, workspaceId, entry, rootDir, rootOnly, rootReal, loaded: new Map() });
-      return { token, url: webPageUrl(token, [wsBasename(entry)]) };
+      const bridgeId = randomBytes(16).toString('hex');
+      scopes.set(token, { token, bridgeId, workspaceId, entry, rootDir, rootOnly, rootReal, loaded: new Map() });
+      const permissions = deps.apps ? await deps.apps.getState(workspaceId, entry, absolute, overlays.has(key(entry))) : undefined;
+      return {
+        token,
+        url: webPageUrl(token, [wsBasename(entry)]),
+        ...(deps.apps ? { bridgeId, permissions } : {}),
+      };
     },
 
     mountInline(html) {
@@ -186,12 +286,76 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       if (text === null) overlays.delete(key(p));
       else if (typeof text === 'string') overlays.set(key(p), text);
       else return;
-      changed([p]);
+      changed([p], 'self');
     },
 
     filesChanged: changed,
 
     loadedFiles: (token) => [...(scopes.get(token)?.loaded.values() ?? [])].map((l) => l.path),
+
+    async getPermissions(path) {
+      const entry = toWsPath(path);
+      if (fileKindOf(entry) !== 'html') return { ...EMPTY_WEB_APP_STATE };
+      return stateForEntry(entry);
+    },
+
+    async setPermissions(path, permissions) {
+      if (!deps.apps) return { ...EMPTY_WEB_APP_STATE };
+      const entry = toWsPath(path);
+      if (fileKindOf(entry) !== 'html') throw new Error(`Not a web page: ${entry}`);
+      const wsId = deps.workspaceId();
+      if (!wsId) throw new Error('No workspace is open');
+      const absolute = await deps.resolve(entry);
+      const next = await deps.apps.setPermissions(wsId, entry, absolute, permissions);
+      deps.onPermissionsChanged?.(entry, next);
+      markEntryStale(entry);
+      return next;
+    },
+
+    async reapprove(path) {
+      if (!deps.apps) return { ...EMPTY_WEB_APP_STATE };
+      const entry = toWsPath(path);
+      if (fileKindOf(entry) !== 'html') throw new Error(`Not a web page: ${entry}`);
+      const wsId = deps.workspaceId();
+      if (!wsId) throw new Error('No workspace is open');
+      const absolute = await deps.resolve(entry);
+      const next = await deps.apps.reapprove(wsId, entry, absolute);
+      deps.onPermissionsChanged?.(entry, next);
+      markEntryStale(entry);
+      return next;
+    },
+
+    async revokePermissions(path) {
+      if (!deps.apps) return { ...EMPTY_WEB_APP_STATE };
+      const entry = toWsPath(path);
+      const wsId = deps.workspaceId();
+      if (!wsId) return { ...EMPTY_WEB_APP_STATE };
+      const next = await deps.apps.revoke(wsId, entry);
+      deps.onPermissionsChanged?.(entry, next);
+      markEntryStale(entry);
+      return next;
+    },
+
+    async bridge(token, request) {
+      const scope = scopes.get(token);
+      if (!scope || scope.workspaceId !== deps.workspaceId()) {
+        return { ok: false, error: 'Page session is no longer active.' };
+      }
+      const state = await stateForEntry(scope.entry);
+      return executeWebBridge(
+        {
+          scope,
+          state,
+          caseInsensitive: deps.caseInsensitive,
+          entries: () => deps.entries?.() ?? [],
+          writePath: deps.writePath?.() ?? null,
+          timeoutMs: () => deps.fetchTimeoutMs?.() ?? 30000,
+          fetchFn: deps.fetchFn,
+          onFileWritten: deps.onFileWritten,
+        },
+        request,
+      );
+    },
 
     async handle(request) {
       if (request.method !== 'GET' && request.method !== 'HEAD') return deny(405, 'Method not allowed');
@@ -224,8 +388,9 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       }
       const k = key(path);
       if (scope.rootOnly ? k !== key(scope.entry) : !wsIsWithin(path, scope.rootDir, deps.caseInsensitive)) return deny(403, 'Forbidden');
+      const isEntry = k === key(scope.entry);
       // A new load of the page: start its file list again.
-      if (k === key(scope.entry) && request.method === 'GET') scope.loaded.clear();
+      if (isEntry && request.method === 'GET') scope.loaded.clear();
       const record = (fingerprint: string) => scope.loaded.set(k, { path, fingerprint });
 
       const ext = extensionOf(path) ?? '';
@@ -238,10 +403,15 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
         'Access-Control-Allow-Origin': '*',
       };
 
+      const shouldInjectSdk = Boolean(deps.apps && isEntry && textType === 'text/html; charset=utf-8');
+
       const overlay = textType ? overlays.get(k) : undefined;
       if (overlay !== undefined) {
         record(textFingerprint(overlay));
-        const bytes = new TextEncoder().encode(overlay);
+        const bodyText = shouldInjectSdk
+          ? injectWebSdk(overlay, { bridgeId: scope.bridgeId, entryPath: scope.entry, permissions: await stateForEntry(scope.entry) })
+          : overlay;
+        const bytes = new TextEncoder().encode(bodyText);
         return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers: { ...headers, 'Content-Length': String(bytes.length) } });
       }
 
@@ -275,9 +445,24 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       }
 
       if (textType && size <= deps.textSizeLimitBytes) {
-        const bytes = await readFile(absolute);
-        record(bytesFingerprint(bytes));
-        return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers: { ...headers, 'Content-Length': String(bytes.length) } });
+        const rawBytes = await readFile(absolute);
+        record(bytesFingerprint(rawBytes));
+        if (shouldInjectSdk) {
+          const decoded = decode(rawBytes);
+          if (decoded.kind === 'text') {
+            const injected = injectWebSdk(decoded.text, {
+              bridgeId: scope.bridgeId,
+              entryPath: scope.entry,
+              permissions: await stateForEntry(scope.entry),
+            });
+            const outBytes = new TextEncoder().encode(injected);
+            return new Response(request.method === 'HEAD' ? null : outBytes, {
+              status: 200,
+              headers: { ...headers, 'Content-Length': String(outBytes.length) },
+            });
+          }
+        }
+        return new Response(request.method === 'HEAD' ? null : rawBytes, { status: 200, headers: { ...headers, 'Content-Length': String(rawBytes.length) } });
       }
       record(`m:${mtimeMs}:${size}`);
       return fileResponse(request, absolute, size, headers);

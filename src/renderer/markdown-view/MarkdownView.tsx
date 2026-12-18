@@ -5,6 +5,7 @@ import type { ViewServices } from '../../contracts/view-renderers';
 import { openExternal, type RichContext } from '../rich-editor/context';
 import { onReveal } from '../view-renderers/reveal';
 import { registerTaskSource } from '../view-renderers/task-source';
+import { registerLlmSource } from '../view-renderers/llm-source';
 import { formatHandlerForAdapter, setActiveFormatHandler } from '../view-renderers/active-format';
 import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolbar';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
@@ -122,6 +123,30 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       const line = doc.lineAt(from);
       return { path, anchor: { kind: 'line', line: line.number }, excerpt: empty ? line.text : doc.sliceString(from, to) };
     }) : undefined;
+    const stopLlm = viewKey && !card ? registerLlmSource(viewKey, () => {
+      const { doc, selection } = surface.view.state;
+      const { from, to, empty } = selection.main;
+      const curLine = doc.lineAt(from).number;
+      let sectionHeading: string | undefined;
+      for (let n = curLine; n >= 1; n--) {
+        const m = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(doc.line(n).text);
+        if (m) {
+          sectionHeading = m[1]!.trim();
+          break;
+        }
+      }
+      const startLine = Math.max(1, curLine - 12);
+      const endLine = Math.min(doc.lines, curLine + 12);
+      const snippet = doc.sliceString(doc.line(startLine).from, doc.line(endLine).to);
+      return {
+        path,
+        from,
+        to,
+        selection: empty ? '' : doc.sliceString(from, to),
+        ...(sectionHeading ? { sectionHeading } : {}),
+        snippet,
+      };
+    }) : undefined;
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') surface.setText(event.newContent);
       // Another view of the same buffer edited it (a second pane, a board): this one follows, keeping its place.
@@ -140,6 +165,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       releaseFormat?.();
       stopReveal();
       stopTask?.();
+      stopLlm?.();
       releaseCommands();
       setFormat(null);
       surface.destroy();

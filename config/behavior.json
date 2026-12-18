@@ -4,6 +4,7 @@
   "richSaveDebounceMs": 250,
   "closeFlushTimeoutMs": 2000,
   "syncTimeoutMs": 30000,
+  "llmTimeoutMs": 120000,
   "syncDiscoveryMs": 900,
   "syncFileLimitBytes": 134217728,
   "updateCheckTimeoutMs": 10000,

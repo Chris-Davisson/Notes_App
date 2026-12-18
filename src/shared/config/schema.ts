@@ -14,6 +14,7 @@ export const behaviorSchema = z
     richSaveDebounceMs: ms,
     closeFlushTimeoutMs: ms,
     syncTimeoutMs: count,
+    llmTimeoutMs: count,
     syncDiscoveryMs: count,
     syncFileLimitBytes: count,
     updateCheckTimeoutMs: ms,

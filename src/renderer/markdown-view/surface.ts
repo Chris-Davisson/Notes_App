@@ -1,6 +1,8 @@
-import { linkText } from '../../shared/references/resolve';
+import { linkText, resolveLinkTarget, targetSuffix } from '../../shared/references/resolve';
+import { mediaUrl } from '../../contracts/media-protocol';
 import { wsBasename, wsDirname } from '../../shared/workspace-path';
 import { hasImageDrop, mayHaveImage } from '../view-renderers/image-drop';
+import { cycleInterval, svgFrames } from '../view-renderers/svg-frames';
 import { imageDrag } from './image-drag';
 import { tablePreference } from './table-tidy';
 import { vimPreference } from '../view-renderers/vim';
@@ -12,7 +14,7 @@ import { EditorSelection, EditorState, type Extension, Transaction } from '@code
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import type { LineEnding } from '../../contracts/paths';
 import type { RichContext } from '../rich-editor/context';
-import { imageUrl, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
+import { imageUrl, isImagePath, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
 import { changeListDepth, setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
 import { livePreview, refreshLinks } from './live-preview';
 import type { PreviewLinks } from './preview';
@@ -68,6 +70,15 @@ export class MarkdownSurface {
 
   constructor(private readonly opts: MarkdownSurfaceOptions) {
     const { ctx } = opts;
+    const resolveImagePath = (src: string) => {
+      const direct = linkTarget(ctx, src);
+      if (direct.type === 'file' && ctx.files.stat(direct.path)?.kind === 'file') return direct.path;
+      const suffix = targetSuffix(src);
+      const base = src.slice(0, src.length - suffix.length);
+      if (!base) return null;
+      const wiki = resolveWiki(ctx.files, base);
+      return wiki.status === 'resolved' && isImagePath(wiki.path) && ctx.files.stat(wiki.path)?.kind === 'file' ? wiki.path : null;
+    };
     const links: PreviewLinks = {
       link(href) {
         const t = linkTarget(ctx, href);
@@ -76,7 +87,25 @@ export class MarkdownSurface {
         return 'none';
       },
       wiki: (value) => resolveWiki(ctx.files, value).status,
-      image: (src) => imageUrl(ctx, src),
+      image(src) {
+        const direct = imageUrl(ctx, src);
+        if (direct) return direct;
+        const path = resolveImagePath(src);
+        const stat = path ? ctx.files.stat(path) : undefined;
+        return path && stat?.kind === 'file' ? mediaUrl(ctx.workspaceId, path, stat.mtimeMs) : null;
+      },
+      svgSequence(src) {
+        const interval = cycleInterval(src);
+        if (!interval) return null;
+        const path = resolveImagePath(src) ?? resolveLinkTarget(ctx.basePath, src);
+        if (!path || !/\.svg$/i.test(path)) return null;
+        const list = svgFrames(path, () => ctx.files.files());
+        if (list.length < 2) return null;
+        return {
+          interval,
+          frames: list.map((frame) => mediaUrl(ctx.workspaceId, frame, ctx.files.stat(frame)?.mtimeMs)),
+        };
+      },
     };
     const vim = vimPreference(opts.engine ?? null);
     const tables = tablePreference(opts.kind === 'md' && !opts.readOnly ? opts.engine ?? null : null);

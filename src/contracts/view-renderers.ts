@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { BufferStore } from './buffer-store';
 import type { Command } from './command-palette';
 import type { BundleScope } from './context-bundler';
+import type { LlmTaskInvocation } from './llm';
 import type { WsPath } from './paths';
 import type { RichTextEditorProps } from './rich-editor';
 import type { WhiteboardFiles } from './views';
@@ -49,6 +50,10 @@ export interface ViewServices {
   bundle(scope: BundleScope): void;
   /** Records text that will not be written (a held whole-file save being flushed) as `local-unsaved` in History. */
   recordUnsaved(path: WsPath, text: string): Promise<void>;
+  /** Runs a configured local LLM task against a file or article part. */
+  runLlmTask?(invocation: LlmTaskInvocation): void;
+  /** Opens Settings directly to the AI tab for configuring Ollama / tasks. */
+  openLlmSettings?(): void;
 }
 
 export interface ViewRendererProps {
@@ -59,6 +64,8 @@ export interface ViewRendererProps {
   viewKey: string;
   /** Take keyboard focus on mount (the user opened it in the active pane). */
   autoFocus: boolean;
+  /** Opened by the user during this session (not restored at startup), so media autoplay preferences apply even when tree keeps focus. */
+  userOpened?: boolean;
   /** Switches this tab to another view mode (a stand-in's "Show code"). */
   onSwitchView(view: ViewMode): void;
   /** The view has painted once. */

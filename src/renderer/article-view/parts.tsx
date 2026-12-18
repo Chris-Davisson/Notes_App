@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react';
+import { mediaUrl } from '../../contracts/media-protocol';
 import { propertyLabel } from '../../shared/article';
+import { resolveLinkTarget, targetSuffix } from '../../shared/references/resolve';
 import { imageUrl, resolveWiki, type RichContext } from '../rich-editor/context';
 import { Icon } from '../styles/Icon';
+import { SvgSequence } from '../view-renderers/SvgSequence';
+import { cycleInterval } from '../view-renderers/svg-frames';
 import type { BuiltArticle, Section } from './build';
 
 /** Title, short description, aliases and tags. `onEdit` adds the Edit button. */
@@ -31,9 +35,9 @@ export function ArticleHeader({ article, onEdit }: { article: BuiltArticle; onEd
 }
 
 /** The info box: the picture and the note's other properties. Nothing when there are neither. */
-export function Infobox({ article, ctx, md }: { article: BuiltArticle; ctx: RichContext; md(source: string): ReactNode }) {
+export function Infobox({ article, ctx, md, animate = false }: { article: BuiltArticle; ctx: RichContext; md(source: string): ReactNode; animate?: boolean }) {
   const { head } = article;
-  const image = head.image ? infoboxImage(ctx, head.image) : null;
+  const image = head.image ? infoboxImage(ctx, head.image, animate) : null;
   if (head.facts.length === 0 && !image) return null;
   return (
     <table className="article__infobox" data-testid="article-infobox">
@@ -77,9 +81,19 @@ export function Contents({ sections, current, onJump }: { sections: readonly Sec
 }
 
 /** The info box picture: a path, a relative link or a `[[wikilink]]` to a workspace image. */
-function infoboxImage(ctx: RichContext, value: string): ReactNode {
-  const wiki = /^!?\[\[([^\]]+)\]\]$/.exec(value.trim());
-  const hit = wiki ? resolveWiki(ctx.files, wiki[1]!.split('|')[0]!) : null;
-  const src = !hit ? imageUrl(ctx, value.trim()) : hit.status === 'resolved' ? imageUrl(ctx, `/${hit.path}`) : null;
-  return src ? <img src={src} alt="" draggable={false} /> : null;
+function infoboxImage(ctx: RichContext, value: string, animate: boolean): ReactNode {
+  const raw = value.trim();
+  const wiki = /^!?\[\[([^\]]+)\]\]$/.exec(raw);
+  const target = wiki ? wiki[1]!.split('|')[0]!.trim() : raw;
+  const suffix = targetSuffix(target);
+  const hit = wiki ? resolveWiki(ctx.files, target.slice(0, target.length - suffix.length)) : null;
+  const path = hit ? (hit.status === 'resolved' ? hit.path : null) : resolveLinkTarget(ctx.basePath, target);
+  const stat = path ? ctx.files.stat(path) : undefined;
+  const src = path && stat?.kind === 'file' ? mediaUrl(ctx.workspaceId, path, stat.mtimeMs) : !hit ? imageUrl(ctx, raw) : null;
+  if (!src) return null;
+  const interval = animate && path && /\.svg$/i.test(path) ? cycleInterval(target) : null;
+  if (interval && path) {
+    return <SvgSequence key={target} path={path} workspaceId={ctx.workspaceId} files={ctx.files} src={src} alt="" interval={interval} />;
+  }
+  return <img src={src} alt="" draggable={false} />;
 }

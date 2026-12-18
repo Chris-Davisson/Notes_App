@@ -22,9 +22,10 @@ import type { WebSandboxEvents, WebSandboxInvoke, WebSandboxSends } from './web-
 import type { TextIndexEvents, TextIndexInvoke } from './text-index';
 import type { ContextBundlerInvoke } from './context-bundler';
 import type { MediaProtocolInvoke } from './media-protocol';
+import type { LlmEvents, LlmInvoke } from './llm';
 
-export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke;
-export type EventMap = SyncEvents & AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents;
+export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke & LlmInvoke;
+export type EventMap = SyncEvents & AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents & LlmEvents;
 export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
 export type InvokeChannel = keyof InvokeMap;
@@ -109,8 +110,18 @@ export const INVOKE_CHANNELS = {
   'web:mount': true,
   'web:mountInline': true,
   'web:unmount': true,
+  'web:getPermissions': true,
+  'web:setPermissions': true,
+  'web:reapprove': true,
+  'web:revokePermissions': true,
+  'web:bridge': true,
   'terminal:start': true,
   'terminal:kill': true,
+  'llm:getConfig': true,
+  'llm:saveConfig': true,
+  'llm:listModels': true,
+  'llm:runTask': true,
+  'llm:cancel': true,
 } as const satisfies Record<InvokeChannel, true>;
 
 export const EVENT_CHANNELS = {
@@ -122,6 +133,8 @@ export const EVENT_CHANNELS = {
   'agents:check': true,
   'app:resume': true,
   'app:formatAction': true,
+  'app:editAction': true,
+  'app:llmTask': true,
   'access:workspaceChanged': true,
   'scanner:progress': true,
   'watcher:externalChanges': true,
@@ -133,8 +146,12 @@ export const EVENT_CHANNELS = {
   'settings:changed': true,
   'web:changed': true,
   'web:key': true,
+  'web:permissionsChanged': true,
+  'web:workspaceFilesChanged': true,
+  'web:fileWritten': true,
   'terminal:data': true,
   'terminal:exit': true,
+  'llm:changed': true,
 } as const satisfies Record<EventChannel, true>;
 
 export const SEND_CHANNELS = {
@@ -142,6 +159,7 @@ export const SEND_CHANNELS = {
   'agents:active': true,
   'app:flushComplete': true,
   'app:workspaceShown': true,
+  'app:nativeEdit': true,
   'web:overlay': true,
   'terminal:input': true,
   'terminal:resize': true,

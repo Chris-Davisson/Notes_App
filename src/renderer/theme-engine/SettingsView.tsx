@@ -12,6 +12,8 @@ import { viewLabelFor } from '../view-renderers/rules';
 import type { ViewMode } from '../../contracts/view-renderers';
 import { SyncSettings } from './SyncSettings';
 import { AgentSettings } from './AgentSettings';
+import { LlmSettings } from './LlmSettings';
+import { getSettingsPage, setSettingsPage, subscribeSettingsPage, type SettingsPage } from './settings-page';
 import { ThemeContext } from './context';
 import type { ThemeEngine } from '.';
 import './theme-engine.css';
@@ -113,11 +115,12 @@ export function SettingsView({
   const [buildResult, setBuildResult] = useState<SelfBuildResult | null>(null);
   const [recordingCmd, setRecordingCmd] = useState<string | null>(null);
   const [editingTheme, setEditingTheme] = useState<CustomTheme | null>(null);
-  const [page, setPageState] = useState<SettingsPage>(lastPage);
+  const [page, setPageState] = useState<SettingsPage>(getSettingsPage);
   const setPage = (next: SettingsPage) => {
-    lastPage = next;
-    setPageState(next);
+    setSettingsPage(next);
   };
+
+  useEffect(() => subscribeSettingsPage(setPageState), []);
 
   useEffect(() => {
     let live = true;
@@ -203,15 +206,16 @@ export function SettingsView({
   return (
     <div className="settings" data-testid="settings-view">
       <div className="settings__tabs" role="tablist" aria-label="Settings">
-        {(['display', 'general', 'sync'] as const).map((id) => (
+        {(['display', 'general', 'ai', 'sync'] as const).map((id) => (
           <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={page === id} aria-controls="settings-page"
             data-testid={`settings-tab-${id}`} onClick={() => setPage(id)}>
-            {id === 'display' ? 'Display' : id === 'sync' ? 'Sync' : 'General'}
+            {id === 'display' ? 'Display' : id === 'sync' ? 'Sync' : id === 'ai' ? 'AI' : 'General'}
           </button>
         ))}
       </div>
       <div id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`}>
       {page === 'sync' && <SyncSettings buffers={buffers} key={sessionId} sessionId={sessionId} />}
+      {page === 'ai' && <LlmSettings />}
       {/* General: self-editing studio */}
       {page === 'general' && selfStatus && (
         <section className="settings__section settings__section--wide">
@@ -627,10 +631,6 @@ export function SettingsView({
     </div>
   );
 }
-
-type SettingsPage = 'display' | 'general' | 'sync';
-/** The page Settings last showed, so reopening it lands there. */
-let lastPage: SettingsPage = 'display';
 
 function UpdateSettings() {
   const [downloads, setDownloads] = useState<ReleaseDownload[]>([]);

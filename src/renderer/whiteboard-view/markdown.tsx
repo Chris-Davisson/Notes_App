@@ -6,7 +6,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { WhiteboardFiles } from '../../contracts/views';
 import { mediaUrl } from '../../contracts/media-protocol';
 import { parseMarkdown } from '../../shared/md-bridge';
-import { resolveLinkTarget, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
+import { resolveLinkTarget, targetSuffix, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
 
 /**
  * Markdown as formatted text for a card (VISION §1 goal 2: no raw `#` or `**`
@@ -214,10 +214,11 @@ function render(node: Nodes): ReactNode {
       return image(definitions.get(node.identifier), node.alt);
     case 'wikiLink': {
       const [target = '', alias] = node.value.split('|');
-      const base = target.split('#')[0]!;
+      const suffix = targetSuffix(target);
+      const base = target.slice(0, target.length - suffix.length);
       if (node.embed && ctx && /\.(png|jpe?g|gif|webp|avif|svg|bmp|ico)$/i.test(base)) {
         const path = ctx.files.files().find((p) => wikiKeys(p).includes(wikiLookupKey(base)));
-        if (path) return image(`/${path}`, alias ?? base);
+        if (path) return image(`/${path}${suffix}`, alias ?? base);
       }
       const status = wikiStatus(base);
       return (

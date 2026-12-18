@@ -33,10 +33,10 @@ const HexBinaryStudio = lazy(() => import('./BinaryStudios').then((m) => ({ defa
  * - Fonts (.ttf, .otf, .woff, .woff2) → Font Specimen & Glyph Matrix
  * - WASM & Arbitrary Binaries → WebAssembly / Magic-Byte / Hex & Strings Inspector
  */
-export function MediaView({ path, services, viewKey, onReady, autoFocus }: Pick<ViewRendererProps, 'path' | 'services' | 'viewKey' | 'onReady' | 'autoFocus'>) {
+export function MediaView({ path, services, viewKey, onReady, autoFocus, userOpened }: Pick<ViewRendererProps, 'path' | 'services' | 'viewKey' | 'onReady' | 'autoFocus' | 'userOpened'>) {
   const engine = useContext(ThemeContext);
   // Snapshot the preference on open. Restoring a workspace must stay quiet.
-  const [play] = useState(() => autoFocus && engine?.settings());
+  const [play] = useState(() => (userOpened ?? autoFocus) && engine?.settings());
   const stat = useSyncExternalStore(services.files.subscribe, () => services.files.stat(path));
   const kind = fileKindOf(path);
   const ext = (extensionOf(path) ?? '').toLowerCase();
@@ -213,7 +213,7 @@ function ImageStudio({ path, url, sizeBytes }: { path: WsPath; url: string; size
   }
 
   return (
-    <div className="studio" data-testid="media-view">
+    <div className="studio" data-testid="media-view" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">{(extensionOf(path) ?? 'IMG').toUpperCase()}</span>
         <span className="studio__meta">
@@ -283,7 +283,7 @@ function VideoStudio({ path, url, autoPlay }: { path: WsPath; url: string; autoP
   };
 
   return (
-    <div className="studio" data-testid="media-view">
+    <div className="studio" data-testid="media-view" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">{(extensionOf(path) ?? 'VIDEO').toUpperCase()}</span>
         {res && <span className="studio__meta">{res}</span>}
@@ -397,7 +397,7 @@ function AudioStudio({ path, url, autoPlay }: { path: WsPath; url: string; autoP
   }, [peaks, progress]);
 
   return (
-    <div className="studio" data-testid="media-view">
+    <div className="studio" data-testid="media-view" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">{(extensionOf(path) ?? 'AUDIO').toUpperCase()}</span>
         <span className="studio__meta">{wsBasename(path)}</span>

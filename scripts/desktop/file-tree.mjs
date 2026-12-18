@@ -69,6 +69,20 @@ export async function testFileTree({ app, page, workspace, saved }) {
   await press(undo);
   await checkFile(b, moved);
 
+  // On macOS, verify the real native Edit -> Undo / Redo menu items route to tree vs editor vs inline input.
+  if (process.platform === 'darwin') {
+    const clickEditMenu = (label) => app.evaluate(({ Menu }, name) => {
+      const edit = Menu.getApplicationMenu()?.items.find((item) => item.label === 'Edit');
+      const target = edit?.submenu?.items.find((item) => item.label === name);
+      if (!target) throw new Error('Missing Edit menu item: ' + name);
+      target.click();
+    }, label);
+    await clickEditMenu('Redo');
+    await checkFile(moved, b);
+    await clickEditMenu('Undo');
+    await checkFile(b, moved);
+  }
+
   // Keep both the initial deletion and its redo out of the user's desktop Trash.
   const restoreTrash = await app.evaluateHandle(({ app, shell }, fixture) => {
     const original = shell.trashItem;
@@ -87,6 +101,7 @@ export async function testFileTree({ app, page, workspace, saved }) {
     await checkFile(null, b);
     await press(undo);
     await checkFile(b);
+    assert.equal(await row(b).getAttribute('aria-selected'), 'true', 'Restored file should be selected in the tree');
     await press(redo);
     await checkFile(null, b);
     await press(undo);

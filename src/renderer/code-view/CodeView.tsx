@@ -8,7 +8,7 @@ import type { CodeViewProps } from '../../contracts/views';
 import { hasSourceBackup } from '../view-renderers/rules';
 import { languageFor, monaco, editorOptions } from './monaco';
 import { onReveal } from '../view-renderers/reveal';
-import { registerUndoRedo } from '../view-renderers/undo-redo';
+import { registerFocusedEdit, registerUndoRedo } from '../view-renderers/undo-redo';
 import { sourceFormatter } from './formatter';
 import { parserFor } from './source';
 import { applyReload } from './reload';
@@ -33,6 +33,11 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     model.setEOL(buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
     let isReadOnly = buffer.state === 'readOnly';
     const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: isReadOnly });
+    const stopFocusedEdit = registerFocusedEdit((action) => {
+      if (!editor.hasTextFocus()) return false;
+      if (!isReadOnly) editor.trigger('menu', action, null);
+      return true;
+    });
     let vim: VimAdapterInstance | undefined;
     const updateVim = () => {
       const enabled = engine?.settings()?.vimKeybindings === true;
@@ -203,6 +208,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       if (viewKey && state) viewStates.set(viewKey, state);
       unsubscribe();
       changes.dispose();
+      stopFocusedEdit();
       editor.dispose();
       model.dispose();
     };

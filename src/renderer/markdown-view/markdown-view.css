@@ -151,6 +151,14 @@
   border-radius: var(--radius-md);
 }
 
+.md-view .md-image-sequence {
+  margin: var(--space-1) 0;
+}
+
+.md-view .md-image-sequence .md-image {
+  margin: 0;
+}
+
 /* Dragging an image to move it (image-drag.ts). */
 .md-view .cm-content[contenteditable='true'] .md-image {
   cursor: grab;

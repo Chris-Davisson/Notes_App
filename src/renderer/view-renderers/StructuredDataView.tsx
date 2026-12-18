@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent, type WheelEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type WheelEvent } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewServices } from '../../contracts/view-renderers';
 import {
@@ -12,7 +12,7 @@ import {
 import { DEFAULT_CANVAS_FORMAT, serializeCanvas } from '../../shared/canvas-format';
 import { extensionOf } from '../../shared/mime';
 import { wsBasename, wsDirname, wsDuplicateName, wsJoin } from '../../shared/workspace-path';
-import { SvgSequence } from './SvgSequence';
+import { SvgSequence, type SvgSequenceHandle } from './SvgSequence';
 import { useBufferUndoRedo } from './undo-redo';
 
 /**
@@ -591,6 +591,7 @@ function SvgStudio({ path, services }: { path: WsPath; services: ViewServices })
   const { text } = useLiveBufferText(path, services);
   const [zoom, setZoom] = useState(1);
   const [bgMode, setBgMode] = useState<'checker' | 'dark' | 'light'>('checker');
+  const seqRef = useRef<SvgSequenceHandle>(null);
 
   const meta = useMemo(() => {
     const vb = /\bviewBox="([^"]+)"/i.exec(text)?.[1] ?? 'auto';
@@ -599,8 +600,17 @@ function SvgStudio({ path, services }: { path: WsPath; services: ViewServices })
     return { vb, paths, dataUri };
   }, [text]);
 
+  const onKeyDown = (e: ReactKeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.target instanceof HTMLElement && /^(BUTTON|SELECT|INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    if (e.key === ' ') {
+      e.preventDefault();
+      seqRef.current?.togglePlay();
+    }
+  };
+
   return (
-    <div className="studio" data-testid="media-view">
+    <div className="studio" data-testid="media-view" tabIndex={-1} onKeyDown={onKeyDown}>
       <div className="studio__toolbar">
         <span className="studio__badge">SVG Vector</span>
         <span className="studio__meta">{`viewBox: ${meta.vb} · ${meta.paths} elements`}</span>
@@ -632,7 +642,7 @@ function SvgStudio({ path, services }: { path: WsPath; services: ViewServices })
         }}
       >
         {text.trim() ? (
-          <SvgSequence key={path} src={meta.dataUri} alt={wsBasename(path)} path={path}
+          <SvgSequence key={path} controlRef={seqRef} src={meta.dataUri} alt={wsBasename(path)} path={path}
             workspaceId={services.workspaceId} files={services.files} zoom={zoom} />
         ) : (
           <span className="studio__meta">Empty SVG document</span>
@@ -672,7 +682,7 @@ function DiagramStudio({ path, ext, services }: { path: WsPath; ext: string; ser
   const { bounds, shapes, subType } = parsed.diagram;
 
   return (
-    <div className="studio">
+    <div className="studio" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">{ext === 'excalidraw' ? 'Excalidraw' : 'Mermaid'}</span>
         <span className="studio__meta">{subType}</span>
@@ -777,7 +787,7 @@ function CalendarStudio({ path, services }: { path: WsPath; services: ViewServic
   const { text } = useLiveBufferText(path, services);
   const events = useMemo(() => parseIcs(text), [text]);
   return (
-    <div className="studio">
+    <div className="studio" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">iCalendar</span>
         <span className="studio__meta">{`${events.length} events`}</span>
@@ -802,7 +812,7 @@ function ContactsStudio({ path, services }: { path: WsPath; services: ViewServic
   const { text } = useLiveBufferText(path, services);
   const contacts = useMemo(() => parseVcf(text), [text]);
   return (
-    <div className="studio">
+    <div className="studio" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">vCard Contacts</span>
         <span className="studio__meta">{`${contacts.length} contacts`}</span>
@@ -836,7 +846,7 @@ function EmailStudio({ path, services }: { path: WsPath; services: ViewServices 
   const { text } = useLiveBufferText(path, services);
   const mail = useMemo(() => parseEml(text), [text]);
   return (
-    <div className="studio">
+    <div className="studio" tabIndex={-1}>
       <div className="studio__toolbar">
         <span className="studio__badge">Email Message</span>
         <span className="studio__meta">{mail.date}</span>

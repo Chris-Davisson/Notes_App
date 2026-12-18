@@ -74,12 +74,18 @@ export type FormatAction =
   | 'check'
   | 'quote';
 
+export type EditAction = 'undo' | 'redo';
+
 export interface AppEvents {
   /** Freeze input until main completes or cancels this specific transition. */
   'app:flushBeforeClose': [requestId: number, reason: LeaveReason];
   'app:resume': [requestId: number];
   /** Native text context menu formatting command dispatched to the currently focused editor. */
   'app:formatAction': [action: FormatAction];
+  /** Native macOS Edit menu Undo/Redo routed to the focused tree, editor, or input. */
+  'app:editAction': [action: EditAction];
+  /** Native text context menu AI task dispatched to the currently focused editor. */
+  'app:llmTask': [taskId: string];
 }
 
 export interface AppSends {
@@ -90,6 +96,8 @@ export interface AppSends {
    * so it never competes with `coldStart`.
    */
   'app:workspaceShown': [workspaceId: string];
+  /** Delegate Edit menu Undo/Redo back to Chromium for native inputs and contenteditable card editors. */
+  'app:nativeEdit': [action: EditAction];
 }
 
 export type LeaveReason = 'switch' | 'reattach' | 'reload' | 'close' | 'quit';

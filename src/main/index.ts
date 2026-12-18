@@ -17,10 +17,11 @@ import { emit, handle, onSend, setIpcWindow } from './ipc';
 import { createMediaHandler, isWorkspacePdfUrl } from './media-protocol';
 import { currentPdfPage, goToPdfPage } from './media-protocol/pdf-place';
 import { findSelfSourceRoot, inspectSelfStatus, runSelfBuild } from './self-host';
+import { LlmService } from './llm';
 import { SettingsStore } from './settings';
 import { chooseShell, createTerminalHost, ensureSpawnHelper, shellEnv, type SpawnPty, type TerminalHost } from './terminal-host';
 import { workerChannel } from './text-index';
-import { createWebSandbox, guardWebFrames, type WebSandbox } from './web-sandbox';
+import { createWebSandbox, guardWebFrames, WebAppGrantStore, type WebSandbox } from './web-sandbox';
 import { createMainWindow } from './window';
 import { createWorkspaceHost, registerAccessHandlers, type WorkspaceHost } from './workspace';
 
@@ -40,6 +41,7 @@ function benchWorkspaceArg(): string | null {
 }
 
 let nearby: ReturnType<typeof registerNearby> | undefined;
+let llm: LlmService | null = null;
 let workspaceHost: WorkspaceHost | null = null;
 let webSandbox: WebSandbox | null = null;
 let workspaceIdNow: () => string | null = () => null;
@@ -89,6 +91,12 @@ function registerAppHandlers(): void {
     selfSourceAvailable: selfSourceRoot !== null,
   }));
   const appWindow = () => BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
+  onSend('app:nativeEdit', (action) => {
+    const win = appWindow();
+    if (!win) return;
+    if (action === 'undo') win.webContents.undo();
+    else if (action === 'redo') win.webContents.redo();
+  });
   handle('pdf:currentPage', (src) => currentPdfPage(appWindow(), String(src), workspaceIdNow()));
   handle('pdf:goToPage', (src, page) => goToPdfPage(appWindow(), String(src), workspaceIdNow(), Number(page)));
   handle('app:selfStatus', () => inspectSelfStatus(selfSourceRoot, workspaceRootNow(), caseInsensitive));
@@ -117,15 +125,45 @@ function registerAppHandlers(): void {
     if (res.ok) emit('settings:changed', await settings.get());
     return res;
   });
+
+  const llmService = new LlmService({
+    configFile: join(userData, 'llm.json'),
+    timeoutMs: () => behavior('llmTimeoutMs'),
+    onChanged: (cfg) => emit('llm:changed', cfg),
+  });
+  llm = llmService;
+  void llmService.getConfig().catch(() => {});
+  handle('llm:getConfig', () => llmService.getConfig());
+  handle('llm:saveConfig', (patch) => llmService.saveConfig(patch));
+  handle('llm:listModels', (probe) => llmService.listModels(probe));
+  handle('llm:runTask', (request) => llmService.runTask(request));
+  handle('llm:cancel', (requestId) => llmService.cancel(requestId));
 }
 
 /**
  * The app's hotkeys belong to the renderer (command-palette), so the default
  * menu's accelerators (Ctrl+W closing the window, Ctrl+R reloading) go. macOS
- * keeps its app and Edit menus, which copy and paste need there.
+ * keeps its app and Edit menus, which copy and paste need there, while routing
+ * Undo and Redo through the renderer so non-editable surfaces like the file
+ * tree receive Cmd+Z / Cmd+Shift+Z instead of being swallowed natively.
  */
 function setMenu(): void {
-  const template: Electron.MenuItemConstructorOptions[] = process.platform === 'darwin' ? [{ role: 'appMenu' }, { role: 'editMenu' }] : [];
+  const editMenu: Electron.MenuItemConstructorOptions = {
+    label: 'Edit',
+    submenu: [
+      { label: 'Undo', accelerator: 'CmdOrCtrl+Z', click: () => emit('app:editAction', 'undo') },
+      { label: 'Redo', accelerator: 'Shift+CmdOrCtrl+Z', click: () => emit('app:editAction', 'redo') },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      { role: 'pasteAndMatchStyle' },
+      { role: 'delete' },
+      { type: 'separator' },
+      { role: 'selectAll' },
+    ],
+  };
+  const template: Electron.MenuItemConstructorOptions[] = process.platform === 'darwin' ? [{ role: 'appMenu' }, editMenu] : [];
   if (isDev) template.push({
     label: 'Develop',
     submenu: [
@@ -149,6 +187,7 @@ async function registerWorkspace(): Promise<void> {
   workspaceIdNow = () => access.workspace?.id ?? null;
   workspaceRootNow = () => access.root;
   protocol.handle(MEDIA_SCHEME, createMediaHandler({ workspaceId: () => access.workspace?.id ?? null, resolve: (path) => access.resolve(path) }));
+  const webApps = new WebAppGrantStore(join(userData, 'web-apps.json'), caseInsensitive);
   const sandbox = createWebSandbox({
     workspaceId: () => access.workspace?.id ?? null,
     resolve: (path) => access.resolve(path),
@@ -156,12 +195,24 @@ async function registerWorkspace(): Promise<void> {
     textSizeLimitBytes: behavior('textSizeLimitBytes'),
     reloadDebounceMs: behavior('webReloadDebounceMs'),
     onChanged: (tokens) => emit('web:changed', tokens),
+    apps: webApps,
+    entries: () => workspaceHost?.entries() ?? [],
+    writePath: () => workspaceHost?.writePath ?? null,
+    fetchTimeoutMs: () => behavior('syncTimeoutMs'),
+    onPermissionsChanged: (path, state) => emit('web:permissionsChanged', path, state),
+    onWorkspaceFilesChanged: (updates) => emit('web:workspaceFilesChanged', updates),
+    onFileWritten: (path, created) => emit('web:fileWritten', path, created),
   });
   webSandbox = sandbox;
   protocol.handle(WEB_SCHEME, (request) => sandbox.handle(request));
   handle('web:mount', (path) => sandbox.mount(path));
   handle('web:mountInline', (html) => sandbox.mountInline(html));
   handle('web:unmount', (token) => sandbox.unmount(token));
+  handle('web:getPermissions', (path) => sandbox.getPermissions(path));
+  handle('web:setPermissions', (path, permissions) => sandbox.setPermissions(path, permissions));
+  handle('web:reapprove', (path) => sandbox.reapprove(path));
+  handle('web:revokePermissions', (path) => sandbox.revokePermissions(path));
+  handle('web:bridge', (token, request) => sandbox.bridge(token, request));
   onSend('web:overlay', (path, text) => sandbox.setOverlay(path, text));
   const shells = createTerminalHost({
     spawn: (file, args, options) => loadPty()(file, args, options),
@@ -183,7 +234,7 @@ async function registerWorkspace(): Promise<void> {
     syncRoot: join(userData, 'sync'),
     agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
-    onFilesChanged: (changes) => sandbox.filesChanged(pathsOf(changes)),
+    onFilesChanged: (changes, source) => sandbox.filesChanged(pathsOf(changes), source),
     onClosed: () => {
       sandbox.clear();
       shells.killAll();
@@ -293,6 +344,8 @@ function openWindow(): void {
     isDev,
     backgroundColor: String(defaultTheme?.color?.bg ?? 'black'),
     onFormatAction: (action) => emit('app:formatAction', action),
+    getLlmTasks: () => llm?.cachedTasks() ?? [],
+    onLlmTask: (taskId) => emit('app:llmTask', taskId),
   });
   setIpcWindow(win);
   void nearby?.restore();
@@ -308,6 +361,7 @@ function openWindow(): void {
   flushBeforeClose(win);
   // Losing the renderer also removes the UI for controlling local clients.
   const disconnect = () => {
+    llm?.cancelAll();
     terminals?.killAll();
     workspaceHost?.disconnectAgents();
   };

@@ -1,10 +1,13 @@
 import { BrowserWindow, Menu, type ContextMenuParams, type MenuItemConstructorOptions, type WebContents } from 'electron';
 import type { FormatAction } from '../contracts/app';
+import type { LlmTask } from '../contracts/llm';
 
 export interface ContextMenuHandlers {
   replaceMisspelling(word: string): void;
   addWordToDictionary(word: string): void;
   format(action: FormatAction): void;
+  llmTasks?: readonly LlmTask[];
+  runLlmTask?: (taskId: string) => void;
 }
 
 /**
@@ -68,6 +71,21 @@ export function buildContextMenuTemplate(
         ],
       },
     );
+    const llmTasks = handlers.llmTasks ?? [];
+    if (llmTasks.length > 0 && handlers.runLlmTask) {
+      const runTask = handlers.runLlmTask;
+      items.push(
+        { type: 'separator' },
+        {
+          label: 'AI Tasks',
+          submenu: llmTasks.map((task) => ({
+            label: task.name,
+            enabled: task.kind !== 'replace-selection' || hasSelection,
+            click: () => runTask(task.id),
+          })),
+        },
+      );
+    }
   } else if (hasSelection) {
     items.push({ role: 'copy', enabled: params.editFlags.canCopy });
   }
@@ -75,13 +93,20 @@ export function buildContextMenuTemplate(
   return items.length > 0 ? items : null;
 }
 
-/** Installs native spellcheck, text editing, and formatting right-click menus on the main window. */
-export function installContextMenu(contents: WebContents, onFormat: (action: FormatAction) => void): void {
+/** Installs native spellcheck, text editing, formatting, and AI task right-click menus on the main window. */
+export function installContextMenu(
+  contents: WebContents,
+  onFormat: (action: FormatAction) => void,
+  getLlmTasks?: () => readonly LlmTask[],
+  onLlmTask?: (taskId: string) => void,
+): void {
   contents.on('context-menu', (_event, params) => {
     const template = buildContextMenuTemplate(params, {
       replaceMisspelling: (word) => contents.replaceMisspelling(word),
       addWordToDictionary: (word) => contents.session.addWordToSpellCheckerDictionary(word),
       format: onFormat,
+      llmTasks: getLlmTasks?.(),
+      runLlmTask: onLlmTask,
     });
     if (!template) return;
     const win = BrowserWindow.fromWebContents(contents) ?? undefined;

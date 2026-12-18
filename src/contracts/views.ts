@@ -20,6 +20,10 @@ export interface LiveWebViewProps {
   buffers: BufferStore;
   /** Focus the page once it has loaded. */
   autoFocus: boolean;
+  /** Compact embedded mode (Canvas / Page card): hides the permissions bar. */
+  card?: boolean;
+  /** Opens a workspace file when a granted dashboard calls `window.notes.openFile(path)`. */
+  onOpenFile?(path: WsPath): void;
   /** The page loaded once, or could not be shown. */
   onReady(): void;
 }

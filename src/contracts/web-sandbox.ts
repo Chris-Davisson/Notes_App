@@ -56,11 +56,56 @@ export function parseWebUrl(url: string): { token: string; segments: string[] } 
   }
 }
 
+export type WebAccessScope = 'none' | 'folder' | 'workspace';
+
+export interface WebAppPermissions {
+  read: WebAccessScope;
+  write: WebAccessScope;
+  /** Explicitly approved HTTP/HTTPS origins (e.g. `https://api.open-meteo.com`). Never wildcards. */
+  origins: string[];
+}
+
+export interface WebAppState extends WebAppPermissions {
+  /** True when any capability is configured for this page. */
+  hasGrant: boolean;
+  /** True when the entry HTML changed outside Notes App since last approval; capabilities stay blocked until re-approved. */
+  paused: boolean;
+}
+
 export interface WebMount {
   token: string;
   /** The entry page's URL, for the frame's `src`. */
   url: string;
+  /** Per-mount random nonce authenticating `postMessage` bridge traffic from this iframe. */
+  bridgeId?: string;
+  /** Effective capability state when mounted (omitted for inline HTML snippets). */
+  permissions?: WebAppState;
 }
+
+export type WebBridgeRequest =
+  | { action: 'listFiles'; folder?: string }
+  | { action: 'readText'; path: string }
+  | { action: 'writeText'; path: string; text: string }
+  | { action: 'resolveOpen'; path: string }
+  | { action: 'fetch'; url: string; method?: string; headers?: Record<string, string>; body?: string };
+
+export interface WebBridgeFileEntry {
+  path: WsPath;
+  size: number;
+  mtimeMs: number;
+}
+
+export interface WebBridgeFetchResult {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  text: string;
+}
+
+export type WebBridgeResponse =
+  | { ok: true; data: unknown }
+  | { ok: false; error: string };
 
 export interface WebSandboxInvoke {
   /** A token for one frame showing an `.html` file. Fails when the path is not a granted `.html` file. */
@@ -69,6 +114,16 @@ export interface WebSandboxInvoke {
   'web:mountInline': { args: [html: string]; result: WebMount };
   /** Revokes the token. */
   'web:unmount': { args: [token: string]; result: void };
+  /** Reads the saved capability state for a workspace `.html` page. */
+  'web:getPermissions': { args: [path: WsPath]; result: WebAppState };
+  /** Saves explicit per-file capabilities for a workspace `.html` page (stored in app data). */
+  'web:setPermissions': { args: [path: WsPath, permissions: WebAppPermissions]; result: WebAppState };
+  /** Re-approves a paused `.html` page after inspecting an external edit. */
+  'web:reapprove': { args: [path: WsPath]; result: WebAppState };
+  /** Revokes all granted capabilities for a workspace `.html` page. */
+  'web:revokePermissions': { args: [path: WsPath]; result: WebAppState };
+  /** Executes a capability-checked `window.notes` SDK call from a mounted page in main. */
+  'web:bridge': { args: [token: string, request: WebBridgeRequest]; result: WebBridgeResponse };
 }
 
 export interface WebSandboxSends {
@@ -84,4 +139,10 @@ export interface WebSandboxEvents {
   'web:changed': [tokens: string[]];
   /** A keymap hotkey pressed while a page frame had focus (decision 9); the renderer dispatches it. */
   'web:key': [input: KeyInput];
+  /** Capability state changed (grant edited, revoked, or paused after an external file edit). */
+  'web:permissionsChanged': [path: WsPath, state: WebAppState];
+  /** Scoped workspace file change notifications for dashboards subscribed to `notes.onFilesChanged`. */
+  'web:workspaceFilesChanged': [updates: { token: string; paths: WsPath[] }[]];
+  /** A granted web app wrote or created a workspace file via `write-path`; renderer refreshes buffers/tree. */
+  'web:fileWritten': [path: WsPath, created: boolean];
 }

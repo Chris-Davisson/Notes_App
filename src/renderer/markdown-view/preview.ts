@@ -17,6 +17,12 @@ import { CALLOUT, frontmatterEnd } from './syntax';
  * `toDecorations` turns its specs into CodeMirror decorations.
  */
 
+/** A numbered SVG frame sequence discovered for an inline `?cycle` image. */
+export interface PreviewSvgSequence {
+  frames: readonly string[];
+  interval: number;
+}
+
 /** How the preview resolves links and images; the view supplies it from the note's folder and the workspace's files. */
 export interface PreviewLinks {
   /** A link destination: `file` when it names a workspace file that exists, `broken` when it names one that does not. */
@@ -25,6 +31,8 @@ export interface PreviewLinks {
   wiki(value: string): 'resolved' | 'ambiguous' | 'broken';
   /** An image source's display URL, or null when it cannot be shown. */
   image(src: string): string | null;
+  /** Optional multi-frame SVG sequence for `![...](name-01.svg?cycle=...)` in Markdown live preview. */
+  svgSequence?(src: string): PreviewSvgSequence | null;
 }
 
 export type PreviewSpec =
@@ -33,7 +41,7 @@ export type PreviewSpec =
   | { type: 'line'; at: number; cls: string }
   | { type: 'bullet'; from: number; to: number }
   | { type: 'checkbox'; from: number; to: number; checked: boolean }
-  | { type: 'image'; from: number; to: number; url: string; alt: string; replace: boolean }
+  | { type: 'image'; from: number; to: number; url: string; alt: string; replace: boolean; sequence?: PreviewSvgSequence }
   | { type: 'frontmatter'; from: number; to: number; lines: number; source: string; readOnly: boolean };
 
 export interface PreviewInput {
@@ -246,8 +254,9 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
     const src = url ? unbracket(text(url)) : '';
     const alt = marks[0] && marks[1] ? doc.sliceString(marks[0].to, marks[1].from) : '';
     const shown = src ? links.image(src) : null;
+    const sequence = shown && src ? links.svgSequence?.(src) ?? undefined : undefined;
     const active = touched(node.from, node.to);
-    if (shown) specs.push({ type: 'image', from: node.from, to: node.to, url: shown, alt, replace: !active });
+    if (shown) specs.push({ type: 'image', from: node.from, to: node.to, url: shown, alt, replace: !active, ...(sequence ? { sequence } : {}) });
     if (!shown || active) specs.push({ type: 'mark', from: node.from, to: node.to, cls: shown ? 'md-image-source' : 'md-image-source md-link--broken' });
   }
 
@@ -258,10 +267,12 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
     if (!open || !close) return;
     const value = doc.sliceString(open.to, close.from);
     const embed = doc.sliceString(open.from, open.from + 1) === '!';
-    const image = embed ? links.image(value.split('|')[0]!.trim()) : null;
+    const target = value.split('|')[0]!.trim();
+    const image = embed ? links.image(target) : null;
+    const sequence = image ? links.svgSequence?.(target) ?? undefined : undefined;
     const active = touched(node.from, node.to);
     if (image) {
-      specs.push({ type: 'image', from: node.from, to: node.to, url: image, alt: value, replace: !active });
+      specs.push({ type: 'image', from: node.from, to: node.to, url: image, alt: value, replace: !active, ...(sequence ? { sequence } : {}) });
       if (active) specs.push({ type: 'mark', from: node.from, to: node.to, cls: 'md-image-source' });
       return;
     }
@@ -340,15 +351,24 @@ class CheckboxWidget extends WidgetType {
   }
 }
 
+const widgetCleanups = new WeakMap<HTMLElement, () => void>();
+
+function sameSequence(a: PreviewSvgSequence | undefined, b: PreviewSvgSequence | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.interval !== b.interval || a.frames.length !== b.frames.length) return false;
+  return a.frames.every((frame, i) => frame === b.frames[i]);
+}
+
 class ImageWidget extends WidgetType {
   constructor(
     readonly url: string,
     readonly alt: string,
+    readonly sequence?: PreviewSvgSequence,
   ) {
     super();
   }
   eq(other: ImageWidget) {
-    return other.url === this.url && other.alt === this.alt;
+    return other.url === this.url && other.alt === this.alt && sameSequence(other.sequence, this.sequence);
   }
   toDOM() {
     const img = document.createElement('img');
@@ -356,10 +376,133 @@ class ImageWidget extends WidgetType {
     img.src = this.url;
     img.alt = this.alt;
     img.draggable = false;
-    return img;
+    const seq = this.sequence;
+    if (!seq || seq.frames.length < 2) return img;
+
+    const wrap = document.createElement('span');
+    wrap.className = 'svg-sequence md-image-sequence';
+    wrap.setAttribute('role', 'group');
+    wrap.setAttribute('aria-label', 'SVG animation');
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'svg-sequence__toggle';
+    wrap.append(img, toggle);
+
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const makeGlyph = (isPlaying: boolean) => {
+      const icon = document.createElementNS(svgNs, 'svg');
+      icon.setAttribute('class', 'svg-sequence__icon');
+      icon.setAttribute('viewBox', '0 0 16 16');
+      icon.setAttribute('fill', 'currentColor');
+      icon.setAttribute('aria-hidden', 'true');
+      if (isPlaying) {
+        for (const x of ['3.5', '9.5']) {
+          const rect = document.createElementNS(svgNs, 'rect');
+          rect.setAttribute('x', x);
+          rect.setAttribute('y', '2.5');
+          rect.setAttribute('width', '3');
+          rect.setAttribute('height', '11');
+          rect.setAttribute('rx', '0.8');
+          icon.append(rect);
+        }
+      } else {
+        const path = document.createElementNS(svgNs, 'path');
+        path.setAttribute('d', 'M4.5 3.1a.8.8 0 0 1 1.22-.68l7.3 4.4a.8.8 0 0 1 0 1.36l-7.3 4.4A.8.8 0 0 1 4.5 11.9V3.1Z');
+        icon.append(path);
+      }
+      return icon;
+    };
+
+    const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+    let playing = !(reducedMotion?.matches ?? false);
+    let visible = false;
+    let inView = false;
+    let index = 0;
+    let timer: number | null = null;
+    const preloaded = typeof Image !== 'undefined'
+      ? seq.frames.map((frame) => {
+          const el = new Image();
+          el.decoding = 'async';
+          el.src = frame;
+          void el.decode?.().catch(() => {});
+          return el;
+        })
+      : [];
+
+    const syncUi = () => {
+      img.src = seq.frames[index] ?? this.url;
+      toggle.setAttribute('aria-label', playing ? 'Pause animation' : 'Play animation');
+      toggle.title = playing ? 'Pause' : 'Play';
+      toggle.setAttribute('aria-pressed', String(playing));
+      toggle.replaceChildren(makeGlyph(playing));
+    };
+    const syncTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+      if (playing && visible) {
+        timer = window.setInterval(() => {
+          index = (index + 1) % seq.frames.length;
+          syncUi();
+        }, seq.interval);
+      }
+    };
+    const updateVisibility = () => {
+      visible = inView && !document.hidden;
+      syncTimer();
+    };
+
+    const stopControlMouseDown = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    toggle.addEventListener('mousedown', stopControlMouseDown);
+    toggle.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playing = !playing;
+      syncUi();
+      syncTimer();
+    });
+
+    const onMotionChange = () => {
+      if (reducedMotion?.matches) {
+        playing = false;
+        syncUi();
+        syncTimer();
+      }
+    };
+    reducedMotion?.addEventListener('change', onMotionChange);
+
+    const observer = typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver((entries) => {
+          inView = !!entries.at(-1)?.isIntersecting;
+          updateVisibility();
+        })
+      : null;
+    observer?.observe(img);
+    document.addEventListener('visibilitychange', updateVisibility);
+    syncUi();
+
+    widgetCleanups.set(wrap, () => {
+      if (timer !== null) window.clearInterval(timer);
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', updateVisibility);
+      reducedMotion?.removeEventListener('change', onMotionChange);
+      toggle.removeEventListener('mousedown', stopControlMouseDown);
+      preloaded.length = 0;
+    });
+    return wrap;
   }
-  ignoreEvent() {
-    return false;
+  destroy(dom: HTMLElement) {
+    widgetCleanups.get(dom)?.();
+    widgetCleanups.delete(dom);
+  }
+  ignoreEvent(event: Event) {
+    return event.target instanceof Element && Boolean(event.target.closest('.svg-sequence__toggle'));
   }
 }
 
@@ -391,8 +534,8 @@ export function toDecorations(specs: readonly PreviewSpec[]): DecorationSet {
         out.push(Decoration.replace({ widget: new CheckboxWidget(s.checked) }).range(s.from, s.to));
         break;
       case 'image':
-        if (s.replace) out.push(Decoration.replace({ widget: new ImageWidget(s.url, s.alt) }).range(s.from, s.to));
-        else out.push(Decoration.widget({ widget: new ImageWidget(s.url, s.alt), side: 1 }).range(s.to));
+        if (s.replace) out.push(Decoration.replace({ widget: new ImageWidget(s.url, s.alt, s.sequence) }).range(s.from, s.to));
+        else out.push(Decoration.widget({ widget: new ImageWidget(s.url, s.alt, s.sequence), side: 1 }).range(s.to));
         break;
       case 'frontmatter':
         out.push(Decoration.replace({ widget: new PropertiesWidget(s.source, s.readOnly), block: true }).range(s.from, s.to));

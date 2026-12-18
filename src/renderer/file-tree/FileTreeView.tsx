@@ -6,9 +6,11 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type Ref,
   useCallback,
   useEffect,
   useId,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
@@ -48,6 +50,8 @@ import './file-tree.css';
 const ORDER_DRAG = 'application/x-notes-sibling-order';
 const ROOT = '' as WsPath;
 const NO_PINS: readonly WsPath[] = [];
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
+const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl+';
 
 type Editing = { mode: 'rename'; path: WsPath; name: string } | { mode: 'createFolder'; parent: WsPath } | null;
 
@@ -68,6 +72,10 @@ interface Props extends FileTreeViewProps {
   extraItems?: (row: TreeRow | null, selectedPaths: readonly WsPath[]) => { label: string; run(): void }[];
   /** Optional one-shot request to start inline renaming a newly created item (e.g. New Board). */
   renameRequest?: { path: WsPath; token: number } | null;
+  /** Optional one-shot request to highlight and scroll to an item (e.g. after undoing Trash). */
+  selectRequest?: { path: WsPath; token: number } | null;
+  /** Resolves once any in-flight file operation finishes, returning whether it changed disk. */
+  waitPendingRef?: Ref<() => Promise<boolean>>;
   /** Case-insensitive path comparison for nested selection deduplication. */
   caseInsensitive?: boolean;
   /** Workspace operation undo (`Mod+Z` while tree has focus). */
@@ -76,7 +84,7 @@ interface Props extends FileTreeViewProps {
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onFocusEditor, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onFocusEditor, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, selectRequest, waitPendingRef, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
   const allRows = useSyncExternalStore(tree.subscribe, tree.rows);
   const rows = useMemo(() => showHiddenFiles ? allRows : allRows.filter(({ path }) => !isHiddenPath(path)), [allRows, showHiddenFiles]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -103,8 +111,10 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
   const typeAheadRef = useRef<{ query: string; at: number }>({ query: '', at: 0 });
   const ctrlHandledRef = useRef(false);
+  const pointerRowRef = useRef(false);
   const clipGuardRef = useRef(0);
   const handledRenameTokenRef = useRef(0);
+  const handledSelectTokenRef = useRef(0);
 
   useEffect(() => tree.onMove((from, to) => {
     setSelection((cur) => moveSelection(cur, from, to, caseInsensitive));
@@ -128,6 +138,16 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     setSelection(selectSingle(row.path));
     setEditing({ mode: 'rename', path: row.path, name: row.name });
   }, [renameRequest, rows, virtualizer]);
+
+  // Honor one-shot selection requests (e.g. highlighting an item restored by Undo Trash).
+  useEffect(() => {
+    if (!selectRequest || selectRequest.token <= handledSelectTokenRef.current) return;
+    const idx = rows.findIndex((r) => r.path === selectRequest.path);
+    if (idx < 0) return;
+    handledSelectTokenRef.current = selectRequest.token;
+    virtualizer.scrollToIndex(idx);
+    setSelection(selectSingle(rows[idx]!.path));
+  }, [selectRequest, rows, virtualizer]);
 
   // Wait for the virtualizer to see the new row order after a rename or a pinned-file reveal.
   useEffect(() => {
@@ -163,10 +183,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
   // A quick Undo must wait for the operation to reach Recent Operations. If the
   // user cancelled it, don't accidentally undo the preceding operation.
-  const runHistory = async (action: () => void) => {
-    if (pendingCommand.current && !(await pendingCommand.current)) return;
-    if (scrollRef.current) action();
-  };
+  const waitPending = useCallback(async () => {
+    if (!pendingCommand.current) return true;
+    const ok = await pendingCommand.current;
+    return ok && !!scrollRef.current;
+  }, []);
+  useImperativeHandle(waitPendingRef, () => waitPending, [waitPending]);
 
   const run = useCallback(
     (command: TreeCommand) => {
@@ -242,7 +264,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
   };
 
   const onFocus = () => {
-    if (rows.length === 0) return;
+    if (rows.length === 0 || pointerRowRef.current) return;
     setSelection((cur) => {
       if (cur.focused && rows.some((r) => r.path === cur.focused)) return cur;
       const seed = activePath && rows.some((r) => r.path === activePath) ? activePath : rows[0]!.path;
@@ -255,7 +277,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
     setSelection((cur) => stepSelection(rows, cur, clamped, shiftKey, activePath));
     const target = rows[clamped]!;
-    if (preview && !shiftKey && target.kind === 'file' && target.path !== activePath) onOpen(target.path);
+    if (preview && !shiftKey && target.kind === 'file') onOpen(target.path);
   };
 
   const jumpToParent = (row: TreeRow | undefined) => {
@@ -273,10 +295,17 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     const key = event.key;
     const lower = key.toLowerCase();
 
-    if (key === 'Tab' && activePath && onFocusEditor && !mod && !event.altKey && !event.shiftKey) {
-      event.preventDefault();
-      onFocusEditor();
-      return;
+    if (key === 'Tab' && !mod && !event.altKey && !event.shiftKey) {
+      if (activePath && onFocusEditor) {
+        event.preventDefault();
+        onFocusEditor();
+        return;
+      }
+      if (!activePath && focusedRow?.kind === 'file') {
+        event.preventDefault();
+        onOpen(focusedRow.path, true);
+        return;
+      }
     }
 
     const currentFocusPath = focusedRow?.path ?? (activePath && rowMap.has(activePath) ? activePath : rows[0]?.path ?? null);
@@ -326,18 +355,18 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       return;
     }
     if (key === 'Home' && !mod) {
-      applyStep(0, event.shiftKey);
+      applyStep(0, event.shiftKey, true);
       event.preventDefault();
       return;
     }
     if (key === 'End' && !mod) {
-      applyStep(rows.length - 1, event.shiftKey);
+      applyStep(rows.length - 1, event.shiftKey, true);
       event.preventDefault();
       return;
     }
     if ((key === 'PageDown' || key === 'PageUp') && !mod) {
       const pageRows = Math.max(1, Math.floor((scrollRef.current?.clientHeight ?? rowHeight * 10) / Math.max(1, rowHeight)) - 1);
-      applyStep((index < 0 ? 0 : index) + (key === 'PageDown' ? pageRows : -pageRows), event.shiftKey);
+      applyStep((index < 0 ? 0 : index) + (key === 'PageDown' ? pageRows : -pageRows), event.shiftKey, true);
       event.preventDefault();
       return;
     }
@@ -421,12 +450,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
     // 7b. Workspace operation Undo (Mod+Z) & Redo (Mod+Shift+Z / Ctrl+Y)
     if (mod && !event.shiftKey && !event.altKey && lower === 'z' && onUndoOperation) {
-      void runHistory(onUndoOperation);
+      onUndoOperation();
       event.preventDefault();
       return;
     }
     if (((mod && event.shiftKey && !event.altKey && lower === 'z') || (event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && lower === 'y')) && onRedoOperation) {
-      void runHistory(onRedoOperation);
+      onRedoOperation();
       event.preventDefault();
       return;
     }
@@ -593,22 +622,22 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
 
     return [
       ...(multiCount > 1 && selectedFiles.length > 1
-        ? [{ label: `Open ${selectedFiles.length} Files in Tabs`, hint: '⌘↩', run: () => selectedFiles.forEach((p) => onOpenInNewTab(p)) }]
+        ? [{ label: `Open ${selectedFiles.length} Files in Tabs`, hint: `${MOD_KEY}↩`, run: () => selectedFiles.forEach((p) => onOpenInNewTab(p)) }]
         : row?.kind === 'file'
-          ? [{ label: 'Open in New Tab', hint: '⌘↩', run: () => onOpenInNewTab(row.path) }]
+          ? [{ label: 'Open in New Tab', hint: `${MOD_KEY}↩`, run: () => onOpenInNewTab(row.path) }]
           : []),
       ...(row && multiCount <= 1
-        ? [{ label: 'Rename', hint: 'F2 / ⇧↩', run: () => setEditing({ mode: 'rename', path: row.path, name: row.name }) }]
+        ? [{ label: 'Rename', hint: IS_MAC ? 'F2 / ⇧↩' : 'F2', run: () => setEditing({ mode: 'rename', path: row.path, name: row.name }) }]
         : []),
       ...(multiCount > 0
         ? [
-            { label: multiCount > 1 ? `Duplicate ${multiCount} Items` : 'Duplicate', hint: '⌘D', run: () => duplicateSelected(row) },
-            { label: multiCount > 1 ? `Copy ${multiCount} Items` : 'Copy', hint: '⌘C', run: () => copyOrCut('copy', row) },
-            { label: multiCount > 1 ? `Cut ${multiCount} Items` : 'Cut', hint: '⌘X', run: () => copyOrCut('cut', row) },
+            { label: multiCount > 1 ? `Duplicate ${multiCount} Items` : 'Duplicate', hint: `${MOD_KEY}D`, run: () => duplicateSelected(row) },
+            { label: multiCount > 1 ? `Copy ${multiCount} Items` : 'Copy', hint: `${MOD_KEY}C`, run: () => copyOrCut('copy', row) },
+            { label: multiCount > 1 ? `Cut ${multiCount} Items` : 'Cut', hint: `${MOD_KEY}X`, run: () => copyOrCut('cut', row) },
           ]
         : []),
       ...(clipboard
-        ? [{ label: `Paste ${clipboard.paths.length} ${clipboard.paths.length === 1 ? 'Item' : 'Items'} Here`, hint: '⌘V', run: () => pasteInto(folderFor(row)) }]
+        ? [{ label: `Paste ${clipboard.paths.length} ${clipboard.paths.length === 1 ? 'Item' : 'Items'} Here`, hint: `${MOD_KEY}V`, run: () => pasteInto(folderFor(row)) }]
         : []),
       ...(multiCount > 0 && tree.setPinned
         ? [{
@@ -618,7 +647,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
           }]
         : []),
       ...(multiCount > 0
-        ? [{ label: multiCount > 1 ? `Move ${multiCount} Items to Trash` : 'Move to Trash', hint: '⌘⌫', run: () => trashSelected(row) }]
+        ? [{ label: multiCount > 1 ? `Move ${multiCount} Items to Trash` : 'Move to Trash', hint: IS_MAC ? '⌘⌫' : 'Del', run: () => trashSelected(row) }]
         : []),
       ...(extraItems?.(row, targets) ?? []).map((it) => ({ ...it, hint: undefined as string | undefined })),
     ];
@@ -702,6 +731,12 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
         aria-activedescendant={!editing && items.some(({ index }) => index === focusedIndex) ? `${treeId}-${focusedIndex}` : undefined}
         aria-multiselectable="true"
         tabIndex={0}
+        onPointerDown={() => {
+          pointerRowRef.current = true;
+          const clear = () => { pointerRowRef.current = false; };
+          window.addEventListener('pointerup', clear, { once: true });
+          window.addEventListener('pointercancel', clear, { once: true });
+        }}
         onFocus={onFocus}
         onKeyDown={onKeyDown}
         onCopy={(e: ClipboardEvent) => {
@@ -896,10 +931,10 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
           </svg>
         </button>
       )}
-      {menu && <TreeMenu x={menu.x} y={menu.y} close={() => setMenu(null)} items={menuItems(menu.row)}
+      {menu && <TreeMenu x={menu.x} y={menu.y} close={() => { setMenu(null); requestAnimationFrame(() => { if (document.activeElement === document.body) focusTree(); }); }} items={menuItems(menu.row)}
         create={[
           ...creationItems(folderFor(menu.row)),
-          { label: 'New Folder', hint: '⇧⌘N', run: () => setEditing({ mode: 'createFolder', parent: folderFor(menu.row) }) },
+          { label: 'New Folder', hint: IS_MAC ? '⇧⌘N' : 'Ctrl+Shift+N', run: () => setEditing({ mode: 'createFolder', parent: folderFor(menu.row) }) },
         ]} />}
     </div>
   );

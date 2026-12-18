@@ -94,6 +94,7 @@ The app is assembled from building blocks. Every feature is one block, or a comp
 | `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer; autosave's own debounce follows |
 | `syncTimeoutMs` | 30 s | Timeout for a local network sync request. |
+| `llmTimeoutMs` | 2 min | Timeout for a user-triggered local/OpenAI-compatible LLM API request in main. |
 | `syncDiscoveryMs` | 900 ms | Wait for the paired main computer to answer a manual discovery request before trying its saved address. |
 | `syncFileLimitBytes` | 128 MiB | Maximum sync file or network payload. |
 | `updateCheckTimeoutMs` | 10 s | Timeout for the manual GitHub build check in Settings. |
@@ -303,6 +304,7 @@ Every block has a `BLOCK.md` in `src/<process>/<block>/`. Adding or removing a b
 | `text-index` | main | In-memory full-text BM25 index in a worker thread, fed by `workspace-scanner`, `watcher`, and `write-path` |
 | `sync` | main | Optional paired local network or cloud folder sync of saved workspace files |
 | `agent-support` | main | Workspace instructions and optional session-scoped MCP tools |
+| `llm` | main | Local Ollama / OpenAI-compatible LLM API connection, model listing, and reusable task runner (SVG icons, animated SVGs, Markdown/frontmatter helpers) |
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections |
 | `search-view` | renderer | Search tab: results grouped by file with highlighted matching lines |
 | `links-panel` | renderer | Sidebar Links section: incoming links, outgoing links, and board edges |
