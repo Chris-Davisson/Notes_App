@@ -55,7 +55,13 @@ export type RedoResult =
 
 export type OperationResult =
   | { ok: true; operation: OperationSummary }
-  | { ok: false; reason: 'conflict' | 'exists' | 'notFound' | 'error'; message?: string };
+  | {
+    ok: false;
+    reason: 'conflict' | 'exists' | 'notFound' | 'error';
+    message?: string;
+    /** Undo cannot keep a copy of this item; the caller may offer a plain delete instead. */
+    noUndo?: true;
+  };
 
 export interface MoveOptions {
   /** Rewrite every reference to the moved file or folder (VISION Clarification 7). */

@@ -8,10 +8,32 @@ import { readJson, writeJsonAtomic } from '../app-data';
 const ALLOWED_SCOPES = new Set<WebAccessScope>(['none', 'folder', 'workspace']);
 const ALLOWED_PROTOCOLS = new Set(['http:', 'https:']);
 const MAX_ORIGINS = 32;
+/** More pinned files than this fail closed: the grant pauses instead of trusting the rest. */
+const MAX_DEPS = 5000;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Files that can run code inside a granted page. Each one a page loads is pinned like its entry file. */
+export const PINNED_EXTENSIONS: ReadonlySet<string> = new Set(['html', 'htm', 'xhtml', 'js', 'mjs', 'cjs', 'wasm', 'svg']);
 
 interface StoredGrant extends WebAppPermissions {
   approvedHash: string;
+  /** SHA-256 of each code file (by path key) the approved page loaded. */
+  deps?: Record<string, string>;
 }
+
+/** An entry whose grant a change just paused, by path key. */
+export interface PausedEntry {
+  entryKey: string;
+  state: WebAppState;
+}
+
+const pausedState = (grant: StoredGrant): WebAppState => ({
+  read: grant.read,
+  write: grant.write,
+  origins: [...grant.origins],
+  hasGrant: true,
+  paused: true,
+});
 
 type StoredFile = Record<string, Record<string, StoredGrant>>;
 
@@ -151,6 +173,8 @@ export class WebAppGrantStore {
     const data = await this.load();
     const pk = this.pathKey(path);
     const ck = this.compoundKey(workspaceId, path);
+    const existing = data[workspaceId]?.[pk];
+    const wasPaused = this.pausedKeys.has(ck);
     this.pausedKeys.delete(ck);
 
     if (!hasAnyGrant(cleaned)) {
@@ -164,8 +188,10 @@ export class WebAppGrantStore {
 
     const hash = await sha256File(absolutePath);
     if (!hash) throw new Error(`Could not read ${path} to record approval.`);
+    // Approving changed content (or a paused page) also approves the code it loads on the next load.
+    const keepDeps = existing && !wasPaused && existing.approvedHash === hash;
     data[workspaceId] ??= {};
-    data[workspaceId]![pk] = { ...cleaned, approvedHash: hash };
+    data[workspaceId]![pk] = { ...cleaned, approvedHash: hash, deps: keepDeps ? { ...existing.deps } : {} };
     await this.persist(data);
     return { ...cleaned, hasGrant: true, paused: false };
   }
@@ -178,6 +204,8 @@ export class WebAppGrantStore {
     const hash = await sha256File(absolutePath);
     if (!hash) throw new Error(`Could not read ${path} to re-approve.`);
     grant.approvedHash = hash;
+    // The page's code files are recorded again as the re-approved page loads them.
+    grant.deps = {};
     this.pausedKeys.delete(this.compoundKey(workspaceId, path));
     await this.persist(data);
     return { read: grant.read, write: grant.write, origins: [...grant.origins], hasGrant: true, paused: false };
@@ -196,36 +224,97 @@ export class WebAppGrantStore {
   }
 
   /**
-   * Called after an in-app write (`source === 'self'`) to a file. Keeps active,
-   * unpaused grants smooth during in-app editing without unpausing an externally
-   * modified file.
+   * A save from the app's own editor (the renderer's `fs:writeText`). Keeps unpaused
+   * grants smooth while the user edits the page or its scripts: re-pins the file as
+   * an entry and as a dependency, but only while the disk still holds exactly the
+   * bytes the editor wrote. Returns false when it doesn't, so the caller treats the
+   * change like any other.
    */
-  async onSelfSaved(workspaceId: string, path: WsPath, absolutePath: string): Promise<void> {
+  async onEditorSaved(workspaceId: string, path: WsPath, absolutePath: string, writtenHash: string): Promise<boolean> {
+    if ((await sha256File(absolutePath)) !== writtenHash) return false;
     const data = await this.load();
+    const ws = data[workspaceId];
+    if (!ws) return true;
     const pk = this.pathKey(path);
-    const grant = data[workspaceId]?.[pk];
-    if (!grant) return;
-    if (this.pausedKeys.has(this.compoundKey(workspaceId, path))) return;
-    const hash = await sha256File(absolutePath);
-    if (!hash || hash === grant.approvedHash) return;
-    grant.approvedHash = hash;
-    await this.persist(data);
+    let dirty = false;
+    for (const [entryKey, grant] of Object.entries(ws)) {
+      if (this.pausedKeys.has(`${workspaceId}\0${entryKey}`)) continue;
+      if (entryKey === pk && grant.approvedHash !== writtenHash) {
+        grant.approvedHash = writtenHash;
+        dirty = true;
+      }
+      if (grant.deps && Object.hasOwn(grant.deps, pk) && grant.deps[pk] !== writtenHash) {
+        grant.deps[pk] = writtenHash;
+        dirty = true;
+      }
+    }
+    if (dirty) await this.persist(data);
+    return true;
   }
 
   /**
-   * Called after an external change (`source === 'external'`). Returns the new
-   * paused `WebAppState` if an active grant was invalidated by the external edit.
+   * Any other change to a file: outside edits, sync, agents, moves, or an unsaved
+   * overlay. Pauses the grant of the file itself and of every approved page that
+   * loaded it, when its bytes no longer match what was approved. Returns the
+   * entries it newly paused.
    */
-  async onExternalChanged(workspaceId: string, path: WsPath, absolutePath: string): Promise<WebAppState | null> {
+  async onFileChanged(workspaceId: string, path: WsPath, absolutePath: string): Promise<PausedEntry[]> {
     const data = await this.load();
+    const ws = data[workspaceId];
+    if (!ws) return [];
     const pk = this.pathKey(path);
-    const grant = data[workspaceId]?.[pk];
-    if (!grant || !hasAnyGrant(grant)) return null;
+    const related = Object.entries(ws).filter(([entryKey, grant]) =>
+      hasAnyGrant(grant) && !this.pausedKeys.has(`${workspaceId}\0${entryKey}`) &&
+      (entryKey === pk || (grant.deps !== undefined && Object.hasOwn(grant.deps, pk))));
+    if (related.length === 0) return [];
     const hash = await sha256File(absolutePath);
-    if (hash === null || hash === grant.approvedHash) return null;
-    this.pausedKeys.add(this.compoundKey(workspaceId, path));
-    return { read: grant.read, write: grant.write, origins: [...grant.origins], hasGrant: true, paused: true };
+    // A deleted file runs nothing; a recreated one is compared when it changes or loads.
+    if (hash === null) return [];
+    const paused: PausedEntry[] = [];
+    for (const [entryKey, grant] of related) {
+      const expected = entryKey === pk ? grant.approvedHash : grant.deps![pk];
+      if (hash === expected) continue;
+      this.pausedKeys.add(`${workspaceId}\0${entryKey}`);
+      paused.push({ entryKey, state: pausedState(grant) });
+    }
+    return paused;
   }
+
+  /**
+   * A code file an approved page is loading from disk, before it is served. The
+   * first load after approval records it; a later load with other bytes pauses the
+   * grant, so the changed code never runs with the page's capabilities.
+   */
+  async checkDependency(workspaceId: string, entry: WsPath, path: WsPath, hash: string): Promise<WebAppState | null> {
+    const data = await this.load();
+    const grant = data[workspaceId]?.[this.pathKey(entry)];
+    if (!grant || !hasAnyGrant(grant)) return null;
+    const ck = this.compoundKey(workspaceId, entry);
+    if (this.pausedKeys.has(ck)) return null;
+    const deps = (grant.deps ??= {});
+    const pk = this.pathKey(path);
+    const prior = Object.hasOwn(deps, pk) ? deps[pk] : undefined;
+    if (prior === hash) return null;
+    if (prior === undefined && Object.keys(deps).length < MAX_DEPS) {
+      deps[pk] = hash;
+      await this.persist(data);
+      return null;
+    }
+    this.pausedKeys.add(ck);
+    return pausedState(grant);
+  }
+}
+
+function cleanDeps(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const out: Record<string, string> = {};
+  let count = 0;
+  for (const [pathKey, hash] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof hash !== 'string' || !SHA256_HEX.test(hash) || !pathKey) continue;
+    out[pathKey] = hash;
+    if (++count >= MAX_DEPS) break;
+  }
+  return out;
 }
 
 function cleanStored(raw: unknown): StoredFile {
@@ -245,7 +334,8 @@ function cleanStored(raw: unknown): StoredFile {
           write: obj.write as WebAccessScope,
           origins: Array.isArray(obj.origins) ? (obj.origins as string[]) : [],
         });
-        if (hasAnyGrant(cleaned)) wsOut[pathKey] = { ...cleaned, approvedHash };
+        const deps = cleanDeps(obj.deps);
+        if (hasAnyGrant(cleaned)) wsOut[pathKey] = { ...cleaned, approvedHash, ...(deps ? { deps } : {}) };
       } catch {
         // Ignore malformed legacy entries.
       }

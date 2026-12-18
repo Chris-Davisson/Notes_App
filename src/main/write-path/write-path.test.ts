@@ -1,5 +1,5 @@
 import * as fs from 'node:fs/promises';
-import { basename } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
 import type { ExpectedSelfChange, FileChange } from '../../contracts/watcher';
@@ -327,5 +327,26 @@ describe('write-path', () => {
     await fs.writeFile(`${ws.root}/../outside-${process.pid}.md`, 'x');
     expect(await wp.readText(p(`up/outside-${process.pid}.md`))).toMatchObject({ ok: false, reason: 'denied' });
     await fs.rm(`${ws.root}/../outside-${process.pid}.md`);
+  });
+  it('removes what a failed trash restore made, so a retry works', async () => {
+    let failOnce = true;
+    const flaky: WriteFs = {
+      ...fs,
+      writeFile: async (file, data, opts) => {
+        if (failOnce && basename(dirname(String(file))) === 'sub') {
+          failOnce = false;
+          throw Object.assign(new Error('disk full'), { code: 'ENOSPC' });
+        }
+        return fs.writeFile(file, data, opts);
+      },
+    };
+    const { wp } = await setup({ 'dir/a.md': 'A', 'dir/sub/b.md': 'B' }, { fs: flaky });
+    const trashed = await wp.trashForUndo('dir' as WsPath, 1_000_000);
+    if (!trashed.ok) throw new Error('trash failed');
+    expect(await wp.restoreTrash(trashed.snapshot)).toMatchObject({ ok: false, reason: 'error' });
+    await expect(fs.lstat(ws.abs('dir'))).rejects.toThrow();
+    const retry = await wp.restoreTrash(trashed.snapshot);
+    expect(retry.ok).toBe(true);
+    expect(await fs.readFile(ws.abs('dir/sub/b.md'), 'utf8')).toBe('B');
   });
 });

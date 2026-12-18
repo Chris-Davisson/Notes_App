@@ -153,6 +153,37 @@ describe('file-tree model', () => {
     expect(tree.files()).toEqual([]);
   });
 
+  it('asks before deleting without Undo an item Undo cannot copy, and deletes it only on yes', async () => {
+    const big = dir('big');
+    let deleted = false;
+    const calls: string[] = [];
+    const asked: string[] = [];
+    let answer = false;
+    const api = {
+      async invoke(channel: string, path: WsPath) {
+        if (channel === 'scanner:getEntries') return deleted ? [] : [big];
+        if (channel.endsWith(':trash')) calls.push(`${channel} ${path}`);
+        if (channel === 'ops:trash') return { ok: false, reason: 'error', message: 'This item is too large for Undo.', noUndo: true };
+        if (channel === 'fs:trash') {
+          deleted = true;
+          return { ok: true, stat: big };
+        }
+      },
+    } as Pick<NotesApi, 'invoke' | 'on'>;
+    const tree = createFileTree({
+      workspaceId: 'workspace', api, caseInsensitive: false,
+      confirmTrashWithoutUndo: async (path, reason) => (asked.push(`${path}: ${reason}`), answer),
+    });
+    await tree.load();
+    expect(await tree.run({ type: 'trash', path: big.path })).toBe(false);
+    expect(calls).toEqual(['ops:trash big']);
+    expect(asked).toEqual(['big: This item is too large for Undo.']);
+    answer = true;
+    expect(await tree.run({ type: 'trash', path: big.path })).toBe(true);
+    expect(calls).toEqual(['ops:trash big', 'ops:trash big', 'fs:trash big']);
+    expect(tree.files()).toEqual([]);
+  });
+
   it('keeps the moved file and reports a listing failure without cancelling the rename', async () => {
     const before = file('Untitled.page');
     const after = file('Meeting.page');

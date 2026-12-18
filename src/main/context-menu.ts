@@ -105,7 +105,9 @@ export function installContextMenu(
       replaceMisspelling: (word) => contents.replaceMisspelling(word),
       addWordToDictionary: (word) => contents.session.addWordToSpellCheckerDictionary(word),
       format: onFormat,
-      llmTasks: getLlmTasks?.(),
+      // AI tasks edit the active note: offer them only in the app's own editors,
+      // never in form fields (rename, search) or inside a Live Web page's frame.
+      llmTasks: params.frame?.parent === null && params.formControlType === 'none' ? getLlmTasks?.() : undefined,
       runLlmTask: onLlmTask,
     });
     if (!template) return;

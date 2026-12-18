@@ -66,7 +66,7 @@ import { RecoveryNotices, useWorkspaceExit } from './recovery';
 import { ViewBoundary } from './ViewBoundary';
 import { useTabHolds } from './tab-holds';
 import { useTreeHistory } from './tree-history';
-import { executeLlmInvocation, type LlmDoneState } from './llm-runner';
+import { executeLlmInvocation, revertLlmEdit, type LlmDoneState } from './llm-runner';
 import './app-shell.css';
 
 /** Per workspace: the pane session (Phase 3 decision 4). */
@@ -325,6 +325,9 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         // Closing clean tabs is driven by the tree. Reading a missing file as
         // an external edit would leave a spurious conflict blocking Undo.
         afterTrash: paths => paths.filter(p => buffers.hasUnsaved(p)).forEach(p => void buffers.refresh(p)),
+        // Undo keeps a copy only of ordinary files and folders up to a size limit; past it, ask.
+        confirmTrashWithoutUndo: async (path, reason) =>
+          window.confirm(`${reason} Move “${wsBasename(path)}” to the system Trash anyway? Recent Operations won't be able to undo it, but you can still restore it from the system Trash.`),
         // VISION Clarification 7: show what a move rewrites before it runs, unless the workspace says always.
         async confirmMove(from, to) {
           const image = fileKindOf(from) === 'image';
@@ -491,8 +494,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   const [selectRequest, setSelectRequest] = useState<{ path: WsPath; token: number } | null>(null);
   const [draftReview, setDraftReview] = useState<WsPath | null>(null);
   const openContent = useCallback(
-    (content: TabContent, pane?: string, focus = true) => {
-      setDrawerOpen(false);
+    (content: TabContent, pane?: string, focus = true, closeDrawer = true) => {
+      if (closeDrawer) setDrawerOpen(false);
       setDraftReview(null);
       setLayout((l) => {
         if (!l) return l;
@@ -516,8 +519,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
    */
   const lastReplace = useRef<{ path: WsPath; pane: string; tab: string; previous: TabContent; at: number } | null>(null);
   const openInPlace = useCallback(
-    (path: WsPath, view?: ViewMode, focus = true) => {
-      setDrawerOpen(false);
+    (path: WsPath, view?: ViewMode, focus = true, closeDrawer = true) => {
+      if (closeDrawer) setDrawerOpen(false);
       const l = latest.current;
       const content = fileTab(path, view);
       const pane = l ? findPane(l, l.activePane) : undefined;
@@ -539,7 +542,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       const dirtyInManual = !buffers.isAutoSave() && tab?.content.type === 'file' && buffers.hasUnsaved(tab.content.path);
       if (!pane || !tab || tab.content.type === 'terminal' || dirtyInManual) {
         lastReplace.current = null;
-        openContent(content, undefined, focus);
+        openContent(content, undefined, focus, closeDrawer);
         return;
       }
       const fresh: Tab = { id: newId(), content };
@@ -740,6 +743,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         return;
       }
       const path = tab.content.path;
+      // Tasks write Markdown, frontmatter and image links: only into notes shown as notes.
+      if (fileKindOf(path) !== 'note' || !['markdown', 'rich', 'article'].includes(tab.content.view)) {
+        setLlmError(`AI tasks work on Markdown notes. ${wsBasename(path)} is not one.`);
+        return;
+      }
       const buf = buffers.get(path);
       if (!buf || buf.state === 'readOnly') {
         setLlmError(`Cannot run AI tasks on ${wsBasename(path)}.`);
@@ -760,6 +768,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
           target,
           targetLabel: snap.sectionHeading ? `section "${snap.sectionHeading}"` : wsBasename(path),
           selectionRange: { from: snap.from, to: snap.to },
+          sourceText: text,
           context: {
             title,
             part: snap.selection ? 'selection' : snap.sectionHeading ? 'section' : 'document',
@@ -795,16 +804,28 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
     if (!llmDone) return;
     const item = llmDone;
     setLlmDone(null);
-    if (buffers.get(item.path)) {
-      buffers.edit(item.path, item.beforeText, 'user');
+    const kept: string[] = [];
+    // Take out only the task's own edit; anything typed since stays.
+    const buffer = buffers.get(item.path);
+    if (buffer) {
+      const reverted = revertLlmEdit(item.beforeText, item.afterText, buffer.text);
+      if (reverted === null) kept.push(`the edit in ${wsBasename(item.path)} (it was changed since)`);
+      else if (reverted !== buffer.text) buffers.edit(item.path, reverted, 'user');
     }
-    if (item.createdFiles.length > 0) {
-      for (const p of item.createdFiles) {
-        await api.invoke('fs:trash', p).catch(() => {});
+    // Trash a generated file only while it still holds exactly what the task wrote.
+    let trashed = false;
+    for (const { path, text } of item.createdFiles) {
+      const read = await api.invoke('fs:readText', path).catch(() => null);
+      if (!read?.ok || read.content.text !== text) {
+        if (read?.ok || read?.reason !== 'notFound') kept.push(wsBasename(path));
+        continue;
       }
-      await tree.refresh();
+      if ((await api.invoke('fs:trash', path).catch(() => null))?.ok) trashed = true;
+      else kept.push(wsBasename(path));
     }
-    setConfirmation('Undid AI task.');
+    if (trashed) await tree.refresh();
+    if (kept.length) setLlmError(`Undid the AI task except ${kept.join(', ')}. Undo those by hand if needed.`);
+    else setConfirmation('Undid AI task.');
   }, [llmDone, buffers, tree]);
 
   const services = useMemo<ViewServices>(() => {
@@ -1025,6 +1046,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         const nativeInput =
           active instanceof HTMLInputElement ||
           (active instanceof HTMLTextAreaElement && !active.closest('.monaco-editor')) ||
+          // A Live Web page or embedded frame: Chromium sends native Undo to the focused frame.
+          active instanceof HTMLIFrameElement ||
           Boolean(active.closest('dialog[open]'));
         if (nativeInput) {
           api.send('app:nativeEdit', action);
@@ -1442,7 +1465,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
               selectRequest={selectRequest}
               waitPendingRef={waitTreeWork}
               caseInsensitive={info.caseInsensitivePaths}
-              onOpen={(path, focus) => openInPlace(path, undefined, focus || narrow)}
+              // An arrow-key preview leaves focus and a narrow window's drawer on the tree; a chosen file closes it.
+              onOpen={(path, focus, preview) => (preview ? openInPlace(path, undefined, false, false) : openInPlace(path, undefined, focus || narrow))}
               onFocusEditor={() => focusEditor.current?.()}
               onOpenInNewTab={openInNewTab}
               onUndoOperation={queuedTreeActions.undo}

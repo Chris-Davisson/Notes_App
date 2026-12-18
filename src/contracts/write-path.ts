@@ -13,7 +13,13 @@ export type ReadTextResult =
 export type MutationResult =
   | { ok: true; stat: FileStat; contentHash?: string }
   | { ok: false; reason: 'conflict'; disk: FileStat | null }
-  | { ok: false; reason: 'exists' | 'notFound' | 'denied' | 'error'; message?: string };
+  | {
+    ok: false;
+    reason: 'exists' | 'notFound' | 'denied' | 'error';
+    message?: string;
+    /** Undo cannot keep a copy of this item (too large, a link or a special file); a plain delete still can. */
+    noUndo?: true;
+  };
 
 export interface WriteTextRequest {
   path: WsPath;

@@ -35,6 +35,16 @@ describe('shared/llm/insert', () => {
     expect(withSummary).toContain('summary: "A spacecraft propelled by light: photons transfer momentum."\r\n');
   });
 
+  it('replaces a whole multi-line value: block scalars and unindented lists leave nothing behind', () => {
+    const doc = '---\ntitle: X\nsummary: >\n  old line one\n\n  old line two\ntags:\n- a\n- b\nimage: x.svg\n---\n\nBody\n';
+    expect(setFrontmatterField(doc, 'summary', 'New summary.')).toBe(
+      '---\ntitle: X\nsummary: New summary.\ntags:\n- a\n- b\nimage: x.svg\n---\n\nBody\n',
+    );
+    expect(setFrontmatterField(doc, 'tags', ['x', 'y'])).toBe(
+      '---\ntitle: X\nsummary: >\n  old line one\n\n  old line two\ntags: [x, y]\nimage: x.svg\n---\n\nBody\n',
+    );
+  });
+
   it('creates YAML frontmatter when missing', () => {
     const plain = '# Notes\n\nBody text.\n';
     const next = setFrontmatterField(plain, 'image', 'notes-icon.svg');

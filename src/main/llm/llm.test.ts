@@ -162,4 +162,24 @@ describe('main/llm', () => {
     const res = await pending;
     expect(res).toEqual({ ok: false, cancelled: true, error: 'Cancelled.' });
   });
+  it('never sends the saved API key to a server it was not saved for', async () => {
+    const seen: { url: string; auth: string | null }[] = [];
+    const fetchFn: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), auth: new Headers(init?.headers).get('authorization') });
+      return new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 });
+    };
+    const svc = new LlmService({ configFile: join(dir, 'llm.json'), timeoutMs: () => 5000, fetchFn });
+    await svc.saveConfig({ provider: 'openai', baseUrl: 'https://api.saved.test/v1', model: 'm', apiKey: 'sk-saved' });
+
+    // Testing an unsaved endpoint without typing a key sends no key.
+    await svc.listModels({ provider: 'openai', baseUrl: 'https://other.example/v1' });
+    expect(seen.at(-1)).toEqual({ url: 'https://other.example/v1/models', auth: null });
+    // The saved server (another path included) still gets it.
+    await svc.listModels({ provider: 'openai', baseUrl: 'https://api.saved.test/v2' });
+    expect(seen.at(-1)?.auth).toBe('Bearer sk-saved');
+
+    // Saving another server without a new key drops the old one; a key typed for it is kept.
+    expect((await svc.saveConfig({ baseUrl: 'https://other.example/v1' })).hasApiKey).toBe(false);
+    expect((await svc.saveConfig({ baseUrl: 'https://other.example/v1', apiKey: 'sk-other' })).hasApiKey).toBe(true);
+  });
 });

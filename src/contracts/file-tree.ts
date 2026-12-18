@@ -50,8 +50,12 @@ export interface FileTree {
 export interface FileTreeViewProps {
   tree: FileTree;
   activePath: WsPath | null;
-  /** Preview in the active tab. Explicit opens such as Enter also move focus into the file. */
-  onOpen(path: WsPath, focusEditor?: boolean): void;
+  /**
+   * Preview in the active tab. Explicit opens such as Enter also move focus into the file.
+   * `preview` marks a file shown while stepping through rows with the arrow keys: the
+   * shell shows it but keeps focus, and a narrow window's drawer, on the tree.
+   */
+  onOpen(path: WsPath, focusEditor?: boolean, preview?: boolean): void;
   onFocusEditor?(): void;
   /** A double-click, or Open in New Tab: the file gets a tab of its own. */
   onOpenInNewTab(path: WsPath): void;

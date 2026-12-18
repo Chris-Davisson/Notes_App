@@ -277,7 +277,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
     const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
     setSelection((cur) => stepSelection(rows, cur, clamped, shiftKey, activePath));
     const target = rows[clamped]!;
-    if (preview && !shiftKey && target.kind === 'file') onOpen(target.path);
+    if (preview && !shiftKey && target.kind === 'file') onOpen(target.path, false, true);
   };
 
   const jumpToParent = (row: TreeRow | undefined) => {

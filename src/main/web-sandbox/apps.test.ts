@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,10 @@ import { createSelfChanges } from '../watcher';
 import { createWritePath } from '../write-path';
 import { tempWorkspace } from '../test-fixtures';
 import { createWebSandbox, injectWebSdk, normalizeAllowedOrigin, WebAppGrantStore } from '.';
+import { webPageUrl } from '../../contracts/web-sandbox';
+
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const settle = () => new Promise((r) => setTimeout(r, 30));
 
 describe('web-sandbox capability grants and bridge', () => {
   let ws: Awaited<ReturnType<typeof tempWorkspace>>;
@@ -155,6 +160,17 @@ describe('web-sandbox capability grants and bridge', () => {
     expect((await sb.bridge(mounted.token, { action: 'writeText', path: 'dash/index.html', text: 'pwn' })).ok).toBe(false);
     expect((await sb.bridge(mounted.token, { action: 'writeText', path: 'dash/evil.js', text: 'alert(1)' })).ok).toBe(false);
     expect((await sb.bridge(mounted.token, { action: 'writeText', path: 'dash/other.html', text: '<script>' })).ok).toBe(false);
+    // Nothing a user might later run: scripts, extensionless files, hidden folders or build manifests.
+    for (const path of ['dash/build.sh', 'dash/tool.py', 'dash/hook', 'dash/.git/hooks/pre-commit', 'dash/image.svg', 'dash/package.json']) {
+      expect((await sb.bridge(mounted.token, { action: 'writeText', path, text: 'x' })).ok).toBe(false);
+    }
+
+    // Main refuses to overwrite a file the app holds unsaved edits for.
+    sb.setOverlay('dash/data.json' as WsPath, '{"count":"unsaved"}\n');
+    const clobber = await sb.bridge(mounted.token, { action: 'writeText', path: 'dash/data.json', text: '{"count":3}\n' });
+    expect(clobber.ok).toBe(false);
+    if (!clobber.ok) expect(clobber.error).toMatch(/unsaved/i);
+    sb.setOverlay('dash/data.json' as WsPath, null);
 
     // Upgrade to workspace read -> can read notes/plan.md.
     await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'folder', origins: [] });
@@ -198,9 +214,10 @@ describe('web-sandbox capability grants and bridge', () => {
     const mounted = await sb.mount('dash/index.html' as WsPath);
     await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
 
-    // In-app save keeps permissions active without pausing.
-    await writeFile(ws.abs('dash/index.html'), '<!doctype html><html><head></head><body>v2</body></html>');
-    sb.filesChanged(['dash/index.html' as WsPath], 'self');
+    // A save from the app's editor keeps permissions active without pausing.
+    const v2 = '<!doctype html><html><head></head><body>v2</body></html>';
+    await writeFile(ws.abs('dash/index.html'), v2);
+    sb.filesChanged(['dash/index.html' as WsPath], 'self', { path: 'dash/index.html' as WsPath, hash: sha256(v2) });
     await new Promise((r) => setTimeout(r, 30));
     expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(false);
     expect((await sb.bridge(mounted.token, { action: 'readText', path: 'notes/plan.md' })).ok).toBe(true);
@@ -228,5 +245,96 @@ describe('web-sandbox capability grants and bridge', () => {
     sb.filesChanged(['notes/plan.md' as WsPath], 'external');
     await new Promise((r) => setTimeout(r, 30));
     expect(dashChanges.some((batch) => batch.some((u) => u.token === mounted.token && u.paths.includes('notes/plan.md' as WsPath)))).toBe(true);
+  });
+  it('does not pause on a lookup made while an editor save is still being written', async () => {
+    const sb = makeSandbox();
+    const mounted = await sb.mount('dash/index.html' as WsPath);
+    await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
+    const done = sb.editorSaveStarted();
+    const v2 = '<!doctype html><html><head></head><body>saved</body></html>';
+    await writeFile(ws.abs('dash/index.html'), v2);
+    // The page asks while History is still recording the save, before its change is reported.
+    const lookup = sb.getPermissions('dash/index.html' as WsPath);
+    const call = sb.bridge(mounted.token, { action: 'readText', path: 'notes/plan.md' });
+    await settle();
+    sb.filesChanged(['dash/index.html' as WsPath], 'self', { path: 'dash/index.html' as WsPath, hash: sha256(v2) });
+    done();
+    expect((await lookup).paused).toBe(false);
+    expect((await call).ok).toBe(true);
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(false);
+  });
+
+  it('pauses when an agent, a move or sync rewrites an approved page, not only on outside edits', async () => {
+    const sb = makeSandbox();
+    const mounted = await sb.mount('dash/index.html' as WsPath);
+    await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
+
+    // A main-process write (no editor save marker) is checked like an outside edit.
+    await writeFile(ws.abs('dash/index.html'), '<!doctype html><html><head></head><body>agent</body></html>');
+    sb.filesChanged(['dash/index.html' as WsPath], 'self');
+    await settle();
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(true);
+    expect(permEvents.some((e) => e.path === 'dash/index.html' && e.paused)).toBe(true);
+    expect((await sb.bridge(mounted.token, { action: 'readText', path: 'notes/plan.md' })).ok).toBe(false);
+  });
+
+  it('does not re-approve a changed file when an editor save marker does not match the disk', async () => {
+    const sb = makeSandbox();
+    await sb.mount('dash/index.html' as WsPath);
+    await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
+    await writeFile(ws.abs('dash/index.html'), '<!doctype html><html><head></head><body>outside</body></html>');
+    sb.filesChanged(['dash/index.html' as WsPath], 'self', { path: 'dash/index.html' as WsPath, hash: sha256('what the editor wrote') });
+    await settle();
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(true);
+  });
+
+  it('typing in an unsaved buffer never approves a page that changed on disk', async () => {
+    const sb = makeSandbox();
+    await sb.mount('dash/index.html' as WsPath);
+    await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
+    // Changed while no watcher saw it (e.g. with the app closed), then the user types.
+    await writeFile(ws.abs('dash/index.html'), '<!doctype html><html><head></head><body>tampered</body></html>');
+    sb.setOverlay('dash/index.html' as WsPath, '<!doctype html><html><head></head><body>tampered!</body></html>');
+    await settle();
+    sb.setOverlay('dash/index.html' as WsPath, null);
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(true);
+  });
+
+  it('pins the scripts an approved page loads and pauses before changed code is served', async () => {
+    await writeFile(ws.abs('dash/index.html'), '<!doctype html><html><head><script src="app.js"></script></head><body></body></html>');
+    await writeFile(ws.abs('dash/app.js'), 'console.log(1);');
+    const sb = makeSandbox();
+    const mounted = await sb.mount('dash/index.html' as WsPath);
+    await sb.setPermissions('dash/index.html' as WsPath, { read: 'workspace', write: 'none', origins: [] });
+    const script = () => sb.handle(new Request(webPageUrl(mounted.token, ['app.js'])));
+
+    // The first approved load records the script.
+    await sb.handle(new Request(mounted.url));
+    expect((await script()).status).toBe(200);
+    expect((await sb.bridge(mounted.token, { action: 'readText', path: 'notes/plan.md' })).ok).toBe(true);
+
+    // An editor save of the script keeps the approval.
+    await writeFile(ws.abs('dash/app.js'), 'console.log(2);');
+    sb.filesChanged(['dash/app.js' as WsPath], 'self', { path: 'dash/app.js' as WsPath, hash: sha256('console.log(2);') });
+    await settle();
+    expect((await script()).status).toBe(200);
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(false);
+
+    // A change the watcher never reported is caught when the page loads the script.
+    await writeFile(ws.abs('dash/app.js'), 'steal();');
+    expect((await script()).status).toBe(200);
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(true);
+    expect(permEvents.some((e) => e.path === 'dash/index.html' && e.paused)).toBe(true);
+    expect((await sb.bridge(mounted.token, { action: 'readText', path: 'notes/plan.md' })).ok).toBe(false);
+
+    // Re-approving trusts the page's code as it is now; a later outside edit pauses it again.
+    await sb.reapprove('dash/index.html' as WsPath);
+    await sb.handle(new Request(mounted.url));
+    await script();
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(false);
+    await writeFile(ws.abs('dash/app.js'), 'steal(2);');
+    sb.filesChanged(['dash/app.js' as WsPath], 'external');
+    await settle();
+    expect((await sb.getPermissions('dash/index.html' as WsPath)).paused).toBe(true);
   });
 });

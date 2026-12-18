@@ -33,6 +33,12 @@ export interface FileTreeOptions {
   /** Allow the shell to protect unsaved buffers before deleting a file or folder. */
   beforeTrash?(path: WsPath): Promise<boolean>;
   afterTrash?(paths: WsPath[]): void;
+  /**
+   * Asked when Undo cannot cover a delete (`reason` says why: a very large
+   * folder, a link). True moves the item to the system Trash without Undo.
+   * Without it, such items cannot be deleted from the tree.
+   */
+  confirmTrashWithoutUndo?(path: WsPath, reason: string): Promise<boolean>;
 }
 
 export type FileTreeHandle = FileTree & {
@@ -218,6 +224,12 @@ export function createFileTree(options: FileTreeOptions): FileTreeHandle {
         case 'trash': {
           if (options.beforeTrash && !(await options.beforeTrash(command.path))) return false;
           const result = await api.invoke('ops:trash', command.path);
+          if (!result.ok && result.noUndo && options.confirmTrashWithoutUndo) {
+            if (!(await options.confirmTrashWithoutUndo(command.path, result.message ?? ''))) return false;
+            check(await api.invoke('fs:trash', command.path), command);
+            options.afterTrash?.([command.path]);
+            break;
+          }
           if (!result.ok) throw new TreeCommandError(result.reason, command, result.message);
           options.afterTrash?.(result.operation.touched);
           break;

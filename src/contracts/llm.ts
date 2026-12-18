@@ -88,6 +88,8 @@ export interface LlmTaskInvocation {
   targetLabel?: string;
   /** Optional direct range from an active Markdown editor (CodeMirror offsets). */
   selectionRange?: { from: number; to: number };
+  /** The note's text when `selectionRange` was taken, so the range can follow edits made while the model works. */
+  sourceText?: string;
 }
 
 export interface LlmTaskContext {

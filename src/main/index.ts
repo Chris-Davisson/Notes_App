@@ -234,7 +234,8 @@ async function registerWorkspace(): Promise<void> {
     syncRoot: join(userData, 'sync'),
     agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
-    onFilesChanged: (changes, source) => sandbox.filesChanged(pathsOf(changes), source),
+    onFilesChanged: (changes, source, editorSave) => sandbox.filesChanged(pathsOf(changes), source, editorSave),
+    onEditorSaveStarted: () => sandbox.editorSaveStarted(),
     onClosed: () => {
       sandbox.clear();
       shells.killAll();

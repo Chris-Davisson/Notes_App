@@ -36,7 +36,10 @@ import { toFileStat } from '../fs-stat';
  * The expectation is set before the final rename (a rename keeps the temp
  * file's mtime), so the watcher can never see the app's own write first.
  */
-export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readdir' | 'readFile' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'mkdir' | 'copyFile' | 'cp' | 'chmod' | 'realpath'>;
+/** Undo cannot keep a copy of an item to restore; deleting it without Undo is still possible. */
+class NoUndo extends Error {}
+
+export type WriteFs = Pick<typeof nodeFs, 'lstat' | 'readdir' | 'readFile' | 'writeFile' | 'rename' | 'link' | 'unlink' | 'mkdir' | 'rmdir' | 'copyFile' | 'cp' | 'chmod' | 'utimes' | 'realpath'>;
 
 export interface WritePathOptions {
   access: { resolve(path: WsPath, mode?: 'existing' | 'new'): Promise<string> };
@@ -53,7 +56,13 @@ export interface WritePathOptions {
   /** Report inbound sync as external edits, including any new parent folders. */
   onSynced?: (changes: FileChange[]) => void;
   /** Every successful mutation, so the scanner's entry list stays current. */
-  onMutated?: (changes: FileChange[]) => void;
+  onMutated?: (changes: FileChange[], info?: MutationInfo) => void;
+}
+
+/** What a mutation callback may need beyond the changes. */
+export interface MutationInfo {
+  /** A save from the app's own editor: the path and the SHA-256 of the bytes written. */
+  editorSave?: { path: WsPath; hash: string };
 }
 
 export const NO_HOOKS: MutationHooks = {
@@ -168,7 +177,7 @@ export function createWritePath(options: WritePathOptions) {
     try {
       await fs.writeFile(tmp, bytes, { flag: 'wx', ...(mode === undefined ? {} : { mode: mode & 0o777 }) });
       if (!current) {
-        if (mtimeMs !== undefined) await nodeFs.utimes(tmp, new Date(), mtimeMs / 1000);
+        if (mtimeMs !== undefined) await fs.utimes(tmp, new Date(), mtimeMs / 1000);
         try {
           return await publishNew(path, tmp, absolute);
         } catch (error) {
@@ -215,11 +224,34 @@ export function createWritePath(options: WritePathOptions) {
       return await run();
     } catch (error) {
       if (error instanceof WriteConflict) return { ok: false, reason: 'conflict', disk: error.disk };
+      if (error instanceof NoUndo) return { ok: false, reason: 'error', message: error.message, noUndo: true };
       return failure(error);
     }
   }
 
-  const changed = (changes: FileChange[]) => options.onMutated?.(changes);
+  const changed = (changes: FileChange[], info?: MutationInfo) => options.onMutated?.(changes, info);
+
+  /**
+   * Undoes a failed restore: deletes what it created, children first, then the parent
+   * folders it added. Whatever cannot be removed is reported as created, so the
+   * scanner still matches the disk.
+   */
+  async function removeMade(made: { item: WsPath; absolute: string; dir: boolean }[], parents: FileStat[]): Promise<void> {
+    const left: FileChange[] = [];
+    for (const { absolute, dir } of made) if (dir) await fs.chmod(absolute, 0o700).catch(() => {});
+    const remove = async (item: WsPath, absolute: string, dir: boolean) => {
+      options.watcher.expectSelfChange({ type: 'absent', path: item });
+      try {
+        await (dir ? fs.rmdir(absolute) : fs.unlink(absolute));
+      } catch {
+        const s = await stat(absolute);
+        if (s && !ignored(item)) left.push({ type: 'create', stat: toFileStat(item, s) });
+      }
+    };
+    for (const { item, absolute, dir } of [...made].reverse()) await remove(item, absolute, dir);
+    for (const parent of [...parents].reverse()) await remove(parent.path, await options.access.resolve(parent.path, 'new'), true);
+    if (left.length) changed(left);
+  }
 
   /** Creates missing parent directories and reports each created folder so the scanner tree stays connected. */
   async function ensureParentDirs(path: WsPath, absolute: string): Promise<FileStat[]> {
@@ -605,7 +637,8 @@ export function createWritePath(options: WritePathOptions) {
       }));
     },
 
-    writeText(request: WriteTextRequest): Promise<MutationResult> {
+    /** `meta.editor`: the renderer's own save of a buffer (`fs:writeText`), not a main-process writer. */
+    writeText(request: WriteTextRequest, meta?: { editor?: boolean }): Promise<MutationResult> {
       const { path } = request;
       return locked([path], () =>
         guard(async () => {
@@ -630,7 +663,7 @@ export function createWritePath(options: WritePathOptions) {
           changed([
             ...parents.map((parent) => ({ type: 'create' as const, stat: parent })),
             { type: current ? 'update' : 'create', stat: s },
-          ]);
+          ], meta?.editor ? { editorSave: { path, hash: contentHash } } : undefined);
           return { ok: true, stat: s, contentHash };
         }),
       );
@@ -783,14 +816,14 @@ export function createWritePath(options: WritePathOptions) {
         const capture = async (item: WsPath) => {
           const absolute = await options.access.resolve(item);
           const s = await fs.lstat(absolute);
-          if (!s.isFile() && !s.isDirectory()) throw new Error('Cannot undo deletion of links or special files. Use the system file manager to delete this item.');
+          if (!s.isFile() && !s.isDirectory()) throw new NoUndo('Undo cannot restore links or special files.');
           const prior = expected?.entries.get(item);
           if (expected && (!prior || prior.mtimeMs !== s.mtimeMs || prior.mode !== s.mode || (prior.bytes === null) !== s.isDirectory())) {
             throw new WriteConflict(toFileStat(item, s));
           }
           // Charge metadata even for empty files and folders to bound wide trees.
           snapshot.size += (s.isFile() ? s.size : 0) + 512 + item.length * 2;
-          if (snapshot.size > maxBytes) throw new Error('This item is too large for Undo. Use the system file manager to delete it.');
+          if (snapshot.size > maxBytes) throw new NoUndo('This item is too large for Undo.');
           const bytes = s.isFile() ? await fs.readFile(absolute) : null;
           if (bytes && (bytes.length !== s.size || (prior?.bytes && !bytes.equals(prior.bytes)))) throw new WriteConflict(toFileStat(item, s));
           versions.set(absolute, s);
@@ -818,7 +851,11 @@ export function createWritePath(options: WritePathOptions) {
       }));
     },
 
-    /** Recreate only missing entries, using exclusive creation for every file and folder. */
+    /**
+     * Recreate only missing entries, using exclusive creation for every file and folder.
+     * Folders are created writable and get their saved permissions last, so a read-only
+     * folder can be refilled. A failure removes what this attempt made, so it can be retried.
+     */
     restoreTrash(snapshot: TrashSnapshot) {
       const { path, entries } = snapshot;
       return locked([...entries.keys()], () => guard<{ restored: Map<WsPath, FileStat> }>(async () => {
@@ -826,16 +863,18 @@ export function createWritePath(options: WritePathOptions) {
         if (await stat(target)) return { ok: false, reason: 'exists' };
         const parents = await ensureParentDirs(path, target);
         const restored = new Map<WsPath, FileStat>();
+        // What this attempt created, parents before children.
+        const made: { item: WsPath; absolute: string; dir: boolean }[] = [];
+        let done = false;
         try {
           for (const [item, entry] of entries) {
             const absolute = await options.access.resolve(item, 'new');
             if (entry.bytes === null) {
-              await fs.mkdir(absolute, { mode: entry.mode & 0o777 });
-              const dir = toFileStat(item, await fs.lstat(absolute));
-              restored.set(item, dir);
-              options.watcher.expectSelfChange({ type: 'present', path: item, mtimeMs: dir.mtimeMs, size: 0 });
+              await fs.mkdir(absolute, { mode: 0o700 });
+              made.push({ item, absolute, dir: true });
             } else {
               const file = await atomicWrite(item, absolute, entry.bytes, null, true, entry.mode, entry.mtimeMs);
+              made.push({ item, absolute, dir: false });
               restored.set(item, file);
               if (!ignored(item) && file.size <= options.textSizeLimitBytes) {
                 const read = await this.readText(item);
@@ -843,17 +882,27 @@ export function createWritePath(options: WritePathOptions) {
               }
             }
           }
-          // Creating children changes directory timestamps.
-          for (const [item, entry] of entries) {
-            if (entry.bytes !== null) continue;
-            const absolute = await options.access.resolve(item);
-            const dir = toFileStat(item, await fs.lstat(absolute));
-            restored.set(item, dir);
-            options.watcher.expectSelfChange({ type: 'present', path: item, mtimeMs: dir.mtimeMs, size: 0 });
+          // Deepest first: a folder made read-only would refuse later changes inside it.
+          for (const { item, absolute, dir } of [...made].reverse()) {
+            if (!dir) continue;
+            const mode = entries.get(item)!.mode & 0o777;
+            if (mode !== 0o700) await fs.chmod(absolute, mode);
           }
+          // Creating children changes directory timestamps.
+          for (const { item, absolute, dir } of made) {
+            if (!dir) continue;
+            const folder = toFileStat(item, await fs.lstat(absolute));
+            restored.set(item, folder);
+            options.watcher.expectSelfChange({ type: 'present', path: item, mtimeMs: folder.mtimeMs, size: 0 });
+          }
+          done = true;
           return { ok: true, stat: restored.get(path)!, restored };
         } finally {
-          changed([...parents, ...restored.values()].filter((s) => !ignored(s.path)).map((stat) => ({ type: 'create', stat })));
+          if (done) {
+            changed([...parents, ...restored.values()].filter((s) => !ignored(s.path)).map((stat) => ({ type: 'create', stat })));
+          } else {
+            await removeMade(made, parents);
+          }
         }
       }));
     },

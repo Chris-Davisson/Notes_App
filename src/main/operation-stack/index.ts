@@ -126,7 +126,12 @@ export function createOperationStack(options: OperationStackOptions) {
   function failed(result: Exclude<MutationResult, { ok: true }>): Extract<OperationResult, { ok: false }> {
     if (result.reason === 'conflict') return { ok: false, reason: 'conflict' };
     if (result.reason === 'exists' || result.reason === 'notFound') return { ok: false, reason: result.reason, ...(result.message ? { message: result.message } : {}) };
-    return { ok: false, reason: 'error', message: result.reason === 'denied' ? `Denied: ${result.message ?? ''}` : (result.message ?? 'Failed') };
+    return {
+      ok: false,
+      reason: 'error',
+      message: result.reason === 'denied' ? `Denied: ${result.message ?? ''}` : (result.message ?? 'Failed'),
+      ...(result.noUndo ? { noUndo: true as const } : {}),
+    };
   }
 
   /**

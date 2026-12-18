@@ -17,6 +17,15 @@ const kindLabel = (kind: LlmTaskKind) => TASK_KINDS.find((k) => k.value === kind
  * task prompts (SVG icon generation, animated SVGs, frontmatter helpers, and
  * custom user tasks). All network calls run in main (`src/main/llm`).
  */
+/** Main sends a saved key only to the server (scheme, host, port) it was saved with. */
+function sameServer(draft: string, saved: string): boolean {
+  try {
+    return new URL(draft.trim() || saved).origin === new URL(saved).origin;
+  } catch {
+    return false;
+  }
+}
+
 export function LlmSettings() {
   const [config, setConfig] = useState<LlmConfig | null>(null);
   const [provider, setProvider] = useState<LlmProvider>('ollama');
@@ -235,7 +244,9 @@ export function LlmSettings() {
             type="password"
             data-testid="llm-api-key"
             value={apiKeyDraft}
-            placeholder={config?.hasApiKey ? 'Saved in app data — type to replace' : 'Leave blank for local Ollama'}
+            placeholder={!config?.hasApiKey ? 'Leave blank for local Ollama'
+              : sameServer(baseUrl, config.baseUrl) ? 'Saved in app data — type to replace'
+                : 'The saved key is only sent to its own server. Type a key for this one.'}
             onChange={(e) => setApiKeyDraft(e.target.value)}
           />
           {config?.hasApiKey && (

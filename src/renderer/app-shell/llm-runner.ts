@@ -11,9 +11,66 @@ import { api } from '../ipc';
 export interface LlmDoneState {
   path: WsPath;
   beforeText: string;
-  createdFiles: WsPath[];
+  /** The note's text right after the task's edit, so Undo can take out only that edit. */
+  afterText: string;
+  /** Files the task created, with the text it wrote, so Undo leaves any later edits alone. */
+  createdFiles: { path: WsPath; text: string }[];
   summary: string;
   primarySvg?: WsPath;
+}
+
+/** Lengths of the common start and end of `a` and `b`: what lies between is the one span that changed. */
+function changedSpan(a: string, b: string): { prefix: number; suffix: number } {
+  const max = Math.min(a.length, b.length);
+  let prefix = 0;
+  while (prefix < max && a.charCodeAt(prefix) === b.charCodeAt(prefix)) prefix++;
+  let suffix = 0;
+  while (suffix < max - prefix && a.charCodeAt(a.length - 1 - suffix) === b.charCodeAt(b.length - 1 - suffix)) suffix++;
+  return { prefix, suffix };
+}
+
+/**
+ * Moves `span` (offsets in `then`) through the edits that turned `then` into `now`.
+ * Null when those edits touched the span itself, so its old offsets mean nothing.
+ */
+export function followSpan(span: { from: number; to: number }, then: string, now: string): { from: number; to: number } | null {
+  if (then === now) return span;
+  const { prefix, suffix } = changedSpan(then, now);
+  if (span.to <= prefix) return span;
+  const changedEnd = then.length - suffix;
+  const delta = now.length - then.length;
+  if (span.from >= changedEnd) return { from: span.from + delta, to: span.to + delta };
+  return null;
+}
+
+/**
+ * Takes a task's edit (`before` → `after`) back out of the note as it is `now`,
+ * keeping everything written since. Null when the task's own text was changed or
+ * cannot be found once, so nothing is guessed.
+ */
+export function revertLlmEdit(before: string, after: string, now: string): string | null {
+  if (now === after) return before;
+  const { prefix, suffix } = changedSpan(before, after);
+  const removed = before.slice(prefix, before.length - suffix);
+  const inserted = after.slice(prefix, after.length - suffix);
+  const moved = followSpan({ from: prefix, to: after.length - suffix }, after, now);
+  if (moved) return now.slice(0, moved.from) + removed + now.slice(moved.to);
+  if (!inserted) return null;
+  const at = now.indexOf(inserted);
+  if (at < 0 || now.indexOf(inserted, at + 1) >= 0) return null;
+  return now.slice(0, at) + removed + now.slice(at + inserted.length);
+}
+
+/** Where an editor-range task should write now, or null when edits made meanwhile touched that range. */
+function currentRange(inv: LlmTaskInvocation, now: string): { from: number; to: number } | null {
+  if (!inv.selectionRange) return null;
+  return inv.sourceText === undefined ? inv.selectionRange : followSpan(inv.selectionRange, inv.sourceText, now);
+}
+
+/** The one place `needle` occurs in `text`, or -1 when it is missing or ambiguous. */
+function uniqueIndex(text: string, needle: string): number {
+  const at = needle ? text.indexOf(needle) : -1;
+  return at >= 0 && text.indexOf(needle, at + 1) < 0 ? at : -1;
 }
 
 export interface ExecuteLlmDeps {
@@ -77,7 +134,8 @@ export async function executeLlmInvocation(
     return { ok: false, error: `Could not apply result because ${wsBasename(inv.path)} is no longer open.` };
   }
   const beforeText = buffer.text;
-  const createdFiles: WsPath[] = [];
+  const createdFiles: { path: WsPath; text: string }[] = [];
+  const range = currentRange(inv, beforeText);
 
   if ((result.kind === 'svg-icon' || result.kind === 'svg-cycle') && result.svgs && result.svgs.length > 0) {
     const noteDir = wsDirname(inv.path);
@@ -98,11 +156,11 @@ export async function executeLlmInvocation(
         if (!created.ok) {
           throw new Error(`Could not save ${framePaths[i]!}: ${created.reason}`);
         }
-        createdFiles.push(framePaths[i]!);
+        createdFiles.push({ path: framePaths[i]!, text: result.svgs[i]! });
       }
     } catch (err) {
       // Roll back partially written frames on failure.
-      for (const p of createdFiles) {
+      for (const { path: p } of createdFiles) {
         await api.invoke('fs:trash', p).catch(() => {});
       }
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
@@ -110,7 +168,7 @@ export async function executeLlmInvocation(
 
     await deps.refreshTree();
 
-    const entryPath = createdFiles[0]!;
+    const entryPath = createdFiles[0]!.path;
     const relPath = relativePath(noteDir, entryPath);
     const isAnimated = createdFiles.length > 1;
     const href = isAnimated ? `${relPath}?cycle=${behavior('svgFrameMs')}` : relPath;
@@ -119,8 +177,8 @@ export async function executeLlmInvocation(
     let nextText: string;
     if (inv.target.kind === 'infobox') {
       nextText = setFrontmatterField(beforeText, 'image', href);
-    } else if (inv.selectionRange) {
-      nextText = insertAtRange(beforeText, inv.selectionRange.from, inv.selectionRange.to, markdownImageLink(alt, href), false);
+    } else if (range) {
+      nextText = insertAtRange(beforeText, range.from, range.to, markdownImageLink(alt, href), false);
     } else {
       nextText = insertIntoArticlePart(beforeText, inv.target, markdownImageLink(alt, href));
     }
@@ -133,6 +191,7 @@ export async function executeLlmInvocation(
       done: {
         path: inv.path,
         beforeText,
+        afterText: nextText,
         createdFiles,
         primarySvg: entryPath,
         summary: `Saved ${fileDesc} and inserted into ${where}.`,
@@ -149,6 +208,7 @@ export async function executeLlmInvocation(
       done: {
         path: inv.path,
         beforeText,
+        afterText: nextText,
         createdFiles,
         summary: `Updated "${result.field}" with ${result.model}.`,
       },
@@ -156,29 +216,29 @@ export async function executeLlmInvocation(
   }
 
   if (result.kind === 'replace-selection' && result.text) {
-    let nextText: string;
-    if (inv.selectionRange && inv.selectionRange.to > inv.selectionRange.from) {
-      const currentSlice = beforeText.slice(inv.selectionRange.from, inv.selectionRange.to);
-      if (!inv.context.selection || currentSlice === inv.context.selection) {
-        nextText = insertAtRange(beforeText, inv.selectionRange.from, inv.selectionRange.to, result.text, true);
-      } else {
-        const idx = beforeText.indexOf(inv.context.selection);
-        nextText = idx >= 0
-          ? insertAtRange(beforeText, idx, idx + inv.context.selection.length, result.text, true)
-          : insertIntoArticlePart(beforeText, inv.target, result.text);
-      }
-    } else if (inv.context.selection && beforeText.includes(inv.context.selection)) {
-      const idx = beforeText.indexOf(inv.context.selection);
-      nextText = insertAtRange(beforeText, idx, idx + inv.context.selection.length, result.text, true);
-    } else {
-      nextText = insertIntoArticlePart(beforeText, inv.target, result.text);
+    // Replace exactly the selected source text, or nothing: a rewrite inserted beside the original duplicates it.
+    const selection = inv.context.selection ?? '';
+    let at: { from: number; to: number } | null = null;
+    if (range && range.to > range.from && (!selection || beforeText.slice(range.from, range.to) === selection)) at = range;
+    else {
+      const idx = uniqueIndex(beforeText, selection);
+      if (idx >= 0) at = { from: idx, to: idx + selection.length };
     }
+    if (!at) {
+      return {
+        ok: false,
+        error: `Could not find the selected text in ${wsBasename(inv.path)}, so nothing was replaced. ` +
+          'Select it in the Markdown editor (Edit in Markdown) and run the task again.',
+      };
+    }
+    const nextText = insertAtRange(beforeText, at.from, at.to, result.text, true);
     deps.buffers.edit(inv.path, nextText, 'user');
     return {
       ok: true,
       done: {
         path: inv.path,
         beforeText,
+        afterText: nextText,
         createdFiles,
         summary: `Applied "${task.name}" with ${result.model}.`,
       },
@@ -186,8 +246,8 @@ export async function executeLlmInvocation(
   }
 
   if (result.text) {
-    const nextText = inv.selectionRange
-      ? insertAtRange(beforeText, inv.selectionRange.from, inv.selectionRange.to, result.text, false)
+    const nextText = range
+      ? insertAtRange(beforeText, range.from, range.to, result.text, false)
       : insertIntoArticlePart(beforeText, inv.target, result.text);
     deps.buffers.edit(inv.path, nextText, 'user');
     const where = inv.targetLabel || wsBasename(inv.path);
@@ -196,6 +256,7 @@ export async function executeLlmInvocation(
       done: {
         path: inv.path,
         beforeText,
+        afterText: nextText,
         createdFiles,
         summary: `Inserted "${task.name}" into ${where}.`,
       },

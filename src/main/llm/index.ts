@@ -57,6 +57,15 @@ export function normalizeBaseUrl(raw: string, provider: LlmProvider): string {
 }
 
 /** Strips a trailing `/api` for Ollama so users can paste either `http://127.0.0.1:11434` or `.../api`. */
+/** Whether two normalized endpoint URLs point at the same server (scheme, host and port). */
+function sameServer(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 function ollamaRoot(baseUrl: string): string {
   return baseUrl.replace(/\/api$/i, '');
 }
@@ -176,9 +185,10 @@ export class LlmService {
         : current.baseUrl;
     const model = patch.model !== undefined ? patch.model.trim().slice(0, 160) : current.model;
     const svgDir = patch.svgDir !== undefined ? cleanSvgDir(patch.svgDir) : current.svgDir;
+    // A saved key belongs to the server it was entered for. Moving to another server drops it.
     const apiKey =
       patch.apiKey === undefined
-        ? current.apiKey
+        ? sameServer(baseUrl, current.baseUrl) ? current.apiKey : ''
         : patch.apiKey === null
           ? ''
           : patch.apiKey.trim().slice(0, 512);
@@ -200,9 +210,10 @@ export class LlmService {
     } catch (err) {
       return { ok: false, models: [], error: err instanceof Error ? err.message : String(err) };
     }
+    // Never send the saved key to a server the user hasn't saved it for.
     const apiKey =
       probe?.apiKey === undefined
-        ? saved.apiKey
+        ? sameServer(baseUrl, saved.baseUrl) ? saved.apiKey : ''
         : probe.apiKey === null
           ? ''
           : probe.apiKey.trim();

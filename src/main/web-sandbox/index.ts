@@ -19,7 +19,7 @@ import { decode } from '../../shared/text-codec';
 import { toWsPath, wsBasename, wsDirname, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
 import { fileResponse } from '../range-response';
 import type { WritePath } from '../write-path';
-import { EMPTY_WEB_APP_STATE, WebAppGrantStore } from './apps';
+import { EMPTY_WEB_APP_STATE, PINNED_EXTENSIONS, WebAppGrantStore, type PausedEntry } from './apps';
 import { executeWebBridge, pathInWebScope } from './bridge';
 import { injectWebSdk } from './sdk';
 
@@ -73,8 +73,18 @@ export interface WebSandbox {
   isLive(token: string): boolean;
   /** An open buffer's unsaved text (`null`: matches disk again). Kept only while a page is mounted. */
   setOverlay(path: WsPath, text: string | null): void;
-  /** Files changed on disk (watcher or write-path). */
-  filesChanged(paths: readonly WsPath[], source?: 'self' | 'external'): void;
+  /**
+   * Files changed on disk (watcher or write-path). `editorSave` names the one file a
+   * save from the app's editor wrote, with the SHA-256 of the bytes it wrote; only
+   * that save keeps a page's approval. Every other change pauses a changed page.
+   */
+  filesChanged(paths: readonly WsPath[], source?: 'self' | 'external', editorSave?: EditorSave): void;
+  /**
+   * An editor save is about to write. Approval checks wait until it is done and its
+   * change is handled, so they never see its new bytes before the approval follows
+   * them. Call the returned function once the write has finished or failed.
+   */
+  editorSaveStarted(): () => void;
   /** The `workspace-web:` protocol handler. */
   handle(request: Request): Promise<Response>;
   /** Every file the page's current load requested, missing ones included. */
@@ -84,6 +94,12 @@ export interface WebSandbox {
   reapprove(path: WsPath): Promise<WebAppState>;
   revokePermissions(path: WsPath): Promise<WebAppState>;
   bridge(token: string, request: WebBridgeRequest): Promise<WebBridgeResponse>;
+}
+
+/** A save from the app's own editor: the path and the SHA-256 of the bytes written. */
+export interface EditorSave {
+  path: WsPath;
+  hash: string;
 }
 
 interface Loaded {
@@ -144,10 +160,23 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
     return scope.rootOnly ? r === root : r === root || r.startsWith(root.endsWith(sep) ? root : root + sep);
   };
 
+  /** Editor saves in progress and grant updates still being worked out. */
+  const busy = new Set<Promise<unknown>>();
+  const track = (work: Promise<unknown>) => {
+    const done = work.catch(() => {}).finally(() => busy.delete(done));
+    busy.add(done);
+  };
+  /** Resolves once no editor save or grant update is in progress. */
+  const settled = async () => {
+    while (busy.size) await Promise.all([...busy]);
+  };
+
   const stateForEntry = async (entry: WsPath): Promise<WebAppState> => {
     if (!deps.apps) return { ...EMPTY_WEB_APP_STATE };
     const wsId = deps.workspaceId();
     if (!wsId) return { ...EMPTY_WEB_APP_STATE };
+    // A lookup during an editor save would see bytes the approval has not followed yet, and pause it.
+    await settled();
     try {
       const absolute = await deps.resolve(entry);
       const overlayActive = overlays.has(key(entry));
@@ -185,7 +214,29 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
     if (updates.length > 0) deps.onWorkspaceFilesChanged(updates);
   };
 
-  const changed = (paths: readonly WsPath[], source: 'self' | 'external' = 'external') => {
+  /** Shows each newly paused grant on its mounted pages and reloads them with the paused SDK. */
+  const notifyPaused = (paused: readonly PausedEntry[]) => {
+    for (const { entryKey, state } of paused) {
+      let notified = false;
+      for (const scope of scopes.values()) {
+        if (key(scope.entry) !== entryKey) continue;
+        if (!notified) deps.onPermissionsChanged?.(scope.entry, state);
+        notified = true;
+        markStale(scope.token);
+      }
+    }
+  };
+
+  /** Pins (or checks) a code file a granted page is about to run, before it is served. */
+  const checkPinned = async (scope: Scope, path: WsPath, bytes: Uint8Array) => {
+    const wsId = deps.workspaceId();
+    if (!deps.apps || !wsId) return;
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    const paused = await deps.apps.checkDependency(wsId, scope.entry, path, hash);
+    if (paused) notifyPaused([{ entryKey: key(scope.entry), state: paused }]);
+  };
+
+  const changed = (paths: readonly WsPath[], source: 'self' | 'external' = 'external', editorSave?: EditorSave) => {
     const byKey = new Map(paths.map((p) => [key(p), p]));
     for (const scope of scopes.values()) {
       for (const k of byKey.keys()) {
@@ -201,22 +252,17 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       const wsId = deps.workspaceId();
       if (wsId) {
         for (const p of paths) {
-          if (fileKindOf(p) !== 'html') continue;
-          void deps
+          if (!PINNED_EXTENSIONS.has(extensionOf(p) ?? '')) continue;
+          const writtenHash = source === 'self' && editorSave && key(editorSave.path) === key(p) ? editorSave.hash : null;
+          track(deps
             .resolve(p)
             .then(async (abs) => {
               if (!deps.apps || deps.workspaceId() !== wsId) return;
-              if (source === 'self') {
-                await deps.apps.onSelfSaved(wsId, p, abs);
-              } else {
-                const paused = await deps.apps.onExternalChanged(wsId, p, abs);
-                if (paused) {
-                  deps.onPermissionsChanged?.(p, paused);
-                  markEntryStale(p);
-                }
-              }
-            })
-            .catch(() => {});
+              // Only the user's own save keeps the approval. Agents, moves, sync,
+              // outside edits and unsaved overlays are checked against it instead.
+              if (writtenHash !== null && (await deps.apps.onEditorSaved(wsId, p, abs, writtenHash))) return;
+              notifyPaused(await deps.apps.onFileChanged(wsId, p, abs));
+            }));
         }
       }
       void notifyDashboardChanges(paths);
@@ -240,6 +286,7 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       const token = randomBytes(16).toString('hex');
       const bridgeId = randomBytes(16).toString('hex');
       scopes.set(token, { token, bridgeId, workspaceId, entry, rootDir, rootOnly, rootReal, loaded: new Map() });
+      if (deps.apps) await settled();
       const permissions = deps.apps ? await deps.apps.getState(workspaceId, entry, absolute, overlays.has(key(entry))) : undefined;
       return {
         token,
@@ -290,6 +337,12 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
     },
 
     filesChanged: changed,
+
+    editorSaveStarted() {
+      let finish!: () => void;
+      track(new Promise<void>((resolve) => (finish = resolve)));
+      return () => finish();
+    },
 
     loadedFiles: (token) => [...(scopes.get(token)?.loaded.values() ?? [])].map((l) => l.path),
 
@@ -349,6 +402,7 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
           caseInsensitive: deps.caseInsensitive,
           entries: () => deps.entries?.() ?? [],
           writePath: deps.writePath?.() ?? null,
+          hasUnsaved: (path) => overlays.has(key(path)),
           timeoutMs: () => deps.fetchTimeoutMs?.() ?? 30000,
           fetchFn: deps.fetchFn,
           onFileWritten: deps.onFileWritten,
@@ -404,6 +458,10 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
       };
 
       const shouldInjectSdk = Boolean(deps.apps && isEntry && textType === 'text/html; charset=utf-8');
+      // Another code file the page runs: pinned with the page's approval (unsaved overlays are the user's own text).
+      const pinned = Boolean(deps.apps && !isEntry && PINNED_EXTENSIONS.has(ext));
+      // Read a pinned file only once a save to it has been followed by its pin.
+      if (pinned) await settled();
 
       const overlay = textType ? overlays.get(k) : undefined;
       if (overlay !== undefined) {
@@ -444,9 +502,11 @@ export function createWebSandbox(deps: WebSandboxDeps): WebSandbox {
         return deny(404, 'Not found');
       }
 
-      if (textType && size <= deps.textSizeLimitBytes) {
+      if ((textType && size <= deps.textSizeLimitBytes) || pinned) {
+        // A pinned file is read whole, so the bytes checked are the bytes served.
         const rawBytes = await readFile(absolute);
         record(bytesFingerprint(rawBytes));
+        if (pinned) await checkPinned(scope, path, rawBytes);
         if (shouldInjectSdk) {
           const decoded = decode(rawBytes);
           if (decoded.kind === 'text') {

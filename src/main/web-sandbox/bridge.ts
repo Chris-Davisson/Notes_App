@@ -13,8 +13,28 @@ import type { WritePath } from '../write-path';
 
 const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const BLOCKED_REQUEST_HEADERS = new Set(['host', 'origin', 'referer', 'cookie', 'connection', 'content-length']);
-/** Prevents a granted dashboard from rewriting itself or injecting code into other web pages. */
-const BLOCKED_WRITE_EXTENSIONS = new Set(['html', 'htm', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx']);
+/**
+ * A granted page writes notes and data only. Code, scripts, config and hidden files
+ * stay out of reach: the page could otherwise plant something the user later runs.
+ */
+const WRITABLE_EXTENSIONS = new Set(['md', 'markdown', 'txt', 'csv', 'tsv', 'json', 'jsonl', 'ndjson', 'log', 'canvas']);
+/** Data-format files that package managers and build tools run commands from. */
+const BLOCKED_WRITE_NAMES = new Set([
+  'package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'composer.json', 'deno.json', 'deno.jsonc', 'tsconfig.json', 'jsconfig.json',
+]);
+
+/** Why a page may not write `target`, or null when it may. */
+export function webWriteBlocked(target: WsPath): string | null {
+  const segments = target.split('/');
+  if (segments.some((segment) => segment.startsWith('.'))) return 'A web page cannot write hidden files or folders.';
+  const name = segments[segments.length - 1]!.toLowerCase();
+  if (BLOCKED_WRITE_NAMES.has(name)) return `A web page cannot write ${name}.`;
+  const ext = extensionOf(target);
+  if (!ext || !WRITABLE_EXTENSIONS.has(ext)) {
+    return `A web page can only write notes and data files (.md, .txt, .csv, .json), not ${ext ? `.${ext} files` : 'files without an extension'}.`;
+  }
+  return null;
+}
 const MAX_FETCH_BYTES = 2 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 
@@ -30,6 +50,8 @@ export interface WebBridgeContext {
   caseInsensitive: boolean;
   entries(): readonly FileStat[];
   writePath: WritePath | null;
+  /** Whether the app holds unsaved edits for `path` (an overlay main already knows of). */
+  hasUnsaved?(path: WsPath): boolean;
   timeoutMs(): number;
   fetchFn?: typeof fetch;
   onFileWritten?(path: WsPath, created: boolean): void;
@@ -147,9 +169,10 @@ export async function executeWebBridge(ctx: WebBridgeContext, req: WebBridgeRequ
         if (wsPathKey(target, ctx.caseInsensitive) === wsPathKey(ctx.scope.entry, ctx.caseInsensitive)) {
           return { ok: false, error: 'A web page cannot overwrite its own entry file.' };
         }
-        const ext = (extensionOf(target) ?? '').toLowerCase();
-        if (BLOCKED_WRITE_EXTENSIONS.has(ext)) {
-          return { ok: false, error: `Writing .${ext} code/HTML files from a web dashboard is blocked for safety.` };
+        const blocked = webWriteBlocked(target);
+        if (blocked) return { ok: false, error: blocked };
+        if (ctx.hasUnsaved?.(target)) {
+          return { ok: false, error: `Cannot overwrite "${target}" while it has unsaved edits in an open tab. Save or revert it first.` };
         }
         if (!ctx.writePath) return { ok: false, error: 'No workspace is open.' };
         if (typeof req.text !== 'string') return { ok: false, error: 'writeText requires a string.' };

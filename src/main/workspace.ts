@@ -78,8 +78,13 @@ export interface WorkspaceHostOptions {
    * (tests, which have no renderer).
    */
   deferBackground?: boolean;
-  /** Every file change, the app's own writes and outside ones alike (web-sandbox hot reload & trust checks). */
-  onFilesChanged?(changes: FileChange[], source: 'self' | 'external'): void;
+  /**
+   * Every file change, the app's own writes and outside ones alike (web-sandbox hot reload & trust checks).
+   * `editorSave` marks a save from the renderer's editor, with the SHA-256 of the bytes it wrote.
+   */
+  onFilesChanged?(changes: FileChange[], source: 'self' | 'external', editorSave?: { path: WsPath; hash: string }): void;
+  /** An editor save is about to write; the returned function is called once it has finished or failed. */
+  onEditorSaveStarted?(): () => void;
   /** The open workspace is closing or being replaced (web-sandbox revokes its tokens). */
   onClosed?(): void;
   /** The text index's worker thread (Phase 6 decision 1); without it, nothing is searchable. */
@@ -196,11 +201,11 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       renameRetryBackoffMs: behavior('renameRetryBackoffMs'),
       caseInsensitive,
       ignored: createIgnoreMatcher(ignoreGlobs),
-      onMutated: (changes) => {
+      onMutated: (changes, info) => {
         scanner.apply(changes);
         refs.applyChanges(changes, 'self');
         text?.applyChanges(changes);
-        hostOptions.onFilesChanged?.(changes, 'self');
+        hostOptions.onFilesChanged?.(changes, 'self', info?.editorSave);
       },
     });
     ops = createOperationStack({ writePath, history, access: grant, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
@@ -376,7 +381,11 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     }
     return s.writePath.createFile(targetPath, text);
   });
-  handle('fs:writeText', (request, sessionId) => current(sessionId ?? '').writePath.writeText(request));
+  handle('fs:writeText', (request, sessionId) => {
+    const { writePath } = current(sessionId ?? '');
+    const done = hostOptions.onEditorSaveStarted?.();
+    return writePath.writeText(request, { editor: true }).finally(() => done?.());
+  });
   handle('fs:backUpDocument', (path, backup, mtime, sessionId) => current(sessionId ?? '').writePath.backUpDocument(path, backup, mtime));
   handle('fs:importDrop', (dir, source, sessionId) => {
     const s = current(sessionId ?? '');

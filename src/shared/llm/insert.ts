@@ -112,9 +112,14 @@ export function setFrontmatterField(source: string, key: string, value: string |
     if (pair[1]!.trim().toLowerCase() === wanted) {
       startIdx = i;
       endIdx = i + 1;
-      // Consume indented block list lines (`  - item`) belonging to this key.
-      while (endIdx < propLines.length && /^\s+(?:-\s|$)/.test(propLines[endIdx]!)) {
-        endIdx++;
+      // Consume every line of the old value: indented continuation lines (block
+      // scalars, nested maps, `  - item` lists), unindented `- item` sequence
+      // entries, and blank lines that sit inside such a value.
+      for (let j = endIdx; j < propLines.length; j++) {
+        const next = propLines[j]!;
+        if (next.trim() === '') continue;
+        if (!/^(?:\s|-(?:\s|$))/.test(next)) break;
+        endIdx = j + 1;
       }
       break;
     }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -22,6 +22,13 @@ afterEach(async () => {
   await ws?.dispose();
   if (appData) await rm(appData, { recursive: true, force: true });
 });
+
+async function makeWritable(absolute: string): Promise<void> {
+  const s = await lstat(absolute);
+  if (!s.isDirectory()) return;
+  await chmod(absolute, 0o755);
+  for (const name of await readdir(absolute)) await makeWritable(join(absolute, name));
+}
 
 async function setup(files: Record<string, string | Uint8Array>, trashUndoMaxBytes?: number) {
   ws = await tempWorkspace(files);
@@ -49,7 +56,11 @@ async function setup(files: Record<string, string | Uint8Array>, trashUndoMaxByt
     access,
     hooks: history.hooks,
     watcher: { expectSelfChange: () => {} },
-    trash: (absolute) => rm(absolute, { recursive: true }),
+    // Like the system Trash, which moves an item whatever the permissions inside it.
+    trash: async (absolute) => {
+      await makeWritable(absolute);
+      await rm(absolute, { recursive: true });
+    },
     textSizeLimitBytes: LIMIT,
     renameRetryCount: 1,
     renameRetryBackoffMs: 1,
@@ -122,12 +133,30 @@ describe('operation-stack', () => {
     expect(await readFile(ws.abs('dir/sub/new.md'), 'utf8')).toBe('keep');
   });
 
+  it.skipIf(process.platform === 'win32')('restores read-only folders with their contents and permissions', async () => {
+    const { ops, exists } = await setup({ 'locked/inner/a.md': 'A', 'locked/b.md': 'B' });
+    await chmod(ws.abs('locked/inner'), 0o555);
+    await chmod(ws.abs('locked'), 0o555);
+    try {
+      expect(await ops.trash(p('locked'))).toMatchObject({ ok: true });
+      expect(await exists('locked')).toBe(false);
+      expect(await ops.undo('op1', false)).toEqual({ ok: true });
+      expect(await readFile(ws.abs('locked/inner/a.md'), 'utf8')).toBe('A');
+      expect(await readFile(ws.abs('locked/b.md'), 'utf8')).toBe('B');
+      expect((await stat(ws.abs('locked'))).mode & 0o777).toBe(0o555);
+      expect((await stat(ws.abs('locked/inner'))).mode & 0o777).toBe(0o555);
+    } finally {
+      await chmod(ws.abs('locked/inner'), 0o755).catch(() => {});
+      await chmod(ws.abs('locked'), 0o755).catch(() => {});
+    }
+  });
+
   it('bounds deletion snapshots, evicts the oldest delete first and leaves oversized items intact', async () => {
     const { ops, exists } = await setup({ 'a': 'a', 'b': 'b', 'c': 'c'.repeat(1500) }, 1000);
     await ops.trash(p('a'));
     await ops.trash(p('b'));
     expect(ops.list().map((op) => op.touched)).toEqual([['b']]);
-    expect(await ops.trash(p('c'))).toMatchObject({ ok: false, reason: 'error', message: expect.stringContaining('too large') });
+    expect(await ops.trash(p('c'))).toMatchObject({ ok: false, reason: 'error', noUndo: true, message: expect.stringContaining('too large') });
     expect(await exists('c')).toBe(true);
     expect(await ops.undo('op2', false)).toEqual({ ok: true });
     expect(await exists('b')).toBe(true);
