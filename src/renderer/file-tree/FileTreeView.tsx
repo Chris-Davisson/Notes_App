@@ -78,13 +78,15 @@ interface Props extends FileTreeViewProps {
   waitPendingRef?: Ref<() => Promise<boolean>>;
   /** Case-insensitive path comparison for nested selection deduplication. */
   caseInsensitive?: boolean;
-  /** Workspace operation undo (`Mod+Z` while tree has focus). */
+  /** Return undo ownership to the tree before a file operation starts. */
+  onCommandStart?(): void;
+  /** Undo (`Mod+Z` while tree has focus). */
   onUndoOperation?(): void;
-  /** Workspace operation redo (`Mod+Shift+Z` / `Ctrl+Y` while tree has focus). */
+  /** Redo (`Mod+Shift+Z` / `Ctrl+Y` while tree has focus). */
   onRedoOperation?(): void;
 }
 
-export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onFocusEditor, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, selectRequest, waitPendingRef, caseInsensitive = false, onUndoOperation, onRedoOperation }: Props) {
+export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop, showHiddenFiles, fileExtensions, activePath, onOpen, onFocusEditor, onOpenInNewTab, creationItems, onNewFile, extraItems, renameRequest, selectRequest, waitPendingRef, caseInsensitive = false, onCommandStart, onUndoOperation, onRedoOperation }: Props) {
   const allRows = useSyncExternalStore(tree.subscribe, tree.rows);
   const rows = useMemo(() => showHiddenFiles ? allRows : allRows.filter(({ path }) => !isHiddenPath(path)), [allRows, showHiddenFiles]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -157,6 +159,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
   const runSequential = useCallback(
     async (commands: readonly TreeCommand[]) => {
       if (commands.length === 0) return;
+      onCommandStart?.();
       focusTree();
       setError(null);
       const execute = async () => {
@@ -178,7 +181,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       // A closed move prompt can leave focus on the document. Respect an explicit click elsewhere.
       if (document.activeElement === document.body) focusTree();
     },
-    [tree, focusTree],
+    [tree, focusTree, onCommandStart],
   );
 
   // A quick Undo must wait for the operation to reach Recent Operations. If the

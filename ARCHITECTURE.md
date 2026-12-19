@@ -149,6 +149,9 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. The [inventory](docs/VI
 - Switch, close, reload and quit use a numbered `app:flushBeforeClose` request. The renderer pauses input and drains editor changes. `app:flushComplete` reports whether the latest edits were saved or backed up. After `closeFlushTimeoutMs`, one cancellable dialog waits for the reply and closes when it arrives. Only window close and app quit offer a separately confirmed emergency exit while no reply has arrived. A negative reply still blocks leaving. An unsuccessful transition resumes input. Recovery reminders store paths in per-workspace app state and the text stays in History.
 
 ### Undo Scopes
+
+Selecting a Markdown note in the file tree keeps arrow navigation in the tree. The pane buttons, keyboard shortcuts and native Edit menu target the displayed note. Starting a file operation returns Undo and Redo to the tree.
+
 1. **Per-editor text undo:** CodeMirror (`MarkdownView`), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
 2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears automatically on external reload.
 3. **Workspace operation stack** in Recent Operations covers moves and their link rewrites, History restores, reference repairs and linked task creation. Task undo and redo verify board contents and refuse to replace subsequent edits even when forced.

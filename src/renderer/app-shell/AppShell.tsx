@@ -223,9 +223,12 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   const focusEditor = useRef<() => void>(null);
   const waitTreeWork = useRef<() => Promise<boolean>>(null);
   const [treeFocused, setTreeFocused] = useState(false);
+  const [previewPath, setPreviewPath] = useState<WsPath | null>(null);
+  const clearPreview = useCallback(() => setPreviewPath(null), []);
   const trackFocus = (target: EventTarget) => {
     if (!(target instanceof Element) || target.closest('.app-shell__undo-group, .pane-more, .pane-tools, .palette, .move-prompt, .move-prompt__backdrop')) return;
     const inTree = !!target.closest('.file-tree');
+    clearPreview();
     setTreeFocused(inTree);
     if (inTree) setFocusTab(null);
   };
@@ -1008,7 +1011,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       redo: () => run('redo'),
     };
   }, [actions]);
-  const treeHistory = treeFocused && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
+  // A tree preview keeps arrow-key focus in the tree. Route edits to the
+  // displayed note until another tree interaction takes ownership.
+  const previewTab = treeFocused && current?.content.type === 'file' && current.content.view === 'markdown' && current.content.path === previewPath ? current.id : undefined;
+  const treeHistory = treeFocused && !previewTab && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
 
   // Fallback for Undo/Redo shortcuts when the file tree owns focus logically
   // (e.g. after closing a move prompt or clicking the narrow More popover).
@@ -1468,11 +1474,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
               waitPendingRef={waitTreeWork}
               caseInsensitive={info.caseInsensitivePaths}
               // An arrow-key preview leaves focus and a narrow window's drawer on the tree; a chosen file closes it.
-              onOpen={(path, focus, preview) => (preview ? openInPlace(path, undefined, false, false) : openInPlace(path, undefined, focus || narrow))}
+              onOpen={(path, focus, preview) => {
+                setPreviewPath(path);
+                if (preview) openInPlace(path, undefined, false, false);
+                else openInPlace(path, undefined, focus || narrow);
+              }}
+              onCommandStart={clearPreview}
               onFocusEditor={() => focusEditor.current?.()}
               onOpenInNewTab={openInNewTab}
-              onUndoOperation={queuedTreeActions.undo}
-              onRedoOperation={queuedTreeActions.redo}
+              onUndoOperation={previewTab ? () => getUndoRedo(previewTab)?.undo() : queuedTreeActions.undo}
+              onRedoOperation={previewTab ? () => getUndoRedo(previewTab)?.redo() : queuedTreeActions.redo}
               creationItems={creationItems}
               onNewFile={(dir) => void createDocument(dir, 'file')}
               extraItems={(row, selectedPaths) => {

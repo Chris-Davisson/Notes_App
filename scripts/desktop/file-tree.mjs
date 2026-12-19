@@ -48,6 +48,19 @@ export async function testFileTree({ app, page, workspace, saved }) {
   await press('Tab');
   await page.locator('[data-testid="md-content"]:focus').waitFor();
   await page.keyboard.insertText('Editor text');
+  await row(b).click();
+  await preview(b);
+  await saved(a, 'Editor text');
+  await row(a).click();
+  await preview(a);
+  assert.ok(await page.getByTestId('pane-undo').isEnabled(), 'Returning to an edited note should offer Undo before Tab');
+  await press(undo);
+  await saved(a, '');
+  await row(b).click();
+  await preview(b);
+  await press('ArrowUp');
+  await preview(a);
+  await page.getByTestId('pane-redo').click();
   await saved(a, 'Editor text');
 
   // Keep a real text edit available throughout, so a shortcut sent to the wrong stack is observable.

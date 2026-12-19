@@ -146,7 +146,7 @@ The [reference index](../src/main/reference-index/BLOCK.md) records Markdown lin
 
 ### Clarification 8. Undo
 
-Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
+Markdown keeps undo and redo for up to 20 recently closed editors in the workspace when the file path and text still match. Selecting a Markdown note in the tree targets that note for Undo and Redo. Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
 
 ## 4. Source directories
 
