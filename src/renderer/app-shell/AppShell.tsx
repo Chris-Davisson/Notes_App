@@ -1013,12 +1013,14 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   }, [actions]);
   // A tree preview keeps arrow-key focus in the tree. Route edits to the
   // displayed note until another tree interaction takes ownership.
-  const previewTab = treeFocused && current?.content.type === 'file' && current.content.view === 'markdown' && current.content.path === previewPath ? current.id : undefined;
+  const noteTab = current?.content.type === 'file' &&
+    (current.content.view === 'markdown' || (current.content.view === 'code' && fileKindOf(current.content.path) === 'note')) ? current : undefined;
+  const previewTab = treeFocused && noteTab && activePath === previewPath ? noteTab.id : undefined;
   const treeHistory = treeFocused && !previewTab && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
 
-  // Switching tabs leaves keyboard focus on the tab strip. CodeMirror
+  // Switching tabs leaves keyboard focus on the tab strip. Each editor
   // handles shortcuts itself when focus is inside the note.
-  const markdownTab = current?.content.type === 'file' && current.content.view === 'markdown' ? current.id : undefined;
+  const markdownTab = noteTab?.id;
   useEffect(() => {
     if (!treeHistory && !markdownTab) return;
     const onKey = (e: KeyboardEvent) => {

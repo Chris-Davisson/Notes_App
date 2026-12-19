@@ -46,6 +46,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
   const { api, sessionId } = options;
   let autoSaveEnabled = options.autoSave !== false;
   let retired = false;
+  const lifetime = new AbortController();
   const entries = new Map<string, Entry>();
   const opening = new Map<string, Promise<FileBuffer>>();
   const listeners = new Map<string, Set<(event: BufferEvent) => void>>();
@@ -281,6 +282,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
   }
 
   const store: BufferStoreHandle = {
+    lifetime: lifetime.signal,
     async open(path) {
       if (retired) throw new Error('Workspace closed.');
       const k = key(path);
@@ -390,6 +392,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
 
     retire() {
       retired = true;
+      lifetime.abort();
       for (const e of entries.values()) clearTimer(e);
       entries.clear();
       opening.clear();

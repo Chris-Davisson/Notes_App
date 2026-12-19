@@ -27,7 +27,7 @@ Each new edit restarts the `autosaveDebounceMs` timer. The delay measures a paus
 - `hold(path)` and `release(path)` count tabs and board cards showing a path. The last release checks again after flushing in case the file reopened. Failed writes and conflicts stay available in memory. Manual Save backs up drafts to History before closing.
 - `setAutoSave(enabled)` toggles debounced autosave (`autosaveDebounceMs`). `flushAll()` explicitly saves in either mode. `stashUnsaved()` backs up without writing. `prepareToLeave()` saves in Auto-Save mode and checks that every unresolved draft, including typing after a conflict, has a current History backup. It returns false if the editor cannot flush or the latest draft lacks a durable copy.
 - `addFlusher` registers editors with debounced serialization. An editor can report `hasUnstoredEdits()` separately from `pending()` if a proposed conversion stays visible after the editor backs it up. `unsavedPaths()` and case-folded `hasUnsaved(path)` include pending editors. `refresh(path)` checks disk after suppressed app operations (restore, undo).
-- Reads and writes carry the workspace session ID. After a successful workspace switch, `retire()` clears timers, holds and buffers and ignores late results.
+- Reads and writes carry the workspace session ID. After a successful workspace switch, `retire()` aborts the workspace lifetime signal and clears timers, holds and buffers and ignores late results.
 
 ## Tests
 

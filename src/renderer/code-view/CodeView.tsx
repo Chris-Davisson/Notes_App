@@ -1,4 +1,5 @@
 import { initVimMode, type VimAdapterInstance } from 'monaco-vim';
+import { fileKindOf } from '../../shared/file-kind';
 import { ThemeContext } from '../theme-engine/context';
 import { writingStatus } from '../view-renderers/writing-status';
 import { countWords } from '../view-renderers/count-words';
@@ -17,6 +18,25 @@ import './code-view.css';
 /** Cursor and scroll per tab, so switching tabs and back keeps your place. Dropped with the window. */
 const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
 
+// Monaco owns the undo stack on its model. Keep edited note models across
+// tab switches, but never retain the editor, its DOM, or another workspace.
+type NoteModels = Map<CodeViewProps['path'], monaco.editor.ITextModel>;
+const sessions = new WeakMap<CodeViewProps['buffers'], NoteModels>();
+const recentLimit = 20;
+
+function noteModels(buffers: CodeViewProps['buffers']): NoteModels {
+  const existing = sessions.get(buffers);
+  if (existing) return existing;
+  const models: NoteModels = new Map();
+  sessions.set(buffers, models);
+  buffers.lifetime.addEventListener('abort', () => {
+    for (const model of models.values()) if (!model.isAttachedToEditor()) model.dispose();
+    models.clear();
+    sessions.delete(buffers);
+  }, { once: true });
+  return models;
+}
+
 /** Block: code-view (renderer). Monaco bound to one buffer. */
 export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: CodeViewProps & { onReady?: () => void; autoFocus?: boolean; viewKey?: string }) {
   const engine = useContext(ThemeContext);
@@ -29,9 +49,15 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
   useEffect(() => {
     const buffer = buffers.get(path);
     if (!host.current || !buffer) return;
-    const model = monaco.editor.createModel(buffer.text, languageFor(path));
-    model.setEOL(buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF);
     let isReadOnly = buffer.state === 'readOnly';
+    const models = viewKey && !isReadOnly && fileKindOf(path) === 'note' ? noteModels(buffers) : undefined;
+    const previous = models?.get(path);
+    const eol = buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF;
+    const reuse = previous && previous.getValue() === buffer.text && previous.getEndOfLineSequence() === eol;
+    if (previous && !reuse && !previous.isAttachedToEditor()) previous.dispose();
+    const model = reuse ? previous : monaco.editor.createModel(buffer.text, languageFor(path));
+    if (!reuse) model.setEOL(eol);
+    models?.set(path, model);
     const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: isReadOnly });
     const stopFocusedEdit = registerFocusedEdit((action) => {
       if (!editor.hasTextFocus()) return false;
@@ -51,8 +77,6 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     updateVim();
     const stopVim = engine?.subscribe(updateVim);
     const guard = { applying: false };
-    let minAltVersion = model.getAlternativeVersionId();
-    let maxAltVersion = minAltVersion;
     const undoListeners = new Set<() => void>();
     const notifyUndo = () => undoListeners.forEach((fn) => fn());
 
@@ -86,22 +110,11 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
         run: () => formatter.run(false),
       });
     }
-    const changes = model.onDidChangeContent((e) => {
+    const changes = model.onDidChangeContent((event) => {
       formatter.cancel();
-      const alt = model.getAlternativeVersionId();
-      if (guard.applying) {
-        minAltVersion = alt;
-        maxAltVersion = alt;
+      if (guard.applying || event.isFlush) {
         notifyUndo();
         return;
-      }
-      if (e.isUndoing) {
-        minAltVersion = Math.min(minAltVersion, alt);
-      } else if (e.isRedoing) {
-        maxAltVersion = Math.max(maxAltVersion, alt);
-      } else {
-        maxAltVersion = alt;
-        if (alt < minAltVersion) minAltVersion = alt;
       }
       if (!applyingPreview) {
         previewSource = null;
@@ -133,16 +146,16 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     });
     const releaseUndoRedo = registerUndoRedo(viewKey, {
       focus: () => editor.focus(),
-      canUndo: () => !isReadOnly && model.getAlternativeVersionId() > minAltVersion,
-      canRedo: () => !isReadOnly && model.getAlternativeVersionId() < maxAltVersion,
+      canUndo: () => !isReadOnly && model.canUndo(),
+      canRedo: () => !isReadOnly && model.canRedo(),
       undo: () => {
-        if (isReadOnly || model.getAlternativeVersionId() <= minAltVersion) return false;
+        if (isReadOnly || !model.canUndo()) return false;
         editor.trigger('header', 'undo', null);
         editor.focus();
         return true;
       },
       redo: () => {
-        if (isReadOnly || model.getAlternativeVersionId() >= maxAltVersion) return false;
+        if (isReadOnly || !model.canRedo()) return false;
         editor.trigger('header', 'redo', null);
         editor.focus();
         return true;
@@ -210,7 +223,24 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       changes.dispose();
       stopFocusedEdit();
       editor.dispose();
-      model.dispose();
+      if (model.isAttachedToEditor()) return;
+      if (!models || models.get(path) !== model || buffers.lifetime.aborted) {
+        model.dispose();
+        return;
+      }
+      models.delete(path);
+      if (isReadOnly || (!model.canUndo() && !model.canRedo())) {
+        model.dispose();
+        return;
+      }
+      model.pushStackElement();
+      models.set(path, model);
+      const idle = [...models].filter(([, value]) => !value.isAttachedToEditor());
+      if (idle.length > recentLimit) {
+        const [oldPath, oldest] = idle[0]!;
+        models.delete(oldPath);
+        oldest.dispose();
+      }
     };
     // autoFocus applies only on mount. Moving focus to the tree must preserve Monaco's model.
   }, [path, buffers, onReady, viewKey, engine]);

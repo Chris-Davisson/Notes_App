@@ -458,7 +458,9 @@ describe('protecting drafts during close and workspace switches', () => {
     expect(invoke).toHaveBeenCalledWith('fs:readText', path, 'workspace-a');
     expect(invoke).toHaveBeenCalledWith('fs:writeText', expect.objectContaining({ text: 'mine' }), 'workspace-a');
     store.edit(path, 'late', 'user');
+    expect(store.lifetime.aborted).toBe(false);
     store.retire();
+    expect(store.lifetime.aborted).toBe(true);
     agentWrites(path, 'other workspace');
     await store.release(path);
     await flush();

@@ -45,6 +45,8 @@ export interface PendingEdits {
 }
 
 export interface BufferStore {
+  /** Aborted when the workspace session retires. */
+  readonly lifetime: AbortSignal;
   open(path: WsPath): Promise<FileBuffer>;
   /**
    * Keeps the buffer open (opening it if needed) until every hold is released.
