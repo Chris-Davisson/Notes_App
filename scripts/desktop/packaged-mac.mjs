@@ -1,5 +1,6 @@
 /** Smoke-test a local Mac build, including its unpacked native dependencies. */
 import { checkCodeEditors, codeSamples } from './code-editors.mjs';
+import { checkMarkdownTabs } from './markdown-tabs.mjs';
 import { checkInspection } from './inspect-check.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -61,6 +62,7 @@ try {
   // Write after startup to prove the packaged watcher is alive.
   await writeFile(join(workspace, 'Watcher.md'), 'Created externally');
   await page.locator('.file-tree__row[data-path="Watcher.md"]').waitFor();
+  await checkMarkdownTabs(page);
   if (testTerminal) {
     await by('new-terminal').click();
     await by('terminal-view').getByText('Exited with code 0', { exact: true }).waitFor();

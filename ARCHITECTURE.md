@@ -150,7 +150,7 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. The [inventory](docs/VI
 
 ### Undo Scopes
 
-Selecting a Markdown note in the file tree keeps arrow navigation in the tree. The pane buttons, keyboard shortcuts and native Edit menu target the displayed note. Starting a file operation returns Undo and Redo to the tree.
+The active Markdown tab handles Undo and Redo when the tab label has focus. Split Markdown panes share edit history for the same path and text while keeping separate selections. Selecting a Markdown note in the file tree keeps arrow navigation in the tree. The pane buttons, keyboard shortcuts and native Edit menu target the displayed note. Starting a file operation returns Undo and Redo to the tree.
 
 1. **Per-editor text undo:** CodeMirror (`MarkdownView`), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
 2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears automatically on external reload.

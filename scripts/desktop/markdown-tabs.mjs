@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+
+export async function checkMarkdownTabs(page) {
+  const row = name => page.locator('.file-tree__row[data-path="' + name + '"]');
+  const tab = name => page.locator('.pane.is-active .pane__tab').filter({ hasText: name });
+  const note = name => page.locator('.pane.is-active [data-path="' + name + '"] .cm-content');
+  const undo = page.locator('.pane.is-active [data-testid="pane-undo"]');
+  const redo = page.locator('.pane.is-active [data-testid="pane-redo"]');
+  const bothShow = text => page.waitForFunction(expected => {
+    const notes = document.querySelectorAll('.pane .cm-content');
+    return notes.length === 2 && [...notes].every(el => el.innerText === expected);
+  }, text);
+  const a = 'Sample.md';
+  const b = 'Watcher.md';
+  await row(a).click();
+  await note(a).waitFor();
+  await row(b).dblclick();
+  await note(b).waitFor();
+  await tab(a).click();
+  await note(a).click();
+  await page.keyboard.press('Meta+a');
+  await page.keyboard.type('Edited note');
+  await tab(b).click();
+  await note(b).waitFor();
+  await tab(a).click();
+  await note(a).waitFor();
+  assert.ok(await undo.isEnabled(), 'Undo available after tab switch');
+  await page.keyboard.press('Meta+z');
+  await page.waitForFunction(() => document.querySelector('.pane.is-active .cm-content')?.innerText === 'Sample');
+  await tab(b).click();
+  await note(b).waitFor();
+  await tab(a).click();
+  await note(a).waitFor();
+  await redo.click();
+  assert.equal(await note(a).innerText(), 'Edited note');
+  console.log('OK  Markdown tab undo and redo');
+  await page.keyboard.press('Meta+Backslash');
+  await page.locator('.pane').nth(1).locator('.cm-content').waitFor();
+  assert.ok(await undo.isEnabled(), 'Undo available in a second pane on the same note');
+  await undo.click();
+  await bothShow('Sample');
+  await page.locator('.pane').first().getByTestId('pane-redo').click();
+  await bothShow('Edited note');
+  await page.locator('.pane').nth(1).locator('.cm-content').click();
+  await row(b).click();
+  await note(b).waitFor();
+  await page.locator('.pane').first().locator('.cm-content').click();
+  await undo.click();
+  assert.equal(await note(a).innerText(), 'Sample');
+  console.log('OK  Markdown split pane undo');
+  assert.equal(await page.locator('.pane').nth(1).locator('.cm-content').innerText(), 'Created externally');
+  await page.locator('.pane').nth(1).locator('.pane__tab-close').click();
+  await page.locator('.pane').nth(1).waitFor({ state: 'detached' });
+  await tab(a).locator('.pane__tab-close').click();
+  await tab(b).locator('.pane__tab-close').click();
+  await page.getByTestId('start-pane').waitFor();
+}

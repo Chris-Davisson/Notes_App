@@ -10,7 +10,7 @@ import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
-import { EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
+import { Compartment, EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import type { LineEnding } from '../../contracts/paths';
 import type { RichContext } from '../rich-editor/context';
@@ -63,6 +63,7 @@ const restoreHistory = (value: unknown) => historyField.init(() => value);
 export class MarkdownSurface {
   readonly view: EditorView;
   destroyed = false;
+  private readonly sharedHistory = new Compartment();
   private readonly pendingDrops = new Set<{ pos: number }>();
   private readonly stopVim: (() => void) | undefined;
   private readonly stopTables: (() => void) | undefined;
@@ -113,7 +114,7 @@ export class MarkdownSurface {
       vim.extension,
       tables.extension,
       history(),
-      ...(opts.previousHistory ? [restoreHistory(opts.previousHistory)] : []),
+      this.sharedHistory.of(opts.previousHistory ? restoreHistory(opts.previousHistory) : []),
       drawSelection(),
       EditorView.lineWrapping,
       indentUnit.of('  '),
@@ -241,6 +242,11 @@ export class MarkdownSurface {
   /** Runs a command on this editor (the palette's). */
   run(command: (target: EditorView) => boolean): boolean {
     return command(this.view);
+  }
+
+  /** Adopt the matching pane's stack after applying its text, without moving this pane's selection. */
+  restorePeerHistory(snapshot: unknown) {
+    this.view.dispatch({ effects: this.sharedHistory.reconfigure(restoreHistory(snapshot)), annotations: isolateHistory.of('before') });
   }
 
   historySnapshot(): unknown {

@@ -23,6 +23,7 @@ const places = new Map<string, { anchor: number; head: number; scrollTop: number
 // to this workspace session, without retaining editor DOM or writing to disk.
 type HistoryEntry = { text: string; history: unknown };
 const histories = new WeakMap<ViewServices['buffers'], Map<WsPath, HistoryEntry>>();
+const mounted = new WeakMap<ViewServices['buffers'], Map<WsPath, Set<MarkdownSurface>>>();
 const recentLimit = 20;
 
 export interface MarkdownViewProps {
@@ -67,13 +68,18 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     let releaseFormat: (() => void) | null = null;
     const recent = histories.get(buffers) ?? new Map<WsPath, HistoryEntry>();
     const remember = !card && !!viewKey;
+    const open = mounted.get(buffers) ?? new Map<WsPath, Set<MarkdownSurface>>();
+    const peers = open.get(path) ?? new Set<MarkdownSurface>();
+    const matchingPeer = (text: string) => remember ? [...peers].find(peer => peer.text() === text) : undefined;
     const previous = remember ? recent.get(path) : undefined;
     if (remember) {
+      mounted.set(buffers, open);
+      open.set(path, peers);
       histories.set(buffers, recent);
       recent.delete(path);
     }
     const surface = new MarkdownSurface({
-      previousHistory: previous?.text === buffer.text ? previous.history : undefined,
+      previousHistory: matchingPeer(buffer.text)?.historySnapshot() ?? (previous?.text === buffer.text ? previous.history : undefined),
       parent: host.current,
       text: buffer.text,
       eol: buffer.eol,
@@ -95,6 +101,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
         formatListeners.forEach((fn) => fn());
       },
     });
+    if (remember) peers.add(surface);
     if (!/\.txt$/i.test(path)) {
       adapter = markdownAdapter(surface, formatListeners);
       if (showBar) setFormat(adapter);
@@ -150,12 +157,20 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     const unsubscribe = buffers.subscribe(path, (event) => {
       if (event.type === 'reloaded') surface.setText(event.newContent);
       // Another view of the same buffer edited it (a second pane, a board): this one follows, keeping its place.
-      else if (event.type === 'changed' && event.buffer.text !== surface.text()) surface.setText(event.buffer.text);
+      else if (event.type === 'changed' && event.buffer.text !== surface.text()) {
+        const peer = matchingPeer(event.buffer.text);
+        surface.setText(event.buffer.text);
+        if (peer) surface.restorePeerHistory(peer.historySnapshot());
+      }
     });
     onReady?.();
     return () => {
       if (viewKey) places.set(viewKey, surface.place());
-      if (remember && (surface.canUndo() || surface.canRedo())) {
+      if (remember) {
+        peers.delete(surface);
+        if (!peers.size) open.delete(path);
+      }
+      if (remember && !peers.size && (surface.canUndo() || surface.canRedo())) {
         recent.delete(path);
         recent.set(path, { text: surface.text(), history: surface.historySnapshot() });
         if (recent.size > recentLimit) recent.delete(recent.keys().next().value!);

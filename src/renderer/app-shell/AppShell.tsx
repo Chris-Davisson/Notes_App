@@ -1016,12 +1016,13 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   const previewTab = treeFocused && current?.content.type === 'file' && current.content.view === 'markdown' && current.content.path === previewPath ? current.id : undefined;
   const treeHistory = treeFocused && !previewTab && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
 
-  // Fallback for Undo/Redo shortcuts when the file tree owns focus logically
-  // (e.g. after closing a move prompt or clicking the narrow More popover).
+  // Switching tabs leaves keyboard focus on the tab strip. CodeMirror
+  // handles shortcuts itself when focus is inside the note.
+  const markdownTab = current?.content.type === 'file' && current.content.view === 'markdown' ? current.id : undefined;
   useEffect(() => {
-    if (!treeHistory) return;
+    if (!treeHistory && !markdownTab) return;
     const onKey = (e: KeyboardEvent) => {
-      if (document.body.inert || e.altKey || !(e.metaKey || e.ctrlKey)) return;
+      if (e.defaultPrevented || document.body.inert || e.altKey || !(e.metaKey || e.ctrlKey)) return;
       const lower = e.key.toLowerCase();
       if (lower !== 'z' && lower !== 'y') return;
       const target = e.target;
@@ -1030,19 +1031,21 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
         if (target instanceof HTMLElement && target.isContentEditable) return;
       }
+      const controller = treeHistory ?? (target instanceof Element && target.closest('.pane.is-active .pane__tab.is-active') ? getUndoRedo(markdownTab) : undefined);
+      if (!controller) return;
       if (lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         e.stopPropagation();
-        treeHistory.undo();
+        controller.undo();
       } else if ((lower === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && !e.shiftKey && lower === 'y')) {
         e.preventDefault();
         e.stopPropagation();
-        treeHistory.redo();
+        controller.redo();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [treeHistory]);
+  }, [treeHistory, markdownTab]);
 
   // Route macOS native Edit -> Undo / Redo to the tree, editor, card editor, or native input.
   useEffect(() => {
