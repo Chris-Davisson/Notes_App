@@ -44,8 +44,6 @@ async function setup(files: Record<string, string | Uint8Array>, trashUndoMaxByt
     textSizeLimitBytes: LIMIT,
     sessionIdleMs: 1,
     sessionIntervalMs: 1,
-    fullRetentionDays: 7,
-    dailyRetentionDays: 90,
     maxBytes: 1_000_000,
   });
   const scanner = new Scanner({ root: ws.root, caseInsensitive: false, ignored, textSizeLimitBytes: LIMIT });
@@ -149,6 +147,18 @@ describe('operation-stack', () => {
       await chmod(ws.abs('locked/inner'), 0o755).catch(() => {});
       await chmod(ws.abs('locked'), 0o755).catch(() => {});
     }
+  });
+
+  it('trims operations and Trash independently when limits shrink', async () => {
+    const { ops } = await setup({ a: 'a', b: 'b', c: 'c' });
+    await ops.move(p('a'), p('x'));
+    await ops.trash(p('b'));
+    await ops.move(p('c'), p('y'));
+    await ops.setLimits(350, 10000);
+    expect(ops.list().map(op => op.id)).toEqual(['op3', 'op2']);
+    await ops.setLimits(350, 1);
+    expect(ops.list().map(op => op.id)).toEqual(['op3']);
+    expect(await ops.undo('op3', false)).toEqual({ ok: true });
   });
 
   it('bounds deletion snapshots, evicts the oldest delete first and leaves oversized items intact', async () => {

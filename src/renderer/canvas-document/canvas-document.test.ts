@@ -75,6 +75,21 @@ const HAND = [
 ].join('\r\n');
 
 describe('canvas-document', () => {
+  it('retains undo and redo across unmounts with unchanged buffer content', async () => {
+    const { doc, buffers } = await open(HAND);
+    doc.apply({ type: 'editText', id: 'a', text: 'changed' });
+    doc.dispose();
+    const again = createCanvasDocument({ path: PATH, buffers });
+    await vi.waitFor(() => expect(again.snapshot().canUndo).toBe(true));
+    expect(again.undo()).toBe(true);
+    again.dispose();
+    const last = createCanvasDocument({ path: PATH, buffers });
+    docs.push(last);
+    await vi.waitFor(() => expect(last.snapshot().canRedo).toBe(true));
+    expect(last.redo()).toBe(true);
+    expect(last.snapshot().data.nodes[0]).toMatchObject({ text: 'changed' });
+  });
+
   it('loads without dirtying the buffer, and writes nothing until a command', async () => {
     const { doc, buffers, writes, save } = await open(HAND);
     docs.push(doc);

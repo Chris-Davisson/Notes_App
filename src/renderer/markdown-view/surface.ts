@@ -249,6 +249,10 @@ export class MarkdownSurface {
     this.view.dispatch({ effects: this.sharedHistory.reconfigure(restoreHistory(snapshot)), annotations: isolateHistory.of('before') });
   }
 
+  historyBytes(): number {
+    return JSON.stringify(this.view.state.toJSON({ history: historyField }).history).length * 2;
+  }
+
   historySnapshot(): unknown {
     return this.view.state.field(historyField);
   }

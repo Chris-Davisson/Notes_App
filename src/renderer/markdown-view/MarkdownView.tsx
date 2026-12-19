@@ -1,3 +1,4 @@
+import { historySlot } from '../buffer-store/editor-history';
 import { ThemeContext } from '../theme-engine/context';
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
@@ -21,10 +22,8 @@ const places = new Map<string, { anchor: number; head: number; scrollTop: number
 
 // Tree clicks can replace the tab entirely. Keep recent edits by file, scoped
 // to this workspace session, without retaining editor DOM or writing to disk.
-type HistoryEntry = { text: string; history: unknown };
-const histories = new WeakMap<ViewServices['buffers'], Map<WsPath, HistoryEntry>>();
+const histories = historySlot<unknown>('markdown');
 const mounted = new WeakMap<ViewServices['buffers'], Map<WsPath, Set<MarkdownSurface>>>();
-const recentLimit = 20;
 
 export interface MarkdownViewProps {
   path: WsPath;
@@ -66,20 +65,17 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     const formatListeners = new Set<() => void>();
     let adapter: FormatAdapter | null = null;
     let releaseFormat: (() => void) | null = null;
-    const recent = histories.get(buffers) ?? new Map<WsPath, HistoryEntry>();
     const remember = !card && !!viewKey;
     const open = mounted.get(buffers) ?? new Map<WsPath, Set<MarkdownSurface>>();
     const peers = open.get(path) ?? new Set<MarkdownSurface>();
     const matchingPeer = (text: string) => remember ? [...peers].find(peer => peer.text() === text) : undefined;
-    const previous = remember ? recent.get(path) : undefined;
+    const previous = remember ? histories.take(buffers, path, buffer.text) : undefined;
     if (remember) {
       mounted.set(buffers, open);
       open.set(path, peers);
-      histories.set(buffers, recent);
-      recent.delete(path);
     }
     const surface = new MarkdownSurface({
-      previousHistory: matchingPeer(buffer.text)?.historySnapshot() ?? (previous?.text === buffer.text ? previous.history : undefined),
+      previousHistory: matchingPeer(buffer.text)?.historySnapshot() ?? previous,
       parent: host.current,
       text: buffer.text,
       eol: buffer.eol,
@@ -171,9 +167,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
         if (!peers.size) open.delete(path);
       }
       if (remember && !peers.size && (surface.canUndo() || surface.canRedo())) {
-        recent.delete(path);
-        recent.set(path, { text: surface.text(), history: surface.historySnapshot() });
-        if (recent.size > recentLimit) recent.delete(recent.keys().next().value!);
+        histories.save(buffers, path, surface.text(), surface.historySnapshot(), surface.historyBytes());
       }
       releaseUndoRedo();
       unsubscribe();

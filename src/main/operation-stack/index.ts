@@ -24,6 +24,7 @@ import type { TrashSnapshot, WritePath } from '../write-path';
 export interface OperationStackOptions {
   writePath: Pick<WritePath, 'readText' | 'writeText' | 'move' | 'trash' | 'trashForUndo' | 'restoreTrash'>;
   trashUndoMaxBytes?: number;
+  operationMaxBytes?: number;
   history: { readBlob(hash: string): Promise<string | null> };
   access: { resolve(path: WsPath): Promise<string> };
   references?: {
@@ -64,6 +65,7 @@ type Inverse =
   | { kind: 'rewrite'; rewrites: Rewritten[] };
 
 interface Operation {
+  bytes: number;
   summary: OperationSummary;
   inverse: Inverse;
 }
@@ -86,7 +88,9 @@ export function createOperationStack(options: OperationStackOptions) {
     return path;
   };
   const operations: Operation[] = [];
-  const trashBudget = options.trashUndoMaxBytes ?? behavior('trashUndoMaxBytes');
+  let trashBudget = options.trashUndoMaxBytes ?? behavior('trashUndoMaxBytes');
+  let operationBudget = options.operationMaxBytes ?? behavior('operationHistoryMaxBytes');
+  let operationBytes = 0;
   let trashBytes = 0;
   let queue: Promise<unknown> = Promise.resolve();
 
@@ -108,6 +112,21 @@ export function createOperationStack(options: OperationStackOptions) {
     }
   }
 
+  function trim() {
+    // Trash is charged separately, including snapshot metadata from write-path.
+    for (let i = 0; i < operations.length && (trashBytes > trashBudget || operationBytes > operationBudget);) {
+      const op = operations[i]!;
+      const trash = op.inverse.kind === 'trash';
+      if (trash ? trashBytes <= trashBudget : operationBytes <= operationBudget) {
+        i++;
+        continue;
+      }
+      operations.splice(i, 1);
+      if (trash) trashBytes -= op.bytes;
+      else operationBytes -= op.bytes;
+    }
+  }
+
   function push(kind: OperationSummary['kind'], label: string, touched: WsPath[], inverse: Inverse): Extract<OperationResult, { ok: true }> {
     const summary: OperationSummary = {
       id: newId(),
@@ -118,7 +137,11 @@ export function createOperationStack(options: OperationStackOptions) {
       ...(inverse.kind === 'move' ? { from: inverse.from } : {}),
       undone: false,
     };
-    operations.push({ summary, inverse });
+    const bytes = inverse.kind === 'trash' ? inverse.snapshot.size : Buffer.byteLength(JSON.stringify({ summary, inverse }));
+    operations.push({ summary, inverse, bytes });
+    if (inverse.kind === 'trash') trashBytes += bytes;
+    else operationBytes += bytes;
+    trim();
     changed();
     return { ok: true, operation: { ...summary, touched: [...touched] } };
   }
@@ -222,18 +245,19 @@ export function createOperationStack(options: OperationStackOptions) {
 
   return {
     list,
+    setLimits: (maxBytes: number, trashMaxBytes: number) => serial(async () => {
+      operationBudget = maxBytes;
+      trashBudget = trashMaxBytes;
+      const before = operations.length;
+      trim();
+      if (operations.length !== before) changed();
+    }),
 
     trash: (path: WsPath): Promise<OperationResult> =>
       serial(async () => {
         const result = await options.writePath.trashForUndo(path, trashBudget);
         if (!result.ok) return failed(result);
         const { snapshot } = result;
-        trashBytes += snapshot.size;
-        while (trashBytes > trashBudget) {
-          const oldest = operations.findIndex((op) => op.inverse.kind === 'trash');
-          const { inverse } = operations.splice(oldest, 1)[0]!;
-          if (inverse.kind === 'trash') trashBytes -= inverse.snapshot.size;
-        }
         return push('trash', `Delete ${wsBasename(path)}`, [...snapshot.entries.keys()], { kind: 'trash', snapshot });
       }),
 

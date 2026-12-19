@@ -12,7 +12,7 @@ const column: CanvasTextNode = { type: 'text', id: 'new', text: '', width: 380, 
 async function page(path: WsPath, data: object = { nodes: [], edges: [] }) {
   const buffer = { state: 'clean', text: JSON.stringify(data) };
   const edit = vi.fn();
-  const buffers = { open: async () => buffer, get: () => buffer, edit, subscribe: () => () => {} } as unknown as BufferStore;
+  const buffers = { open: async () => buffer, get: () => buffer, edit, subscribe: () => () => {}, lifetime: new AbortController().signal } as unknown as BufferStore;
   const doc = createCanvasDocument({ path, buffers });
   await Promise.resolve();
   expect(doc.snapshot().status).toBe('ready');

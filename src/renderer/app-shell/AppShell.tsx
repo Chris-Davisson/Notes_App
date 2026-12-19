@@ -1,3 +1,5 @@
+import { MiB } from '../../shared/history-limits';
+import { editorHistory } from '../buffer-store/editor-history';
 import { Nearby } from './Nearby';
 import { LiveUpdatesNotice } from './LiveUpdatesNotice';
 import type { SyncDirection } from '../../contracts/sync';
@@ -252,6 +254,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   const engine = useContext(ThemeContext)!;
   const settings = useSyncExternalStore(engine.subscribe, engine.settings);
   const autoSave = settings?.autoSave !== false;
+  const editorBytes = settings?.historyLimits ? settings.historyLimits.editorMiB * MiB : behavior('editorHistoryMaxBytes');
+  useEffect(() => editorHistory(buffers).resize(editorBytes), [buffers, editorBytes]);
   const notebookMode = shellModeOf(settings) === 'notebook';
   const viewModes = settings?.viewModes ?? 'both';
   const toggleShellMode = useCallback(
@@ -1530,7 +1534,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
           </>}
           <Nearby sessionId={workspace.sessionId} file={current?.content.type === 'file' ? current.content.path : null} buffers={buffers}
             hideUnlessOn={!shows(settings, 'showNearby')} />
-          {shows(settings, 'showExternalChanges') && <ExternalChanges buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
+          {shows(settings, 'showExternalChanges') && <ExternalChanges limit={settings?.historyLimits?.reviewPaths} buffers={buffers} onOpen={openFile} onReview={(path) => openContent({ type: 'history', path })} />}
         </div>
       </aside>
       <main className="app-shell__main" onPointerDownCapture={() => setDrawerOpen(false)} onFocusCapture={() => setDrawerOpen(false)}>

@@ -25,7 +25,14 @@ import { request } from './worker-client';
  * - New text from elsewhere (`setText`) is applied as one transaction of the
  *   changed top-level blocks, outside undo history.
  */
+export interface RichHistory {
+  state: EditorState;
+  bytes: number;
+}
+
 export interface SurfaceOptions {
+  previousHistory?: RichHistory;
+  onHistory?(text: string, snapshot: RichHistory): void;
   host: HTMLElement;
   kind: RichDocKind;
   /** Worker session key; unique per surface. */
@@ -122,6 +129,7 @@ export class RichSurface {
   private held: Held | null = null;
   private gated = false;
   private destroyed = false;
+  private historyBytes = 0;
   /** Text that arrived while a sync or save was running; applied after it. */
   private queued: { text: string; eol: LineEnding } | null = null;
 
@@ -177,8 +185,13 @@ export class RichSurface {
     const doc = PmNode.fromJSON(schema, res.doc);
     this.sent = doc;
     const ctx = this.o.ctx;
+    const initial = withCaretRoom(doc);
+    const previous = this.o.previousHistory;
+    const plugins = this.plugins();
+    const restore = previous?.state.doc.eq(initial);
+    if (restore) this.historyBytes = previous!.bytes;
     this.view = new EditorView(this.o.host, {
-      state: EditorState.create({ doc: withCaretRoom(doc), plugins: this.plugins() }),
+      state: restore ? previous!.state.reconfigure({ plugins }) : EditorState.create({ doc: initial, plugins }),
       editable: () => this.gated && !this.o.readOnly,
       nodeViews: this.o.kind === 'md' ? nodeViews(ctx) : {},
       attributes: { class: `rich-doc rich-doc--${this.o.kind}`, spellcheck: 'true', 'data-testid': 'rich-editor' },
@@ -249,6 +262,10 @@ export class RichSurface {
     view.updateState(view.state.apply(tr));
     this.o.onStateChange?.();
     if (!tr.docChanged || tr.getMeta(SYNC)) return;
+    if (this.o.onHistory) {
+      for (const step of tr.steps) this.historyBytes += 2 * JSON.stringify(step.toJSON()).length;
+      this.historyBytes += 2 * Math.max(0, tr.before.content.size - tr.doc.content.size);
+    }
     this.dirty = true;
     this.schedule();
   }
@@ -413,6 +430,11 @@ export class RichSurface {
   async close(): Promise<void> {
     try {
       await this.flush();
+      if (this.view && this.o.onHistory && !this.held && !this.syncing && (this.canUndo() || this.canRedo())) {
+        // Keep only document state and the history plugin, dropping the view's callbacks.
+        const state = this.view.state.reconfigure({ plugins: [history()] });
+        this.o.onHistory(this.text, { state, bytes: this.historyBytes });
+      }
     } finally {
       this.destroy();
     }

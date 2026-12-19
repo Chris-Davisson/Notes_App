@@ -1,3 +1,4 @@
+import { cleanLimits, defaultLimits, limitFields, limitKeys } from '../../shared/history-limits';
 import type { BufferStore } from '../../contracts/buffer-store';
 import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { AUTO_UPDATE_LINKS_KEY, type ReleaseDownload, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
@@ -567,6 +568,7 @@ export function SettingsView({
         </label>
       </section>
 
+      <HistorySettings settings={settings} engine={engine} />
       <OpeningSettings settings={settings} engine={engine} />
       <UpdateSettings />
       <AgentSettings sessionId={sessionId} refresh={onRefreshTree} />
@@ -679,6 +681,50 @@ function UpdateSettings() {
       </div>
       <p className="settings__note" role="status">{message}</p>
     </section>
+  );
+}
+
+function HistorySettings({ settings, engine }: { settings: AppSettings; engine: ThemeEngine }) {
+  const current = settings.historyLimits ?? defaultLimits();
+  const [draft, setDraft] = useState(current);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const changed = limitKeys.some(key => current[key] !== draft[key]);
+  const shrinking = limitKeys.some(key => draft[key] < current[key]);
+  return (
+    <details className="settings__section" data-testid="history-limits">
+      <summary className="settings__heading">History limits (advanced)</summary>
+      <p className="settings__note">Limits apply separately to each workspace. Saved versions use disk space. Editor, operation and Trash histories use estimated memory and clear when you close the workspace.</p>
+      <form onSubmit={async event => {
+        event.preventDefault();
+        if (!changed || saving || !cleanLimits(draft)) return;
+        setSaving(true);
+        try {
+          await engine.set({ historyLimits: draft });
+          setMessage('History limits saved.');
+        } catch {
+          setMessage('Could not apply history limits. Check your settings and try again.');
+        } finally {
+          setSaving(false);
+        }
+      }}>
+        {limitKeys.map(key => (
+          <label key={key} className="settings__row">
+            <span>{limitFields[key].label} ({key === 'reviewPaths' ? 'paths' : 'MiB'})</span>
+            <input type="number" data-testid={'history-' + key} required min={1} max={limitFields[key].max} step={1}
+              disabled={saving} value={Number.isNaN(draft[key]) ? '' : draft[key]}
+              onChange={e => { setMessage(''); setDraft({ ...draft, [key]: e.target.valueAsNumber }); }} />
+          </label>
+        ))}
+        <p className="settings__note">Inactive editors share one cache. The least recently used history goes first. The latest saved version of each file stays even if the total exceeds the limit.</p>
+        {shrinking && <p role="alert" className="settings__note">Lower limits can permanently remove older history as soon as you apply them.</p>}
+        <div className="settings__row">
+          <button className="settings__btn settings__btn--primary" disabled={saving || !changed || !cleanLimits(draft)} type="submit">Apply limits</button>
+          <button className="settings__btn" disabled={saving} type="button" onClick={() => { setDraft(defaultLimits()); setMessage(''); }}>Use defaults</button>
+          <span role="status">{message}</span>
+        </div>
+      </form>
+    </details>
   );
 }
 

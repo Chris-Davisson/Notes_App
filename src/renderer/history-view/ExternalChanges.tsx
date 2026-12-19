@@ -57,11 +57,19 @@ function ChangeRow({ item, buffers, onOpen, onReview, onMark }: Props & { item: 
 }
 
 /** A workspace-local review list. Opening History is the only way to compare or restore a file. */
-export function ExternalChanges({ buffers, onReview, onOpen }: Props) {
+export function ExternalChanges({ buffers, onReview, onOpen, limit = behavior('externalReviewLimit') }: Props & { limit?: number }) {
   const [review, setReview] = useState(emptyReview);
   const [open, setOpen] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const limit = behavior('externalReviewLimit');
+  useEffect(() => setReview(state => {
+    let remaining = limit;
+    const batches = state.batches.flatMap(batch => {
+      const items = batch.items.slice(0, Math.max(0, remaining));
+      remaining -= batch.items.length;
+      return items.length ? [{ ...batch, items }] : [];
+    });
+    return remaining < 0 ? { batches, truncated: true } : state;
+  }), [limit]);
   const groupMs = behavior('externalReviewGroupMs');
   useEffect(() => api.on('watcher:externalChanges', (changes) => {
     const now = Date.now();

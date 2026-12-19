@@ -14,6 +14,16 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe('app settings', () => {
+  it('persists history budgets and rejects invalid limits without changing saved values', async () => {
+    const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
+    const historyLimits = { versionsMiB: 200, operationsMiB: 10, editorMiB: 80, trashMiB: 70, reviewPaths: 60 };
+    await open().set({ historyLimits });
+    for (const editorMiB of [0, -1, 1.5, Infinity, 999999]) {
+      await expect(open().set({ historyLimits: { ...historyLimits, editorMiB } })).rejects.toThrow('Invalid history limits');
+    }
+    expect((await open().get()).historyLimits).toEqual(historyLimits);
+  });
+
   it('keeps only valid per-extension views and explicit playback and drag settings', async () => {
     const open = () => new SettingsStore(join(dir, 'settings.json'), join(dir, 'themes'));
     const prefs = { playAudioOnOpen: true, playVideoOnOpen: true, treeLocked: true };

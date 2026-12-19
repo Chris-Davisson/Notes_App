@@ -39,7 +39,7 @@ Kanban edits preserve the original source around cards, including prose, comment
 - `viewKey` (the tab id) keys saved scroll and selection state across tab switches.
 - `FormatToolbar.tsx`: shared formatting bar mounted by `MarkdownView` and `RichNoteView` over each view's `FormatAdapter`.
 - `active-format.ts`: tracks the currently focused editor's `(handler, container)` so native Electron right-click **Format** actions (`app:formatAction`) apply only when `container.contains(document.activeElement)` (used by `MarkdownView`, `RichNoteView`, `RichTextEditor`, and `NotebookPageView`).
-- `undo-redo.ts`: per-tab undo/redo handle registry powering the pane header `↶`/`↷` buttons (`PaneView`) and `useBufferUndoRedo`.
+- `undo-redo.ts`: per-tab undo/redo handle registry powering the pane header `↶`/`↷` buttons (`PaneView`) and `useBufferUndoRedo`. A studio's text snapshot stack is capped by the editor undo budget rather than a step count, and survives a remount through the shared editor undo cache while the text is unchanged.
 
 ## Tests
 

@@ -11,7 +11,7 @@ import { type IgnoreMatcher, isWriteTemp } from '../../shared/ignore';
 import { decode } from '../../shared/text-codec';
 import { loadRichDocs, richDocFormat } from '../rich-docs/format';
 import { wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
-import { entryLine, isHash, parseLog, parseSnapshot, pathLine, retain, serializeLog, serializeSnapshot } from './log';
+import { entryLine, isHash, parseLog, parseSnapshot, pathLine, serializeLog, serializeSnapshot } from './log';
 
 /**
  * Block: history (main). Local file history (VISION Clarification 6):
@@ -32,8 +32,7 @@ export interface HistoryOptions {
   textSizeLimitBytes: number;
   sessionIdleMs: number;
   sessionIntervalMs: number;
-  fullRetentionDays: number;
-  dailyRetentionDays: number;
+  /** Unique blob bytes; `setMaxBytes` changes it while the workspace is open. */
   maxBytes: number;
   /**
    * The index load waits for this (app-shell's first paint, in the app), so it
@@ -50,6 +49,8 @@ export interface History {
   recordExternal(changes: readonly FileChange[]): Promise<void>;
   /** A buffer read the file: the open local-unsaved session ends (its buffer may have reloaded). */
   noteRead(path: WsPath): void;
+  /** Applies a new size cap at once, evicting oldest entries if the history is over it. */
+  setMaxBytes(bytes: number): Promise<void>;
   list(path: WsPath): Promise<HistoryEntry[]>;
   readBlob(hash: string): Promise<string | null>;
   listDeleted(): Promise<DeletedFile[]>;
@@ -287,30 +288,41 @@ export function createHistory(options: HistoryOptions): History {
     await rename(tmp, logFile(log.name));
   }
 
-  /** Per-file retention, run whenever a log grows. */
-  async function pruneLog(log: Log) {
-    const kept = retain(log.entries, now(), options);
-    if (kept.length === log.entries.length) return false;
-    const dropped = log.entries.filter((e) => !kept.includes(e));
-    log.entries = kept;
-    await rewriteLog(log);
-    await dropRefs(dropped);
-    return true;
+  let maxBytes = options.maxBytes;
+
+  /**
+   * What the size cap never evicts from a file that still exists: its newest
+   * entry, its newest on-disk version, and an unsaved draft that no save or
+   * restore has replaced. A deleted file keeps nothing back: its versions,
+   * the `delete` entry last, go oldest first like everything else.
+   */
+  function protectedEntries(log: Log): Set<HistoryEntry> {
+    const newest = log.entries.at(-1);
+    if (!newest || newest.source === 'delete') return new Set();
+    const keep = new Set([newest]);
+    const disk = log.entries.findLast((e) => e.source !== 'local-unsaved');
+    if (disk) keep.add(disk);
+    const draft = log.entries.findLast((e) => e.source === 'local-unsaved' || e.source === 'app' || e.source === 'restore');
+    if (draft?.source === 'local-unsaved') keep.add(draft);
+    return keep;
   }
 
-  /** Evicts oldest entries until under `maxBytes`; a file's newest entry is never evicted. */
+  /** Evicts the oldest entries across all files until under `maxBytes`, skipping protected ones. Age alone never removes anything. */
   async function enforceCap() {
     // Before the whole index is loaded, the oldest entries are not known yet.
-    if (!indexed || totalBytes <= options.maxBytes) return;
+    if (!indexed || totalBytes <= maxBytes) return;
     const candidates: { log: Log; entry: HistoryEntry }[] = [];
-    for (const log of logs.values()) for (const entry of log.entries.slice(0, -1)) candidates.push({ log, entry });
+    for (const log of logs.values()) {
+      const keep = protectedEntries(log);
+      for (const entry of log.entries) if (!keep.has(entry)) candidates.push({ log, entry });
+    }
     candidates.sort((a, b) => a.entry.time - b.entry.time);
     const touchedLogs = new Set<Log>();
     const dropped: HistoryEntry[] = [];
     let projected = totalBytes;
     const refs = new Map<string, number>();
     for (const { log, entry } of candidates) {
-      if (projected <= options.maxBytes) break;
+      if (projected <= maxBytes) break;
       log.entries = log.entries.filter((e) => e !== entry);
       touchedLogs.add(log);
       dropped.push(entry);
@@ -388,7 +400,6 @@ export function createHistory(options: HistoryOptions): History {
     if (coalesced) sessions.set(k, open ? { entry, startedAt: session!.startedAt, lastAt: t } : { entry, startedAt: t, lastAt: t });
     if (source !== 'app') appSessions.delete(k);
     if (ENDS_UNSAVED.has(source)) unsavedSessions.delete(k);
-    await pruneLog(log);
     await enforceCap();
     changed(path);
     return entry;
@@ -590,17 +601,12 @@ export function createHistory(options: HistoryOptions): History {
         await nextTurn();
       }
       if (closed) return;
-      await serial(retainAll);
       await serial(enforceCap);
       await serial(sweepBlobs);
       await serial(writeSnapshot);
     } finally {
       seeded();
     }
-  }
-
-  async function retainAll() {
-    for (const log of [...logs.values()]) if (await pruneLog(log)) changed(log.path);
   }
 
   /** Deletes blobs and temp files nothing references, left by a crash between writes. */
@@ -649,6 +655,12 @@ export function createHistory(options: HistoryOptions): History {
     noteRead(path) {
       unsavedSessions.delete(key(path));
     },
+
+    setMaxBytes: (bytes) =>
+      serial(async () => {
+        maxBytes = bytes;
+        await enforceCap();
+      }),
 
     list: (path) => serial(async () => [...((await findLog(path))?.entries ?? [])].reverse()),
 

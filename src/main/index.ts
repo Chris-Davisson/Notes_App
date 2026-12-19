@@ -135,7 +135,7 @@ const pathsOf = (changes: FileChange[]): WsPath[] => changes.map((c) => (c.type 
 
 declare const __BUILD_COMMIT__: string;
 
-function registerAppHandlers(): void {
+function registerAppHandlers(): SettingsStore {
   handle('app:checkUpdate', async () => {
     const { publishedBuild, releaseDownloads } = await import('./updates');
     const installed = __BUILD_COMMIT__ || null;
@@ -176,6 +176,7 @@ function registerAppHandlers(): void {
   handle('settings:get', () => settings.get());
   handle('settings:set', async (patch) => {
     const next = await settings.set(patch);
+    if (patch.historyLimits && next.historyLimits) await workspaceHost?.setHistoryLimits(next.historyLimits);
     emit('settings:changed', next);
     return next;
   });
@@ -203,6 +204,7 @@ function registerAppHandlers(): void {
   handle('llm:listModels', (probe) => llmService.listModels(probe));
   handle('llm:runTask', (request) => llmService.runTask(request));
   handle('llm:cancel', (requestId) => llmService.cancel(requestId));
+  return settings;
 }
 
 /**
@@ -245,7 +247,7 @@ function setMenu(): void {
   Menu.setApplicationMenu(template.length ? Menu.buildFromTemplate(template) : null);
 }
 
-async function registerWorkspace(): Promise<void> {
+async function registerWorkspace(settings: SettingsStore): Promise<void> {
   const userData = app.getPath('userData');
   const access = await Access.create({ registryFile: join(userData, 'workspaces.json'), caseInsensitive });
   nearby = registerNearby(access, userData);
@@ -296,6 +298,7 @@ async function registerWorkspace(): Promise<void> {
   const historyRoot = join(userData, 'history');
   const host = createWorkspaceHost(access, caseInsensitive, {
     historyRoot,
+    historyLimits: (await settings.get()).historyLimits,
     syncRoot: join(userData, 'sync'),
     agents: { profile: userData, bridge: join(__dirname, 'notes-mcp.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1') },
     deferBackground: true,
@@ -553,9 +556,9 @@ void app.whenReady().then(async () => {
   );
 
   setMenu();
-  registerAppHandlers();
+  const settings = registerAppHandlers();
   // The native context menu reads AI tasks synchronously: have them before the window can be right-clicked.
-  await Promise.all([registerWorkspace(), llm?.getConfig().catch(() => {})]);
+  await Promise.all([registerWorkspace(settings), llm?.getConfig().catch(() => {})]);
   await openWindow();
 
   app.on('activate', () => {

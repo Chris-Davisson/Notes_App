@@ -1,3 +1,4 @@
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { BufferStore } from '../../contracts/buffer-store';
 import type { WsPath } from '../../contracts/paths';
@@ -95,7 +96,9 @@ export function useUndoRedo(viewKey: string | undefined): UndoRedoSnapshot {
   return useSyncExternalStore(subscribe, getSnap);
 }
 
-const MAX_STUDIO_STEPS = 100;
+interface StudioStack { past: string[]; future: string[]; lastEditAt: number }
+const studioHistory = historySlot<StudioStack>('studio');
+const stackBytes = (stack: string[]) => stack.reduce((n, text) => n + text.length * 2 + 32, 0);
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -123,14 +126,25 @@ export function useBufferUndoRedo(path: WsPath, buffers: BufferStore, viewKey?: 
   }, []);
 
   useEffect(() => {
-    stackRef.current = { past: [], future: [], lastEditAt: -Infinity };
+    const text = buffers.get(path)?.text;
+    const restored = text !== undefined ? studioHistory.take(buffers, path, text) : undefined;
+    stackRef.current = restored ?? { past: [], future: [], lastEditAt: -Infinity };
     notify();
-    return buffers.subscribe(path, (e) => {
-      if (e.type === 'reloaded') {
+    let displayed = text;
+    const stop = buffers.subscribe(path, (event) => {
+      if (event.type === 'reloaded') {
+        displayed = event.newContent;
         stackRef.current = { past: [], future: [], lastEditAt: -Infinity };
         notify();
-      }
+      } else if (event.type === 'changed') displayed = event.buffer.text;
     });
+    return () => {
+      stop();
+      const stack = stackRef.current;
+      if (displayed === undefined || !(stack.past.length || stack.future.length)) return;
+      stack.lastEditAt = -Infinity;
+      studioHistory.save(buffers, path, displayed, stack, stackBytes(stack.past) + stackBytes(stack.future));
+    };
   }, [buffers, path, notify]);
 
   const commitEdit = useCallback(
@@ -141,7 +155,9 @@ export function useBufferUndoRedo(path: WsPath, buffers: BufferStore, viewKey?: 
       const s = stackRef.current;
       if (!coalesce || now - s.lastEditAt >= behavior('autosaveDebounceMs') || s.past.length === 0) {
         s.past.push(b.text);
-        if (s.past.length > MAX_STUDIO_STEPS) s.past.shift();
+        let bytes = stackBytes(s.past);
+        const limit = editorHistory(buffers).limit;
+        while (bytes > limit && s.past.length) bytes -= 32 + 2 * s.past.shift()!.length;
       }
       s.lastEditAt = coalesce ? now : -Infinity;
       s.future = [];

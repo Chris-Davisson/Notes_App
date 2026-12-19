@@ -116,6 +116,9 @@
   color: var(--color-text-muted);
 }
 
+summary.settings__heading { cursor: pointer; }
+
+.settings__row input[type='number'],
 .settings__row input[type='text'],
 .settings__row input[type='password'],
 .settings__row select {

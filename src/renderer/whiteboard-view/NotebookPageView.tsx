@@ -1,3 +1,4 @@
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import {
   memo,
   useCallback,
@@ -294,6 +295,7 @@ export const NotebookPageView = memo(function NotebookPageView({
 
   return (
     <NotebookPaper
+      buffers={buffers}
       key={path}
       tabKey={tabKey}
       viewKey={viewKey ?? tabKey}
@@ -320,6 +322,7 @@ export const NotebookPageView = memo(function NotebookPageView({
 });
 
 interface NotebookPaperProps {
+  buffers: WhiteboardViewProps['buffers'];
   tabKey: string;
   viewKey: string;
   doc: CanvasDocument;
@@ -1483,6 +1486,9 @@ function NotebookPaper(props: NotebookPaperProps) {
                   >
                     {isEditing ? (
                       <PageColumnEditor
+                        buffers={props.buffers}
+                        path={path}
+                        columnId={node.id}
                         value={node.text}
                         width={width}
                         minHeight={Math.max(cfg.minCard.height, activeFloorHeight)}
@@ -1772,9 +1778,10 @@ function NotebookPaper(props: NotebookPaperProps) {
   );
 }
 
-const MAX_COLUMN_UNDO = 200;
+const columnBytes = (stack: TextEditState[]) => stack.reduce((n, edit) => n + 64 + edit.value.length * 2, 0);
 
 function PageColumnEditor({
+  buffers, path, columnId,
   value,
   width,
   minHeight,
@@ -1784,6 +1791,9 @@ function PageColumnEditor({
   onDeleteSection,
   onEscape,
 }: {
+  buffers: WhiteboardViewProps['buffers'];
+  path: WsPath;
+  columnId: string;
   value: string;
   width: number;
   minHeight: number;
@@ -1801,6 +1811,17 @@ function PageColumnEditor({
   const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
   const undoStackRef = useRef<TextEditState[]>([]);
   const redoStackRef = useRef<TextEditState[]>([]);
+  useLayoutEffect(() => {
+    const slot = historySlot<{ undo: TextEditState[]; redo: TextEditState[] }>('column:' + JSON.stringify(columnId));
+    const saved = slot.take(buffers, path, valueRef.current);
+    undoStackRef.current = saved?.undo ?? [];
+    redoStackRef.current = saved?.redo ?? [];
+    return () => {
+      const undo = undoStackRef.current;
+      const redo = redoStackRef.current;
+      if (undo.length || redo.length) slot.save(buffers, path, valueRef.current, { undo, redo }, columnBytes(undo) + columnBytes(redo));
+    };
+  }, [buffers, path, columnId]);
   const lastInputKindRef = useRef<'insert' | 'delete' | 'other' | null>(null);
   const prevSelectionRef = useRef<{ start: number; end: number }>({ start: value.length, end: value.length });
 
@@ -1809,9 +1830,11 @@ function PageColumnEditor({
     const top = stack[stack.length - 1];
     if (top && top.value === snapshot.value && top.start === snapshot.start && top.end === snapshot.end) return;
     stack.push(snapshot);
-    if (stack.length > MAX_COLUMN_UNDO) stack.shift();
+    let bytes = columnBytes(stack);
+    const limit = editorHistory(buffers).limit;
+    while (bytes > limit && stack.length) bytes -= 64 + stack.shift()!.value.length * 2;
     redoStackRef.current = [];
-  }, []);
+  }, [buffers]);
 
   const applyEdit = useCallback(
     (transform: (state: TextEditState) => TextEditState) => {

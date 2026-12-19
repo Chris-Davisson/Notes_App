@@ -21,6 +21,7 @@ Restore and link rewrites pass the content hash from the latest read to the writ
 - `ops:addTask` verifies the target list against a board revision and writes one card with a relative source link. For MCP calls, a main-only callback rechecks the source revision, session grant and editor state inside the queue before writing. Undo restores the previous text or sends an unchanged new board to Trash. Redo recreates a new board exclusively. Later changes block either operation even with `force`.
 - Moves, restores and repairs record modification times. Undo checks for later changes unless forced, restores prior content and reverses any move. A conflict during a write returns `changedSince`.
 - Operations and undos run one at a time. The stack lives for the workspace session in memory; `ops:list` is newest first and `ops:changed` carries the whole list.
+- Two budgets bound the stack, each dropping its oldest entries first: delete snapshots count their snapshot size against `trashUndoMaxBytes`, and every other operation counts its serialized size against `operationHistoryMaxBytes`. The profile's `historyLimits` override both, and `setLimits` trims at once when Settings lower them.
 - The watcher suppresses these writes like any app write, so the renderer refreshes the tree and open buffers itself after an operation or undo.
 
 ## Dependencies

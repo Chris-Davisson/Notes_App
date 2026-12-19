@@ -1,3 +1,4 @@
+import { historySlot } from '../buffer-store/editor-history';
 import { TextSelection } from 'prosemirror-state';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { MdFrontmatter } from '../../contracts/md-bridge';
@@ -11,7 +12,9 @@ import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolb
 import { registerUndoRedo } from '../view-renderers/undo-redo';
 import { richAdapter } from './format';
 import { holdRichCommands } from './palette';
-import { type Held, RichSurface } from './surface';
+import { type Held, type RichHistory, RichSurface } from './surface';
+
+const richHistory = historySlot<RichHistory>('rich');
 import './rich-editor.css';
 
 const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ default: m.CodeView })));
@@ -68,6 +71,8 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     let adapter: FormatAdapter | null = null;
     let releaseFormat: (() => void) | null = null;
     const surface = new RichSurface({
+      previousHistory: preview ? undefined : richHistory.take(buffers, path, buffer.text),
+      onHistory: preview ? undefined : (text, snapshot) => richHistory.save(buffers, path, text, snapshot, snapshot.bytes + text.length * 2),
       host: host.current,
       kind,
       key: `note:${++surfaces}:${path}`,

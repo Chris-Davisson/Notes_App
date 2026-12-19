@@ -1,3 +1,4 @@
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CanvasCommand, CanvasData, CanvasDocument, CanvasDocumentSnapshot, CanvasEdge, CanvasNode } from '../../contracts/canvas';
 import type { WsPath } from '../../contracts/paths';
@@ -20,9 +21,12 @@ type Step =
   | { list: ListName; op: 'remove'; index: number; value: unknown };
 
 interface UndoEntry {
+  bytes: number;
   steps: Step[];
   merge?: string;
 }
+
+const spatialHistory = historySlot<{ undoStack: UndoEntry[]; redoStack: UndoEntry[]; bytes: number }>('canvas');
 
 interface Model {
   root: Record<string, unknown>;
@@ -43,6 +47,7 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
   const listeners = new Set<() => void>();
   let model: Model | null = null;
   let snap: CanvasDocumentSnapshot = { status: 'loading', data: EMPTY, readOnly: false, canUndo: false, canRedo: false, version: 0 };
+  let bytes = 0;
   let undoStack: UndoEntry[] = [];
   let redoStack: UndoEntry[] = [];
   let merging: string | undefined;
@@ -62,8 +67,11 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
   /** Loading never dirties the buffer: the text stays as it is until a command. */
   function load(buffer: FileBuffer) {
     lastText = buffer.text;
-    undoStack = [];
-    redoStack = [];
+    const previous = snap.status === 'loading' ? spatialHistory.take(buffers, path, buffer.text) : undefined;
+    const restored = buffer.state === 'readOnly' ? undefined : previous;
+    undoStack = restored?.undoStack ?? [];
+    redoStack = restored?.redoStack ?? [];
+    bytes = restored?.bytes ?? 0;
     merging = undefined;
     readOnly = buffer.state === 'readOnly';
     if (buffer.readOnlyReason === 'binary') {
@@ -270,10 +278,17 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
       const steps = stepsFor(command, model);
       if (steps.length === 0) return false;
       run(steps);
+      for (const entry of redoStack) bytes -= entry.bytes;
       redoStack = [];
       const top = undoStack[undoStack.length - 1];
-      if (opts.merge !== undefined && top && top.merge === opts.merge && merging === opts.merge) top.steps.push(...steps);
-      else undoStack.push({ steps, ...(opts.merge !== undefined ? { merge: opts.merge } : {}) });
+      const size = JSON.stringify(steps).length * 2;
+      if (opts.merge !== undefined && top && top.merge === opts.merge && merging === opts.merge) {
+        top.steps.push(...steps);
+        top.bytes += size;
+      } else undoStack.push({ steps, bytes: size, ...(opts.merge !== undefined ? { merge: opts.merge } : {}) });
+      bytes += size;
+      const limit = editorHistory(buffers).limit;
+      while (bytes > limit && undoStack.length) bytes -= undoStack.shift()!.bytes;
       merging = opts.merge;
       changed();
       return true;
@@ -302,6 +317,9 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
     dispose() {
       if (disposed) return;
       if (flushQueued) flush();
+      if (model && !readOnly && lastText !== null && (undoStack.length || redoStack.length)) {
+        spatialHistory.save(buffers, path, lastText, { undoStack, redoStack, bytes }, bytes);
+      }
       disposed = true;
       unsubscribe();
       listeners.clear();

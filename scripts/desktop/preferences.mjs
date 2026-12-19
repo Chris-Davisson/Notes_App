@@ -52,6 +52,23 @@ try {
   await grip.dragTo(row('Folder/Inside.md'));
   assert.equal(await readFile(join(workspace, 'Test.md'), 'utf8'), '# Title');
   await by('settings-tab-general').click();
+  const limits = by('history-limits');
+  await limits.locator('summary').click();
+  const editor = by('history-editorMiB');
+  const apply = limits.getByRole('button', { name: 'Apply limits' });
+  await editor.fill('0');
+  assert.ok(await apply.isDisabled());
+  await editor.fill('64');
+  await limits.getByRole('alert').waitFor();
+  await apply.click();
+  await limits.getByText('History limits saved.').waitFor();
+  assert.equal((await page.evaluate(() => window.notesApi.invoke('settings:get'))).historyLimits.editorMiB, 64);
+  await limits.getByRole('button', { name: 'Use defaults' }).click();
+  await apply.click();
+  await limits.getByText('History limits saved.').waitFor();
+  assert.equal((await page.evaluate(() => window.notesApi.invoke('settings:get'))).historyLimits.editorMiB, 128);
+  await limits.locator('summary').click();
+  console.log('OK  History limits validate, apply and reset in Settings');
   await by('default-view').selectOption('article');
   await page.getByLabel('Play audio on open').click();
   await page.waitForFunction(() => document.querySelector('[data-testid="default-view"]').value === 'article' &&

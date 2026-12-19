@@ -1,3 +1,4 @@
+import { cleanLimits } from '../shared/history-limits';
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -92,6 +93,7 @@ export class SettingsStore {
 
   private async savePatch(patch: Partial<AppSettings>): Promise<AppSettings> {
     const current = await this.get();
+    if ('historyLimits' in patch && !cleanLimits(patch.historyLimits)) throw new Error('Invalid history limits');
     const mergedKeymap = patch.keymap !== undefined ? patch.keymap : current.keymap;
     const next = this.clean(
       {
@@ -172,6 +174,7 @@ export class SettingsStore {
     const [narrowest, widest] = getConfig().behavior.sidebarWidthRange;
     const sidebarWidth = typeof v.sidebarWidth === 'number' && Number.isFinite(v.sidebarWidth) ? Math.round(Math.min(Math.max(v.sidebarWidth, narrowest), widest)) : null;
     const parts = cleanParts(v);
+    const historyLimits = cleanLimits(v.historyLimits);
     const autoSave = v.autoSave === false ? false : undefined;
     const shellMode = v.shellMode === 'notebook' ? ('notebook' as const) : undefined;
     const rawKeymap = typeof v.keymap === 'object' && v.keymap !== null ? (v.keymap as Record<string, unknown>) : null;
@@ -185,6 +188,7 @@ export class SettingsStore {
     }
     return {
       theme,
+      ...(historyLimits ? { historyLimits } : {}),
       typography: { uiFont: font(t.uiFont), monoFont: font(t.monoFont), scale },
       sidebarWidth,
       ...(v.headerSize === 'standard' || v.headerSize === 'large' ? { headerSize: v.headerSize } : {}),

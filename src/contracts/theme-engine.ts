@@ -89,7 +89,16 @@ export function shellModeOf(settings: AppSettings | null | undefined): ShellMode
 /** File tree order within each folder: by name, newest modified or created first, or as dragged. */
 export type TreeSort = 'name' | 'modified' | 'created' | 'manual';
 
+export interface HistoryLimits {
+  editorMiB: number;
+  versionsMiB: number;
+  operationsMiB: number;
+  trashMiB: number;
+  reviewPaths: number;
+}
+
 export interface AppSettings {
+  historyLimits?: HistoryLimits;
   /** A preset id from `config/tokens.json` or a custom theme id. */
   theme: string;
   typography: Typography;

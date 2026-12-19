@@ -1,3 +1,5 @@
+import type { HistoryLimits } from '../contracts/theme-engine';
+import { defaultLimits, MiB } from '../shared/history-limits';
 import { BrowserWindow, clipboard, dialog, shell } from 'electron';
 import { cloneSource, createSync, type Clone } from './sync';
 import { importDrop } from './import-drop';
@@ -55,6 +57,7 @@ interface Session {
 }
 
 export interface WorkspaceHost {
+  setHistoryLimits(limits: HistoryLimits): Promise<void>;
   open(folder: string): Promise<WorkspaceInfo>;
   clone(source: Clone, parent: string): Promise<WorkspaceInfo>;
   close(): Promise<void>;
@@ -72,6 +75,7 @@ export interface WorkspaceHost {
 export interface WorkspaceHostOptions {
   /** `history/` in app data; each workspace keeps `history/<workspace-id>/` (VISION Clarification 6). */
   historyRoot: string;
+  historyLimits?: HistoryLimits;
   syncRoot?: string;
   agents?: { profile: string; bridge: string };
   /**
@@ -99,6 +103,7 @@ export interface WorkspaceHostOptions {
 
 export function createWorkspaceHost(access: Access, caseInsensitive: boolean, hostOptions: WorkspaceHostOptions): WorkspaceHost {
   let session: Session | null = null;
+  let limits = hostOptions.historyLimits ?? defaultLimits();
 
   const close = async () => {
     const s = session;
@@ -147,9 +152,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       textSizeLimitBytes,
       sessionIdleMs: behavior('historySessionIdleMs'),
       sessionIntervalMs: behavior('historySessionIntervalMs'),
-      fullRetentionDays: behavior('historyFullRetentionDays'),
-      dailyRetentionDays: behavior('historyDailyRetentionDays'),
-      maxBytes: behavior('historyMaxBytes'),
+      maxBytes: limits.versionsMiB * MiB,
       loadAfter: Promise.all([scanner.listed, background]),
       onChanged: (path) => emit('history:changed', path),
     });
@@ -227,7 +230,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
         hostOptions.onFilesChanged?.(changes, 'self', info?.editorSave);
       },
     });
-    ops = createOperationStack({ writePath, history, access: grant, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
+    ops = createOperationStack({ writePath, history, trashUndoMaxBytes: limits.trashMiB * MiB, operationMaxBytes: limits.operationsMiB * MiB, access: grant, references: refs, caseInsensitive, onChanged: (list) => emit('ops:changed', list) });
     const scan = scanner.start();
     void scanner.listed.then(() => performance.mark('workspace:listed'));
     scan.catch((error: unknown) => console.error('workspace-scanner failed', error));
@@ -531,6 +534,13 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
 
   return {
     open,
+    async setHistoryLimits(next) {
+      limits = next;
+      if (session) await Promise.all([
+        session.history.setMaxBytes(next.versionsMiB * MiB),
+        session.ops.setLimits(next.operationsMiB * MiB, next.trashMiB * MiB),
+      ]);
+    },
     async clone(source, parent) {
       if (!hostOptions.syncRoot) throw new Error('Sync unavailable.');
       const cloned = await source.download(parent, dirname(hostOptions.syncRoot));

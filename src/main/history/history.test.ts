@@ -37,7 +37,7 @@ async function setup(files: Record<string, string | Uint8Array>, overrides: Part
   appData = await mkdtemp(join(tmpdir(), 'notes-history-'));
   const access = await Access.create({ registryFile: join(appData, 'reg.json'), caseInsensitive: false });
   await access.open(ws.root);
-  const clock = { now: new Date(2027, 0, 15, 12).getTime() }; // Local noon: retention days do not depend on the time zone.
+  const clock = { now: new Date(2027, 0, 15, 12).getTime() }; // Local noon, so dates do not depend on the time zone.
   const dir = join(appData, 'history', 'ws-1');
   const make = (more: Partial<HistoryOptions> = {}) => {
     const h = createHistory({
@@ -48,8 +48,6 @@ async function setup(files: Record<string, string | Uint8Array>, overrides: Part
       textSizeLimitBytes: LIMIT,
       sessionIdleMs: IDLE,
       sessionIntervalMs: INTERVAL,
-      fullRetentionDays: 7,
-      dailyRetentionDays: 90,
       maxBytes: 1_000_000,
       now: () => clock.now,
       ...overrides,
@@ -242,24 +240,34 @@ describe('history', () => {
     expect(await again.listDeleted()).toEqual([]);
   });
 
-  it('applies retention when a log grows: all for 7 days, one per day to 90, nothing older, newest always', async () => {
+  it('keeps versions of any age, and on a lower cap evicts oldest first, sparing an on-disk version and its unsaved draft', async () => {
+    const t = await setup({ 'a.md': 'v0', 'b.md': 'gone' });
+    await t.scan(t.history);
+    for (const text of ['v1', 'v2']) {
+      t.tick(IDLE + 1);
+      await t.save('a.md', text);
+    }
+    t.tick(500 * DAY);
+    await t.save('a.md', 'v3');
+    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v3', 'app:v2', 'app:v1', 'initial:v0']);
+    await t.agent(t.history, 'b.md', null);
+    expect((await t.history.listDeleted()).map((d) => d.path)).toEqual(['b.md']);
+    await t.history.recordLocalUnsaved(p('a.md'), 'draft');
+    await t.history.setMaxBytes(1);
+    expect(await t.versions(t.history, 'a.md')).toEqual(['local-unsaved:draft', 'app:v3']);
+    // A deleted file keeps nothing back once the cap needs the room.
+    expect(await t.history.listDeleted()).toEqual([]);
+    expect(await t.blobCount()).toBe(2);
+  });
+
+  it('lets a later save replace an unsaved draft as the version the cap spares', async () => {
     const t = await setup({ 'a.md': 'v0' });
-    await t.scan(t.history); // initial at day 0
+    await t.scan(t.history);
+    await t.history.recordLocalUnsaved(p('a.md'), 'draft');
     t.tick(IDLE + 1);
-    await t.save('a.md', 'day0 late');
-    t.tick(20 * DAY);
-    await t.save('a.md', 'day20 a');
-    t.tick(IDLE + 1);
-    await t.save('a.md', 'day20 b');
-    t.tick(IDLE + 1);
-    await t.save('a.md', 'day20 c');
-    t.tick(10 * DAY);
-    await t.save('a.md', 'day30');
-    // Day 30: day 20 is past the full window, so only its newest version stays; day 0 likewise.
-    expect(await t.versions(t.history, 'a.md')).toEqual(['app:day30', 'app:day20 c', 'app:day0 late']);
-    t.tick(100 * DAY);
-    await t.save('a.md', 'day130');
-    expect(await t.versions(t.history, 'a.md')).toEqual(['app:day130']);
+    await t.save('a.md', 'saved');
+    await t.history.setMaxBytes(1);
+    expect(await t.versions(t.history, 'a.md')).toEqual(['app:saved']);
   });
 
   it('caps total size by evicting oldest entries, never a file newest, and removes unreferenced blobs', async () => {
