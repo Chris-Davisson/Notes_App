@@ -1,4 +1,4 @@
-import { historySlot } from '../buffer-store/editor-history';
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import { ThemeContext } from '../theme-engine/context';
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
@@ -74,8 +74,11 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       mounted.set(buffers, open);
       open.set(path, peers);
     }
+    const openPeer = matchingPeer(buffer.text);
     const surface = new MarkdownSurface({
-      previousHistory: matchingPeer(buffer.text)?.historySnapshot() ?? previous,
+      previousHistory: openPeer?.historySnapshot() ?? previous,
+      previousHistoryBytes: openPeer?.historyEstimate(),
+      historyLimit: () => editorHistory(buffers).limit,
       parent: host.current,
       text: buffer.text,
       eol: buffer.eol,
@@ -156,7 +159,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       else if (event.type === 'changed' && event.buffer.text !== surface.text()) {
         const peer = matchingPeer(event.buffer.text);
         surface.setText(event.buffer.text);
-        if (peer) surface.restorePeerHistory(peer.historySnapshot());
+        if (peer) surface.restorePeerHistory(peer.historySnapshot(), peer.historyEstimate());
       }
     });
     onReady?.();

@@ -20,7 +20,7 @@ buffer-store
 
 ## Behavior
 
-- Text view shares a Monaco model across open panes for the same file. Switching tabs moves an edited model into the workspace's shared editor undo cache (`buffer-store/editor-history.ts`), sized by its text and edits; eviction disposes it. Reopening checks the path, text and line endings. Mismatches start a fresh undo stack. Closing the workspace disposes inactive models and each remaining editor releases its model on unmount. The CodeMirror fallback caches its history the same way.
+- Text view shares a Monaco model across open panes for the same file. Switching tabs moves an edited model into the workspace's shared editor undo cache (`buffer-store/editor-history.ts`), sized by its text and edits; eviction disposes it. Reopening checks the path, text and line endings. Mismatches start a fresh undo stack. Closing the workspace disposes inactive models and each remaining editor releases its model on unmount. The CodeMirror fallback caches its history the same way and, like Markdown, keeps every undo step under the editor undo budget (`view-renderers/undo-budget.ts`). Monaco's own undo stack has no step limit.
 - The [packaged tab checks](../../../scripts/desktop/markdown-tabs.mjs) cover a manual save in Text, switching to Article in another tab, Undo, Redo and a change made in Markdown view.
 
 - Source tabs can fall back to CodeMirror when the primary editor fails to load. Both use the shared buffer and the offline formatter worker.

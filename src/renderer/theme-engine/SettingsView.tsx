@@ -716,7 +716,7 @@ function HistorySettings({ settings, engine }: { settings: AppSettings; engine: 
               onChange={e => { setMessage(''); setDraft({ ...draft, [key]: e.target.valueAsNumber }); }} />
           </label>
         ))}
-        <p className="settings__note">Inactive editors share one cache. The least recently used history goes first. The latest saved version of each file stays even if the total exceeds the limit.</p>
+        <p className="settings__note">Undo has no step limit. Files you switch away from share the editor undo cache, least recently used first, and the same limit caps each open editor's undo. The latest saved version of each file stays even if the total exceeds the limit.</p>
         {shrinking && <p role="alert" className="settings__note">Lower limits can permanently remove older history as soon as you apply them.</p>}
         <div className="settings__row">
           <button className="settings__btn settings__btn--primary" disabled={saving || !changed || !cleanLimits(draft)} type="submit">Apply limits</button>

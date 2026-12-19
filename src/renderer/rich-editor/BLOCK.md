@@ -23,7 +23,7 @@ A native original can mount a read-only ProseMirror preview. Formatting and docu
 - **Links** (`context.ts`, `node-views.ts`, `wiki-input.ts`): Mod+click opens a workspace target in the active pane and `http:`/`https:`/`mailto:` through `window.open`, which main hands to the system (`src/main/external.ts`). Images resolve relative to the note and show through `canvas-file://`. Wikilinks resolve by file name over the workspace's files and show resolved, ambiguous or broken. `[[` opens a fuzzy list of files with their folders, the note's folder first, and writes `[name](./relative/path.md)` through `linkText`; the ranking and link builder live in `link-candidates.ts`, shared with `markdown-view`.
 - **Styles**: `rich-doc.css` defines the document's typography, shared with `whiteboard-view`'s inert note and text cards (`rich-doc--card`); `rich-editor.css` styles the editor chrome.
 - **Formatting bar**: renders `view-renderers`'s `FormatToolbar` over `format.ts`'s adapter (paragraph style, headings, code block, bold, italic, strikethrough, inline code, link, bulleted/numbered/checklist lists, quote, horizontal rule, table). Each action is a ProseMirror command; the bar tracks the selection.
-- **Undo across file switches**: closing a note view with undo or redo available stores its document state and history in the shared editor undo cache. The next view of the same path restores them when the parsed document is unchanged. ProseMirror keeps its default 100 steps while the note is open.
+- **Undo across file switches**: closing a note view with undo or redo available stores its document state and history in the shared editor undo cache. The next view of the same path restores them when the parsed document is unchanged. While the note is open, undo has no step limit (`depth` set out of reach). The surface estimates its size from each local edit; past the editor undo budget, `budgetHistory` swaps in a `history({ depth })` plugin sized by `undoCutDepth` to keep about three quarters of the budget, ProseMirror cuts the oldest steps on the next edit, and the unlimited plugin returns. ProseMirror cuts only more than 20 steps at a time.
 - Performance marks: `rich:open`, `rich:parsed`, `rich:mounted`, and `rich:loaded`.
 
 ## Dependencies
@@ -35,5 +35,7 @@ md-bridge (worker; schema spec in the renderer), buffer-store, conflict-bar (nor
 None (`markdown-view` owns `keystrokeToPaint` and `enterCardRich`).
 
 ## Tests
+
+`undo-budget.test.ts`: unlimited depth keeps every step, a swapped-in shallower plugin keeps the history and cuts the oldest steps on the next edit, and `undoCutDepth` plans no cut ProseMirror would skip.
 
 `rich-editor.test.ts` (schema parity with `md-bridge`, worker JSON round trips, block-range patching, whole-file hold, sync transactions, `[[` candidates, link targets and wikilink resolution, table commands) and `format.test.ts` (formatting toolbar adapter and commands).

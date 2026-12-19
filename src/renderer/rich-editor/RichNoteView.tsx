@@ -1,4 +1,4 @@
-import { historySlot } from '../buffer-store/editor-history';
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import { TextSelection } from 'prosemirror-state';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { MdFrontmatter } from '../../contracts/md-bridge';
@@ -72,6 +72,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     let releaseFormat: (() => void) | null = null;
     const surface = new RichSurface({
       previousHistory: preview ? undefined : richHistory.take(buffers, path, buffer.text),
+      historyLimit: () => editorHistory(buffers).limit,
       onHistory: preview ? undefined : (text, snapshot) => richHistory.save(buffers, path, text, snapshot, snapshot.bytes + text.length * 2),
       host: host.current,
       kind,

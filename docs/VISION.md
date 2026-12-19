@@ -61,7 +61,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `conflictQuietMs` | 30 s | No external write for this long restores the full bar |
 | `historySessionIdleMs` | 2 min | A gap this long ends an editing session |
 | `historySessionIntervalMs` | 5 min | At most one version per interval inside a session |
-| `editorHistoryMaxBytes` | 128 MiB | Estimated memory per workspace for the undo history of editors you switched away from, least recently used dropped first. Also caps each board, Page column and studio undo stack. |
+| `editorHistoryMaxBytes` | 128 MiB | Estimated memory per workspace for the undo history of editors you switched away from, least recently used dropped first. Also caps the undo of each open editor, board, Page column and studio; none has a step limit. |
 | `operationHistoryMaxBytes` | 64 MiB | Estimated memory per workspace session for Recent Operations other than deletions, oldest dropped first |
 | `trashUndoMaxBytes` | 128 MiB | Workspace session budget for file tree delete snapshots, oldest evicted first |
 | `historyMaxBytes` | 1 GiB | Unique History blob budget per workspace. Versions of any age stay until it is reached, then the oldest go first. |
@@ -147,7 +147,7 @@ The [reference index](../src/main/reference-index/BLOCK.md) records Markdown lin
 
 ### Clarification 8. Undo
 
-Every editor keeps undo and redo for edited files you switch away from, in one memory budget per workspace (`editorHistoryMaxBytes`). The least recently used history goes first. Each view keeps its own history. The path and text must match. Text also checks line endings. While a file is open, Markdown and Rich keep about 100 undo steps, the default of their editors. Selecting a Markdown note in the tree or tab strip targets that note for Undo and Redo. Split panes using the same editor for the same Markdown file share its history. Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
+Every editor keeps undo and redo for edited files you switch away from, in one memory budget per workspace (`editorHistoryMaxBytes`). The least recently used history goes first. Each view keeps its own history. The path and text must match. Text also checks line endings. No editor limits undo by step count. While a file is open, its undo grows until it nears the same budget, then its oldest steps go until a quarter of the budget is free. Rich trims at the next edit and only more than 20 steps at a time. Selecting a Markdown note in the tree or tab strip targets that note for Undo and Redo. Split panes using the same editor for the same Markdown file share its history. Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
 
 ## 4. Source directories
 

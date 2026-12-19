@@ -1,4 +1,5 @@
-import { historySlot } from '../buffer-store/editor-history';
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
+import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, unlimitedHistory } from '../view-renderers/undo-budget';
 import { ThemeContext } from '../theme-engine/context';
 import { vimPreference } from '../view-renderers/vim';
 import { useContext, useEffect, useRef } from 'react';
@@ -7,8 +8,8 @@ import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { tags } from '@lezer/highlight';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
-import { EditorState, Transaction } from '@codemirror/state';
+import { defaultKeymap, historyField, historyKeymap, indentWithTab, undo, redo, undoDepth, redoDepth } from '@codemirror/commands';
+import { Compartment, EditorState, Transaction } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers } from '@codemirror/view';
 import type { CodeViewProps } from '../../contracts/views';
 import { onReveal } from '../view-renderers/reveal';
@@ -46,7 +47,9 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
     const listeners = new Set<() => void>();
     let previewSource: string | null = null;
     const vim = vimPreference(engine);
-    const previous = histories.take(buffers, path, buffer.text);
+    const previous = readOnly ? undefined : histories.take(buffers, path, buffer.text);
+    const undoSlot = new Compartment();
+    const undoBudget = new CodeMirrorUndoBudget(undoSlot, () => editorHistory(buffers).limit);
     const view: EditorView = new EditorView({
       parent: host.current,
       doc: buffer.text,
@@ -54,11 +57,12 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
         vim.extension,
         EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
         EditorState.lineSeparator.of(buffer.eol === 'crlf' ? '\r\n' : '\n'),
-        history(), ...(previous && !readOnly ? [historyField.init(() => previous)] : []), lineNumbers(), EditorView.lineWrapping, language(path), syntaxHighlighting(highlight),
+        unlimitedHistory(), undoSlot.of(previous ? historyField.init(() => previous) : []), lineNumbers(), EditorView.lineWrapping, language(path), syntaxHighlighting(highlight),
         keymap.of([...historyKeymap, ...defaultKeymap, indentWithTab, {
           key: 'Shift-Alt-f', run: () => { formatter.run(false); return true; },
         }]),
         EditorView.updateListener.of((update) => {
+          undoBudget.track(update);
           if (!update.docChanged) return;
           formatter.cancel();
           if (!update.transactions.some((tr) => tr.isUserEvent('external'))) {
@@ -70,6 +74,7 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
       ],
     });
     const stopVim = vim.watch(view);
+    if (previous) undoBudget.reset(codeMirrorHistoryBytes(view.state));
     const formatter = sourceFormatter(path, () => view.state.sliceDoc(), (text, preview) => {
       if (readOnly) return;
       previewSource = preview ? buffer.text : null;
@@ -97,8 +102,9 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
     onReady?.();
     return () => {
       if (!readOnly && previewSource === null && (undoDepth(view.state) || redoDepth(view.state))) {
-        histories.save(buffers, path, view.state.sliceDoc(), view.state.field(historyField), JSON.stringify(view.state.toJSON({ history: historyField }).history).length * 2);
+        histories.save(buffers, path, view.state.sliceDoc(), view.state.field(historyField), codeMirrorHistoryBytes(view.state));
       }
+      undoBudget.stop();
       formatter.cancel();
       unsubscribe();
       stopUndo();

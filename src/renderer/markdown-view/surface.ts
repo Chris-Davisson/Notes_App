@@ -6,9 +6,11 @@ import { cycleInterval, svgFrames } from '../view-renderers/svg-frames';
 import { imageDrag } from './image-drag';
 import { tablePreference } from './table-tidy';
 import { vimPreference } from '../view-renderers/vim';
+import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, unlimitedHistory } from '../view-renderers/undo-budget';
+import { behavior } from '../../shared/config';
 import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { defaultKeymap, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
 import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
@@ -37,6 +39,10 @@ export interface MarkdownSurfaceOptions {
   eol: LineEnding;
   kind: 'md' | 'txt';
   previousHistory?: unknown;
+  /** Size of `previousHistory` when the caller knows it (a peer pane's estimate); measured otherwise. */
+  previousHistoryBytes?: number;
+  /** The editor undo budget in bytes; defaults to `editorHistoryMaxBytes`. */
+  historyLimit?: () => number;
   engine?: ThemeEngine | null;
   writing?: ThemeEngine | null;
   readOnly: boolean;
@@ -64,6 +70,7 @@ export class MarkdownSurface {
   readonly view: EditorView;
   destroyed = false;
   private readonly sharedHistory = new Compartment();
+  private readonly undoBudget: CodeMirrorUndoBudget;
   private readonly pendingDrops = new Set<{ pos: number }>();
   private readonly stopVim: (() => void) | undefined;
   private readonly stopTables: (() => void) | undefined;
@@ -71,6 +78,7 @@ export class MarkdownSurface {
 
   constructor(private readonly opts: MarkdownSurfaceOptions) {
     const { ctx } = opts;
+    this.undoBudget = new CodeMirrorUndoBudget(this.sharedHistory, opts.historyLimit ?? (() => behavior('editorHistoryMaxBytes')));
     const resolveImagePath = (src: string) => {
       const direct = linkTarget(ctx, src);
       if (direct.type === 'file' && ctx.files.stat(direct.path)?.kind === 'file') return direct.path;
@@ -113,7 +121,7 @@ export class MarkdownSurface {
     const extensions: Extension[] = [
       vim.extension,
       tables.extension,
-      history(),
+      unlimitedHistory(),
       this.sharedHistory.of(opts.previousHistory ? restoreHistory(opts.previousHistory) : []),
       drawSelection(),
       EditorView.lineWrapping,
@@ -122,6 +130,7 @@ export class MarkdownSurface {
       EditorState.readOnly.of(opts.readOnly),
       EditorView.editable.of(!opts.readOnly),
       EditorView.updateListener.of((u) => {
+        this.undoBudget.track(u);
         if (u.docChanged) {
           for (const drop of this.pendingDrops) drop.pos = u.changes.mapPos(drop.pos, 1);
         }
@@ -189,7 +198,10 @@ export class MarkdownSurface {
     const fm = opts.kind === 'md' ? frontmatterEnd(state.doc) : -1;
     const start = fm >= 0 ? Math.min(state.doc.length, fm + 1) : 0;
     this.view = new EditorView({ parent: opts.parent, state: start ? state.update({ selection: EditorSelection.cursor(start) }).state : state });
-    if (opts.previousHistory) this.view.dispatch({ annotations: isolateHistory.of('before') });
+    if (opts.previousHistory) {
+      this.view.dispatch({ annotations: isolateHistory.of('before') });
+      this.undoBudget.reset(opts.previousHistoryBytes ?? codeMirrorHistoryBytes(this.view.state));
+    }
     this.stopVim = vim.watch(this.view);
     this.stopTables = tables.watch(this.view);
     // A file that appears or goes changes how links show.
@@ -245,12 +257,19 @@ export class MarkdownSurface {
   }
 
   /** Adopt the matching pane's stack after applying its text, without moving this pane's selection. */
-  restorePeerHistory(snapshot: unknown) {
+  restorePeerHistory(snapshot: unknown, bytes: number) {
     this.view.dispatch({ effects: this.sharedHistory.reconfigure(restoreHistory(snapshot)), annotations: isolateHistory.of('before') });
+    this.undoBudget.reset(bytes);
   }
 
+  /** The exact size of the undo history, measured now. */
   historyBytes(): number {
-    return JSON.stringify(this.view.state.toJSON({ history: historyField }).history).length * 2;
+    return codeMirrorHistoryBytes(this.view.state);
+  }
+
+  /** The running estimate of the undo history's size, cheap to read on every edit. */
+  historyEstimate(): number {
+    return this.undoBudget.bytes;
   }
 
   historySnapshot(): unknown {
@@ -281,6 +300,7 @@ export class MarkdownSurface {
 
   destroy() {
     this.destroyed = true;
+    this.undoBudget.stop();
     this.stopVim?.();
     this.stopTables?.();
     this.unsubscribeFiles();
