@@ -37,6 +37,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | :--- | :--- | :--- |
 | `autosaveDebounceMs` | 500 ms | Delay after the most recent edit. Each edit restarts the timer. |
 | `tokenCountDebounceMs` | 250 ms | Quiet time before counting tokens for the current document or selection |
+| `tokenWorkerIdleMs` | 1000 ms | Time to keep the tokenizer after the last visible token counter closes |
 | `richSaveDebounceMs` | 250 ms | Quiet time after a rich-editor edit before the worker serializes it into the buffer. The Auto-Save timer starts after serialization. |
 | `syncTimeoutMs` | 30 s | Timeout for a local network sync request. |
 | `llmTimeoutMs` | 2 min | Timeout for a user-triggered local/OpenAI-compatible LLM API request in main. |
@@ -59,9 +60,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `conflictFatigueCount` / `conflictFatigueWindowMs` | 3 / 60 s | Conflicts on one file within the window collapse the bar to the header indicator |
 | `externalReviewLimit` / `externalReviewGroupMs` | 250 paths / 2 s | Changes keeps the latest external edits per workspace session and groups nearby events. Settings → General → History limits can change the path limit. |
 | `conflictQuietMs` | 30 s | No external write for this long restores the full bar |
-| `historySessionIdleMs` | 2 min | A gap this long ends an editing session |
-| `historySessionIntervalMs` | 5 min | At most one version per interval inside a session |
-| `editorHistoryMaxBytes` | 128 MiB | Estimated memory per workspace for the undo history of editors you switched away from, least recently used dropped first. Also caps the undo of each open editor, board, Page column and studio; none has a step limit. |
+| `editorHistoryMaxBytes` | 128 MiB | Shared estimate for open undo and redo stacks and inactive editor snapshots per workspace |
 | `operationHistoryMaxBytes` | 64 MiB | Estimated memory per workspace session for Recent Operations other than deletions, oldest dropped first |
 | `trashUndoMaxBytes` | 128 MiB | Workspace session budget for file tree delete snapshots, oldest evicted first |
 | `historyMaxBytes` | 1 GiB | Unique History blob budget per workspace. Versions of any age stay until it is reached, then the oldest go first. |
@@ -86,7 +85,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `svgFrameMs` | 500 ms | Default interval between numbered SVG frames in articles and Preview |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+\` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+T new tab, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+\` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |
 | `terminalShell` | empty | Shell override. The default is PowerShell on Windows and the login shell elsewhere |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |
@@ -99,7 +98,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `inspectExpandedLimitBytes` | 256 MiB | Combined decompression allowance for one PDF or archive request |
 | `inspectTimeoutMs` | 15 s | Time until an inspection reports a timeout and requests termination. The worker keeps its slot until it exits. |
 | `inspectMemoryLimitMb` | 512 MB | Heap limit for the worker that reads one PDF, archive or SQLite file |
-| `inspectMaxConcurrent` | 2 | Maximum concurrent inspection workers. Additional requests wait in arrival order. |
+| `inspectMaxConcurrent` | 2 | Maximum concurrent inspection workers. Additional requests wait in arrival order. A worker still running `inspectTimeoutMs` after it was told to stop counts as stuck and frees its place; while this many are stuck, new reads are refused instead of waiting. |
 | `sqliteMaxRows` | 500 | Default row limit returned per SQLite table or read-only query preview |
 | `sqliteCountLimit` | 100000 | Rows counted per SQLite table before the count shows as that number with a plus |
 | `canvasSnapPx` | 8 px | Screen-pixel snap threshold for smart alignment guides on boards |
@@ -139,7 +138,7 @@ Auto-Save waits for a pause in editing. Manual Save holds edits until a save or 
 
 ### Clarification 6. Workspace identity and History
 
-The profile registry maps folder paths to workspace IDs. The app backs up a damaged registry and retains valid records. **Reattach History** assigns a previous ID to a moved workspace. [History](../src/main/history/BLOCK.md) stores content-addressed blobs and per-file JSONL logs. The initial scan seeds the baseline. App and unsaved-draft versions can coalesce within a session. External versions are recorded separately. Versions of any age stay until the workspace's History reaches its size limit, then the oldest go first. A file's newest version, its newest version on disk and an unsaved draft that no later save replaced always stay. A deleted file's versions go oldest first like any other. Settings → General → History limits overrides the History, editor undo, Recent Operations, Trash and External changes limits for the profile. Lowering a limit drops the excess at once.
+The profile registry maps folder paths to workspace IDs. The app backs up a damaged registry and retains valid records. **Reattach History** assigns a previous ID to a moved workspace. [History](../src/main/history/BLOCK.md) stores content-addressed blobs and per-file JSONL logs. The initial scan seeds the baseline. Distinct saves, recovery drafts and external changes are recorded separately. Repeated content shares a blob. Versions of any age stay until the workspace's History reaches its size limit, then the oldest go first. A file's newest version, its newest version on disk and an unsaved draft that no later save replaced always stay. A deleted file's versions go oldest first like any other. Settings → General → History limits overrides the History, editor undo, Recent Operations, Trash and External changes limits for the profile. Lowering a limit drops the excess at once.
 
 ### Clarification 7. References and moves
 
@@ -147,7 +146,7 @@ The [reference index](../src/main/reference-index/BLOCK.md) records Markdown lin
 
 ### Clarification 8. Undo
 
-Every editor keeps undo and redo for edited files you switch away from, in one memory budget per workspace (`editorHistoryMaxBytes`). The least recently used history goes first. Each view keeps its own history. The path and text must match. Text also checks line endings. No editor limits undo by step count. While a file is open, its undo grows until it nears the same budget, then its oldest steps go until a quarter of the budget is free. Rich trims at the next edit and only more than 20 steps at a time. Selecting a Markdown note in the tree or tab strip targets that note for Undo and Redo. Split panes using the same editor for the same Markdown file share its history. Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
+Open editor stacks and inactive snapshots share one estimated memory budget per workspace (`editorHistoryMaxBytes`). Inactive snapshots are evicted in storage order, then mounted stacks in order of last update. No editor limits undo by step count. CodeMirror measures its serialized stack under pressure and trims oldest undo and furthest redo. Monaco resets the whole affected stack. Rich uses a depth cut on large stacks and resets history when a cut cannot meet the budget. Switching back requires matching path and text. Text view also checks line endings. Selecting an editable file in the tree or tab strip targets that file for Undo and Redo. Split panes using the same editor for the same Markdown file share its history. Editors maintain local text undo. Page and Canvas documents maintain spatial undo that clears on external reload. Recent Operations lists workspace actions such as moves, restores, link repairs and linked task creation. History shows recorded versions from both the app and external changes.
 
 ## 4. Source directories
 
@@ -164,7 +163,7 @@ Each block links to its local `BLOCK.md`. The process column identifies the sour
 | `watcher` | main | Recursive subscriptions, change filtering, retries and live update status | [Details](../src/main/watcher/BLOCK.md) |
 | `write-path` | main | Workspace file operations, version checks, History hooks and worker-based file inspection | [Details](../src/main/write-path/BLOCK.md) |
 | `rich-docs` | main | Word (`.docx`) and RTF documents read and written as Markdown by `write-path` for Rich/Markdown editing | [Details](../src/main/rich-docs/BLOCK.md) |
-| `history` | main | Content-addressed versions, JSONL logs, baseline seeding, coalescing, size limit | [Details](../src/main/history/BLOCK.md) |
+| `history` | main | Content-addressed versions, JSONL logs, baseline seeding, duplicate detection, size limit | [Details](../src/main/history/BLOCK.md) |
 | `operation-stack` | main | Workspace undo and redo with revision checks | [Details](../src/main/operation-stack/BLOCK.md) |
 | `buffer-store` | renderer | Open buffers, dirty state, Auto-Save, manual saves, reverts, reloads and conflicts | [Details](../src/renderer/buffer-store/BLOCK.md) |
 | `file-tree` | renderer | Virtualized tree state, expansion memory, sort order and manual order, pins, multi-selection, keyboard shortcuts; CRUD via `write-path` / `operation-stack` | [Details](../src/renderer/file-tree/BLOCK.md) |

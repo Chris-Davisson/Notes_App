@@ -21,9 +21,6 @@ const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ defau
 
 /** Files whose text failed the semantic gate, so reopening them goes straight to Raw while the text is the same. */
 const fallbacks = new Map<string, { text: string; detail: string }>();
-/** Per tab: cursor and scroll, restored when the tab is shown again. */
-const places = new Map<string, { anchor: number; head: number; scrollTop: number }>();
-
 let surfaces = 0;
 
 export interface RichNoteViewProps {
@@ -72,7 +69,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     let releaseFormat: (() => void) | null = null;
     const surface = new RichSurface({
       previousHistory: preview ? undefined : richHistory.take(buffers, path, buffer.text),
-      historyLimit: () => editorHistory(buffers).limit,
+      history: editorHistory(buffers),
       onHistory: preview ? undefined : (text, snapshot) => richHistory.save(buffers, path, text, snapshot, snapshot.bytes + text.length * 2),
       host: host.current,
       kind,
@@ -101,7 +98,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
         formatListeners.forEach((fn) => fn());
       },
       onPainted: () => {
-        const place = viewKey ? places.get(viewKey) : undefined;
+        const place = viewKey ? editorHistory(buffers).richPlaces.get(viewKey) : undefined;
         const view = surface.editorView();
         if (place && view) {
           const max = view.state.doc.content.size;
@@ -155,7 +152,7 @@ export function RichNoteView({ path, services, viewKey, autoFocus, onReady }: Ri
     });
     return () => {
       const view = surface.editorView();
-      if (viewKey && view) places.set(viewKey, { anchor: view.state.selection.anchor, head: view.state.selection.head, scrollTop: scroller.current?.scrollTop ?? 0 });
+      if (viewKey && view) editorHistory(buffers).richPlaces.set(viewKey, { anchor: view.state.selection.anchor, head: view.state.selection.head, scrollTop: scroller.current?.scrollTop ?? 0 });
       releaseFormat?.();
       releaseUndoRedo();
       unsubscribe();

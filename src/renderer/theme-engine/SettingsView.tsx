@@ -6,6 +6,7 @@ import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
 import { type AppSettings, type CustomTheme, type InterfacePart, type InterfacePreset, shows, type ViewModes } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
+import { effectiveKeymap } from '../../shared/keymap';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
 import { api } from '../ipc';
 import { configurableExtensions, viewRuleFor } from '../../shared/file-kind/views';
@@ -203,6 +204,8 @@ export function SettingsView({
 
   const allCommands = registry?.listAll?.() ?? registry?.list() ?? [];
   const keyOverrides = settings.keymap ?? {};
+  /** What each command is bound to now: a default whose keys an override took shows as unbound. */
+  const keymapInForce = effectiveKeymap(defaultKeymap, keyOverrides, mac);
 
   return (
     <div className="settings" data-testid="settings-view">
@@ -586,7 +589,7 @@ export function SettingsView({
           </div>
           <div className="settings__keymap">
             {allCommands.map((cmd) => {
-              const rawBinding = keyOverrides[cmd.id] ?? defaultKeymap[cmd.id] ?? '';
+              const rawBinding = keymapInForce[cmd.id] ?? '';
               const isRecording = recordingCmd === cmd.id;
               return (
                 <div key={cmd.id} className="settings__keymap-row">
@@ -716,7 +719,7 @@ function HistorySettings({ settings, engine }: { settings: AppSettings; engine: 
               onChange={e => { setMessage(''); setDraft({ ...draft, [key]: e.target.valueAsNumber }); }} />
           </label>
         ))}
-        <p className="settings__note">Undo has no step limit. Files you switch away from share the editor undo cache, least recently used first, and the same limit caps each open editor's undo. The latest saved version of each file stays even if the total exceeds the limit.</p>
+        <p className="settings__note">Undo has no step limit. Open and inactive editors share one undo budget. Inactive histories go first. An open editor may lose its entire undo stack when the limit is exceeded. The latest saved version of each file stays even if the total exceeds the limit.</p>
         {shrinking && <p role="alert" className="settings__note">Lower limits can permanently remove older history as soon as you apply them.</p>}
         <div className="settings__row">
           <button className="settings__btn settings__btn--primary" disabled={saving || !changed || !cleanLimits(draft)} type="submit">Apply limits</button>

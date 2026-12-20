@@ -81,7 +81,12 @@ export function WorkspaceActions({ notebook, modes = 'both', terminal = true, re
   );
 }
 
-export function StartPane({ tree, notebook, registry, destination, onOpen }: Actions & { tree: FileTreeHandle; onOpen(path: WsPath): void }) {
+/**
+ * `onFocus`: keyboard focus reached this start pane. Its buttons run commands
+ * against the active pane, and a blank tab can show it in any pane, so the
+ * pane it sits in becomes active first (a click does that on pointer-down).
+ */
+export function StartPane({ tree, notebook, registry, destination, onOpen, onFocus }: Actions & { tree: FileTreeHandle; onOpen(path: WsPath): void; onFocus?(): void }) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const recent = useMemo(() => {
     void rows;
@@ -90,7 +95,7 @@ export function StartPane({ tree, notebook, registry, destination, onOpen }: Act
   }, [tree, rows]);
   const actions: Kind[] = notebook ? ['newPage', 'newNote'] : ['newNote', 'newPage'];
   return (
-    <div className="start-pane" data-testid="start-pane">
+    <div className="start-pane" data-testid="start-pane" onFocusCapture={onFocus}>
       <section>
         <h1><Icon name="folder" />{destination}</h1>
         <div className="start-pane__actions">

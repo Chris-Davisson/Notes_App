@@ -3,6 +3,7 @@ import type { CanvasCommand, CanvasDocument, CanvasNode } from '../../contracts/
 import type { EventMap, InvokeArgs, InvokeChannel, InvokeResult } from '../../contracts/ipc';
 import type { WsPath } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
+import { editorHistory } from '../buffer-store/editor-history';
 import { createBufferStore } from '../buffer-store';
 import { createCanvasDocument } from '.';
 
@@ -88,6 +89,20 @@ describe('canvas-document', () => {
     await vi.waitFor(() => expect(last.snapshot().canRedo).toBe(true));
     expect(last.redo()).toBe(true);
     expect(last.snapshot().data.nodes[0]).toMatchObject({ text: 'changed' });
+  });
+
+  it('applies a smaller shared budget to both stacks without changing the board', async () => {
+    const { doc, buffers } = await open(HAND);
+    docs.push(doc);
+    doc.apply({ type: 'editText', id: 'a', text: 'first' });
+    doc.apply({ type: 'editText', id: 'a', text: 'second' });
+    expect(doc.undo()).toBe(true);
+    expect(doc.snapshot()).toMatchObject({ canUndo: true, canRedo: true });
+    editorHistory(buffers).resize(1);
+    expect(doc.snapshot()).toMatchObject({ canUndo: false, canRedo: false });
+    expect(doc.snapshot().data.nodes[0]).toMatchObject({ text: 'first' });
+    await settle();
+    expect(buffers.get(PATH)?.text).toContain('first');
   });
 
   it('loads without dirtying the buffer, and writes nothing until a command', async () => {

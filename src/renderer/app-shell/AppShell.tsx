@@ -24,6 +24,7 @@ import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
 import type { WhiteboardFiles } from '../../contracts/views';
 import type { Command, CommandRegistry } from '../../contracts/command-palette';
 import { behavior, getConfig } from '../../shared/config';
+import { effectiveKeymap } from '../../shared/keymap';
 import { EMPTY_KANBAN } from '../../shared/kanban-format';
 import { taskBundle } from '../../shared/kanban-format/task-bundle';
 import { isSafeFileName, wsBasename, wsDirname, wsDuplicateName, wsIsWithin, wsJoin, wsPathKey } from '../../shared/workspace-path';
@@ -51,7 +52,7 @@ import { llmSource } from '../view-renderers/llm-source';
 import { requestReveal, requestTitleFocus } from '../view-renderers/reveal';
 import { canMakeTask, taskSource, type TaskSource } from '../view-renderers/task-source';
 import { allowedViewsFor, needsBuffer, viewRuleFor } from '../view-renderers/rules';
-import { dispatchFocusedEdit, getUndoRedo } from '../view-renderers/undo-redo';
+import { dispatchFocusedEdit, getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
 import { preloadView } from '../view-renderers/ViewRenderer';
 import { pendingPageEdits } from '../whiteboard-view/page-draft';
 import { CardEditor, TextCardEditor } from './CardEditor';
@@ -269,8 +270,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   }, [buffers, autoSave]);
 
   useEffect(() => {
-    registry.setKeymap?.({ ...behavior('keymap'), ...(settings?.keymap ?? {}) });
-  }, [registry, settings?.keymap]);
+    registry.setKeymap?.(effectiveKeymap(behavior('keymap'), settings?.keymap ?? {}, info.platform === 'darwin'));
+  }, [registry, settings?.keymap, info.platform]);
   /** The width while the sidebar's edge is dragged; settings get it when it is let go. */
   const [dragWidth, setDragWidth] = useState<number | null>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -332,7 +333,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         },
         // Closing clean tabs is driven by the tree. Reading a missing file as
         // an external edit would leave a spurious conflict blocking Undo.
-        afterTrash: paths => paths.filter(p => buffers.hasUnsaved(p)).forEach(p => void buffers.refresh(p)),
+        afterTrash: paths => paths.forEach(path => {
+          editorHistory(buffers).invalidate(path, info.caseInsensitivePaths, true);
+          if (buffers.hasUnsaved(path)) void buffers.refresh(path);
+        }),
         // Undo keeps a copy only of ordinary files and folders up to a size limit; past it, ask.
         confirmTrashWithoutUndo: async (path, reason) =>
           window.confirm(`${reason} Move “${wsBasename(path)}” to the system Trash anyway? Recent Operations won't be able to undo it, but you can still restore it from the system Trash.`),
@@ -356,6 +360,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         },
         // Tabs follow the moved file; rewritten files the watcher never reports are refreshed (the moved file comes first).
         afterMove: (from, to, rewritten) => {
+          editorHistory(buffers).invalidate(from, info.caseInsensitivePaths, true);
+          editorHistory(buffers).invalidate(to, info.caseInsensitivePaths);
           commitLayout((l) => (l ? applyLayout(l, { type: 'retarget', from, to }, newId) : l));
           readingPlaces(workspace.id).followMove(from, to, info.caseInsensitivePaths);
           rewritten.forEach((path) => void buffers.refresh(path));
@@ -464,9 +470,14 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   useEffect(() => {
     if (!layout) return;
     const ids = new Set<string>();
-    for (const pane of panesOf(layout.root)) for (const tab of pane.tabs) if (tab.content.type === 'terminal') ids.add(tab.content.id);
+    const tabs = new Set<string>();
+    for (const pane of panesOf(layout.root)) for (const tab of pane.tabs) {
+      if (tab.content.type === 'terminal') ids.add(tab.content.id);
+      tabs.add(tab.id);
+    }
     terminals.retain(ids);
-  }, [layout, terminals]);
+    editorHistory(buffers).retainTabs(tabs);
+  }, [layout, terminals, buffers]);
 
   // Every conflict counts toward fatigue; buffer-store has already recorded the unsaved text.
   useEffect(() => {
@@ -976,10 +987,11 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         await tree.followMove(op.from, op.touched[0]);
       } else await tree.refresh();
       for (const path of op.touched) {
+        if (op.kind === 'trash') editorHistory(buffers).invalidate(path, info.caseInsensitivePaths, true);
         if (op.kind !== 'trash' || buffers.hasUnsaved(path)) await buffers.refresh(path);
       }
     },
-    [tree, buffers],
+    [tree, buffers, info],
   );
 
   const allowOperation = useCallback((op: OperationSummary) => {
@@ -1016,17 +1028,16 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
     };
   }, [actions]);
   // A tree preview keeps arrow-key focus in the tree. Route edits to the
-  // displayed note until another tree interaction takes ownership.
-  const noteTab = current?.content.type === 'file' &&
-    (current.content.view === 'markdown' || (current.content.view === 'code' && fileKindOf(current.content.path) === 'note')) ? current : undefined;
-  const previewTab = treeFocused && noteTab && activePath === previewPath ? noteTab.id : undefined;
+  // displayed editable file until another tree interaction takes ownership.
+  const currentUndo = useUndoRedo(current?.content.type === 'file' ? current.id : undefined);
+  const editableTab = current?.content.type === 'file' && currentUndo.available ? current.id : undefined;
+  const previewTab = treeFocused && editableTab && activePath === previewPath ? editableTab : undefined;
   const treeHistory = treeFocused && !previewTab && !notebookMode && !collapsed && !layout?.zen ? queuedTreeActions : undefined;
 
   // Switching tabs leaves keyboard focus on the tab strip. Each editor
-  // handles shortcuts itself when focus is inside the note.
-  const markdownTab = noteTab?.id;
+  // handles shortcuts itself when focus is inside the view.
   useEffect(() => {
-    if (!treeHistory && !markdownTab) return;
+    if (!treeHistory && !editableTab) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || document.body.inert || e.altKey || !(e.metaKey || e.ctrlKey)) return;
       const lower = e.key.toLowerCase();
@@ -1037,7 +1048,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
         if (target instanceof HTMLElement && target.isContentEditable) return;
       }
-      const controller = treeHistory ?? (target instanceof Element && target.closest('.pane.is-active .pane__tab.is-active') ? getUndoRedo(markdownTab) : undefined);
+      const controller = treeHistory ?? (target instanceof Element && target.closest('.pane.is-active .pane__tab.is-active') ? getUndoRedo(editableTab) : undefined);
       if (!controller) return;
       if (lower === 'z' && !e.shiftKey) {
         e.preventDefault();
@@ -1051,7 +1062,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [treeHistory, markdownTab]);
+  }, [treeHistory, editableTab]);
 
   // Route macOS native Edit -> Undo / Redo to the tree, editor, card editor, or native input.
   useEffect(() => {
@@ -1209,6 +1220,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       },
       { id: 'splitRight', title: 'Split Right', run: () => split('right') },
       { id: 'splitDown', title: 'Split Down', run: () => split('bottom') },
+      { id: 'newTab', title: 'New Tab', run: () => openContent({ type: 'newTab', id: newId() }) },
       {
         id: 'closeTab',
         title: 'Close Tab',
@@ -1388,7 +1400,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         onRepair={(source, raw, target) => void repair(source, raw, target)}
         onEditDocument={editDocument}
         onMakeTask={makeTask}
-        empty={<StartPane registry={registry} notebook={notebookMode} tree={tree} destination={destination} onOpen={openFile} />}
+        empty={<StartPane registry={registry} notebook={notebookMode} tree={tree} destination={destination} onOpen={(path) => openContent(fileTab(path), pane.id)} onFocus={() => void dispatch({ type: 'focus', pane: pane.id })} />}
         draftReview={draftReview}
         workspaceId={workspace.id}
         sessionId={workspace.sessionId}
@@ -1400,7 +1412,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
         notebookMode={notebookMode}
       />
     ),
-    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, treeHistory, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openFile, draftReview, workspace.id, workspace.sessionId, terminals, registry, tree, autoSave, engine, notebookMode],
+    [workspace.label, layout?.zen, services, buffers, fatigue, focusTab, treeHistory, bufferReady, dispatch, painted, restore, repair, editDocument, makeTask, destination, openContent, fileTab, draftReview, workspace.id, workspace.sessionId, terminals, registry, tree, autoSave, engine, notebookMode],
   );
 
   return (
@@ -1704,6 +1716,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
               tabMarker={tabMarker}
               renderPane={renderPane}
               onDropPath={onDropPath}
+              onNewTab={(paneId) => openContent({ type: 'newTab', id: newId() }, paneId)}
+              newTabTooltip={registry.bindingOf('newTab') ? `New tab (${registry.bindingOf('newTab')})` : 'New tab'}
             />
           ))}
       </main>

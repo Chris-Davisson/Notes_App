@@ -16,7 +16,9 @@ export type TabContent =
   /** Workspace search (Phase 6 decision 6); one per pane, like Settings. */
   | { type: 'search' }
   /** A terminal (Phase 7): `id` names its shell in terminal-host; a copy (a split) gets a new one. */
-  | { type: 'terminal'; id: string };
+  | { type: 'terminal'; id: string }
+  /** A blank start tab opened from the tab bar's + button; shows the start pane. */
+  | { type: 'newTab'; id: string };
 
 export interface Tab {
   id: string;
@@ -53,7 +55,10 @@ export interface Layout {
 export type SplitEdge = 'left' | 'right' | 'top' | 'bottom';
 
 export type LayoutCommand =
-  /** Focuses a tab with this content in the pane (default: the active pane), else adds one after the active tab. */
+  /**
+   * Focuses a tab with this content in the pane (default: the active pane). Otherwise a `newTab` is added at the
+   * end of the strip, other content takes the place of an active `newTab`, and anything else goes after the active tab.
+   */
   | { type: 'open'; content: TabContent; pane?: string }
   | { type: 'activate'; pane: string; tab: string }
   /** Puts `with` where `tab` was in the pane and activates it if `tab` was active (a tree click, Phase 3 decision 1). */

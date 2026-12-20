@@ -1,8 +1,10 @@
 import { history, historyField, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { Compartment, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
 import type { EditorView, ViewUpdate } from '@codemirror/view';
+import { EditorHistory } from '../buffer-store/editor-history';
+import type { WsPath } from '../../contracts/paths';
 import { describe, expect, it } from 'vitest';
-import { addedUndoBytes, CodeMirrorUndoBudget, codeMirrorHistoryBytes, trimmedHistory, unlimitedHistory } from './undo-budget';
+import { addedUndoBytes, CodeMirrorUndoBudget, codeMirrorHistoryBytes, emptyHistory, trimmedHistory, unlimitedHistory } from './undo-budget';
 
 /** Appends `${i},` for each i, every append its own undo step. */
 function steps(state: EditorState, from: number, to: number): EditorState {
@@ -37,6 +39,15 @@ function fakeView(state: EditorState, budget: () => CodeMirrorUndoBudget) {
     },
   };
   return view as unknown as EditorView;
+}
+
+function monitored(slot: Compartment, state: EditorState, limit: number) {
+  const cache = new EditorHistory();
+  cache.resize(limit);
+  const active = cache.track('note.md' as WsPath, bytes => budget.enforce(view, bytes));
+  const budget = new CodeMirrorUndoBudget(slot, active.update);
+  const view = fakeView(state, () => budget);
+  return { view, budget, stop: active.release };
 }
 
 describe('CodeMirror undo budget', () => {
@@ -84,8 +95,7 @@ describe('CodeMirror undo budget', () => {
   it('measures after the update and trims to three quarters of the budget once near it', async () => {
     const { slot, state } = withSlot();
     const limit = 4000;
-    const budget = new CodeMirrorUndoBudget(slot, () => limit);
-    const view = fakeView(state, () => budget);
+    const { view, budget } = monitored(slot, state, limit);
     for (let i = 0; i < 200; i++) {
       view.dispatch({ changes: { from: view.state.doc.length, insert: `${i},` }, annotations: isolateHistory.of('full') });
     }
@@ -97,18 +107,33 @@ describe('CodeMirror undo budget', () => {
 
   it('leaves a history well under the budget alone, and skips a trim after stop', async () => {
     const roomy = withSlot();
-    const big = new CodeMirrorUndoBudget(roomy.slot, () => 1_000_000);
-    const view = fakeView(roomy.state, () => big);
+    const { view } = monitored(roomy.slot, roomy.state, 1_000_000);
     for (let i = 0; i < 200; i++) view.dispatch({ changes: { from: view.state.doc.length, insert: `${i},` }, annotations: isolateHistory.of('full') });
     await Promise.resolve();
     expect(undoDepth(view.state)).toBe(200);
 
     const tight = withSlot();
-    const stopped = new CodeMirrorUndoBudget(tight.slot, () => 100);
-    const closing = fakeView(tight.state, () => stopped);
+    const { view: closing, stop } = monitored(tight.slot, tight.state, 100);
     for (let i = 0; i < 50; i++) closing.dispatch({ changes: { from: closing.state.doc.length, insert: `${i},` }, annotations: isolateHistory.of('full') });
-    stopped.stop();
+    stop();
     await Promise.resolve();
     expect(undoDepth(closing.state)).toBe(50);
+  });
+
+  it('clears undo and redo stacks on external reload without altering the document', () => {
+    const start = withSlot();
+    const { slot } = start;
+    let { state } = start;
+    state = run(steps(state, 0, 5), undo, 2);
+    expect(undoDepth(state)).toBe(3);
+    expect(redoDepth(state)).toBe(2);
+    state = state.update({
+      changes: { from: 0, to: state.doc.length, insert: 'reloaded' },
+      effects: slot.reconfigure(historyField.init(() => emptyHistory())),
+      annotations: Transaction.addToHistory.of(false),
+    }).state;
+    expect(state.doc.toString()).toBe('reloaded');
+    expect(undoDepth(state)).toBe(0);
+    expect(redoDepth(state)).toBe(0);
   });
 });

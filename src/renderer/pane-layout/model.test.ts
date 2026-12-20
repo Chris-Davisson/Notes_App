@@ -166,4 +166,29 @@ describe('pane-layout model', () => {
     expect(findPane(l, l.activePane)!.active).toBe('new');
     expect(run(l, newId, { type: 'replace', pane: pane.id, tab: 'gone', with: { id: 'x', content: file('e.md') } })).toBe(l);
   });
+
+  it('appends newTab tabs at the end, replaces an active newTab when opening content, splits cleanly, and restores', () => {
+    const newId = ids();
+    let l = run(emptyLayout(newId), newId, { type: 'open', content: file('a.md') }, { type: 'open', content: file('b.md') });
+    const pane = findPane(l, l.activePane)!;
+    // Activate the first tab, then open a newTab: it appends at the end beside +.
+    l = run(l, newId, { type: 'activate', pane: pane.id, tab: pane.tabs[0]!.id }, { type: 'open', content: { type: 'newTab', id: 'nt1' } });
+    expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'b.md', 'newTab']);
+    // Opening a second newTab appends another distinct tab.
+    l = run(l, newId, { type: 'open', content: { type: 'newTab', id: 'nt2' } });
+    expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'b.md', 'newTab', 'newTab']);
+    // Opening a file while on a newTab replaces it in place.
+    l = run(l, newId, { type: 'open', content: file('c.md') });
+    expect(titles(findPane(l, l.activePane))).toEqual(['a.md', 'b.md', 'newTab', 'c.md']);
+    // Splitting a newTab gives the new pane its own newTab id.
+    const ntTab = findPane(l, l.activePane)!.tabs[2]!;
+    l = run(l, newId, { type: 'activate', pane: pane.id, tab: ntTab.id }, { type: 'split', pane: pane.id, edge: 'right' });
+    const copy = findPane(l, l.activePane)!.tabs[0]!.content;
+    expect(copy.type).toBe('newTab');
+    expect(copy.type === 'newTab' && copy.id !== 'nt1').toBe(true);
+    // Session restore keeps valid newTab entries and drops malformed ones.
+    const restored = restoreLayout(JSON.parse(JSON.stringify(l)))!;
+    expect(restored).toEqual(l);
+    expect(restoreLayout({ root: { type: 'pane', id: 'p', tabs: [{ id: 'x', content: { type: 'newTab' } }], active: 'x' }, activePane: 'p' })!.root).toMatchObject({ tabs: [] });
+  });
 });

@@ -6,11 +6,30 @@ import './writing-status.css';
 
 let worker: Worker | undefined;
 let sequence = 0;
+let consumers = 0;
+let idle: number | undefined;
+
+// Keep the tokenizer warm across tab switches, then release its tables.
+function counting(enabled: boolean) {
+  consumers += enabled ? 1 : -1;
+  window.clearTimeout(idle);
+  if (!consumers && worker) idle = window.setTimeout(() => {
+    worker?.terminate();
+    worker = undefined;
+    pending.clear();
+  }, behavior('tokenWorkerIdleMs'));
+}
+
 const pending = new Map<number, (count: number) => void>();
 
 function counter() {
   if (!worker) {
     worker = new TokenWorker();
+    worker.onerror = () => {
+      worker?.terminate();
+      worker = undefined;
+      pending.clear();
+    };
     worker.onmessage = ({ data }: MessageEvent<{ id: number; count: number }>) => {
       pending.get(data.id)?.(data.count);
       pending.delete(data.id);
@@ -40,7 +59,7 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
     return { words: shows(s, 'showWordCount'), tokens: shows(s, 'showTokenCount'), cursor: shows(s, 'showCursorPosition') };
   };
   let shown = flags();
-  let enabled = shown.tokens;
+  if (shown.tokens) counting(true);
   const apply = () => {
     size.hidden = !shown.words && !shown.tokens;
     cursor.hidden = !shown.cursor;
@@ -53,7 +72,7 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
   };
   const recount = () => {
     cancel();
-    if (!enabled) return;
+    if (!shown.tokens) return;
     timer = window.setTimeout(() => {
       id = ++sequence;
       pending.set(id, (n) => { tokens.textContent = (shown.words ? ' · ' : '') + number.format(n) + (n === 1 ? ' token' : ' tokens'); });
@@ -67,10 +86,10 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
   const stop = engine?.subscribe(() => {
     const next = flags();
     if (next.words === shown.words && next.tokens === shown.tokens && next.cursor === shown.cursor) return;
+    if (next.tokens !== shown.tokens) counting(next.tokens);
     shown = next;
     apply();
     showWords();
-    enabled = shown.tokens;
     recount();
   });
   apply();
@@ -85,6 +104,10 @@ export function writingStatus(dom: HTMLElement, engine: ThemeEngine | null, read
       if (changed || wasSelected || selection !== null) recount();
       wasSelected = selection !== null;
     },
-    destroy() { stop?.(); cancel(); },
+    destroy() {
+      stop?.();
+      cancel();
+      if (shown.tokens) counting(false);
+    },
   };
 }

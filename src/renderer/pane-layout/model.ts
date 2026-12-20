@@ -32,11 +32,15 @@ export function sameContent(a: TabContent, b: TabContent): boolean {
   if (a.type === 'file' && b.type === 'file') return a.path === b.path && a.view === b.view;
   if (a.type === 'history' && b.type === 'history') return a.path === b.path;
   if (a.type === 'terminal' && b.type === 'terminal') return a.id === b.id;
+  if (a.type === 'newTab' && b.type === 'newTab') return a.id === b.id;
   return true;
 }
 
-/** A copy of a tab's content for a split: a terminal gets a shell of its own (Phase 7 decision 2). */
-const copyContent = (c: TabContent, newId: NewId): TabContent => (c.type === 'terminal' ? { type: 'terminal', id: newId() } : c);
+/** A copy of a tab's content for a split: a terminal gets a shell of its own (Phase 7 decision 2), and a new tab gets a fresh id. */
+const copyContent = (c: TabContent, newId: NewId): TabContent =>
+  c.type === 'terminal' ? { type: 'terminal', id: newId() }
+  : c.type === 'newTab' ? { type: 'newTab', id: newId() }
+  : c;
 
 const pathOf = (c: TabContent): WsPath | null => (c.type === 'file' || c.type === 'history' ? c.path : null);
 const within = (path: WsPath, root: WsPath) => path === root || path.startsWith(`${root}/`);
@@ -142,7 +146,17 @@ export function applyLayout(layout: Layout, command: LayoutCommand, newId: NewId
     case 'open': {
       const target = findPane(layout, command.pane ?? layout.activePane) ?? panesOf(layout.root)[0]!;
       const existing = target.tabs.find((t) => sameContent(t.content, command.content));
-      const next = existing ? { ...target, active: existing.id } : withTab(target, { id: newId(), content: command.content });
+      if (existing) {
+        return { ...layout, root: replaceNode(layout.root, target.id, () => ({ ...target, active: existing.id })), activePane: target.id };
+      }
+      const fresh: Tab = { id: newId(), content: command.content };
+      const current = activeTab(target);
+      const next =
+        command.content.type === 'newTab'
+          ? withTab(target, fresh, target.tabs.length)
+          : current?.content.type === 'newTab'
+            ? { ...target, tabs: target.tabs.map((t) => (t.id === current.id ? fresh : t)), active: fresh.id }
+            : withTab(target, fresh);
       return { ...layout, root: replaceNode(layout.root, target.id, () => next), activePane: target.id };
     }
     case 'activate': {
@@ -276,6 +290,8 @@ function validContent(v: unknown): TabContent | null {
       return { type: v.type };
     case 'terminal':
       return typeof v.id === 'string' && v.id ? { type: 'terminal', id: v.id } : null;
+    case 'newTab':
+      return typeof v.id === 'string' && v.id ? { type: 'newTab', id: v.id } : null;
     default:
       return null;
   }

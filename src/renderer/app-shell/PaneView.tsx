@@ -367,7 +367,7 @@ export function PaneView(props: PaneViewProps) {
           ) : undefined}
           onFailure={onReady}
         >
-          {!tab && props.empty}
+          {(!tab || content?.type === 'newTab') && props.empty}
           {/* Pages open their own document. Mount immediately so a title rename always has an input target. */}
           {tab && content?.type === 'file' && (content.view === 'page' || !needsBuffer(content.path, content.view) || props.bufferReady(tab)) && (
             <ViewRenderer
@@ -450,6 +450,8 @@ export function titleOf(content: Tab['content']): string {
       return 'Search';
     case 'terminal':
       return 'Terminal';
+    case 'newTab':
+      return 'New tab';
   }
 }
 

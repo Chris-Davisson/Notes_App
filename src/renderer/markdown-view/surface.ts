@@ -6,8 +6,7 @@ import { cycleInterval, svgFrames } from '../view-renderers/svg-frames';
 import { imageDrag } from './image-drag';
 import { tablePreference } from './table-tidy';
 import { vimPreference } from '../view-renderers/vim';
-import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, unlimitedHistory } from '../view-renderers/undo-budget';
-import { behavior } from '../../shared/config';
+import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, emptyHistory, unlimitedHistory } from '../view-renderers/undo-budget';
 import type { ThemeEngine } from '../theme-engine';
 import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
@@ -41,8 +40,7 @@ export interface MarkdownSurfaceOptions {
   previousHistory?: unknown;
   /** Size of `previousHistory` when the caller knows it (a peer pane's estimate); measured otherwise. */
   previousHistoryBytes?: number;
-  /** The editor undo budget in bytes; defaults to `editorHistoryMaxBytes`. */
-  historyLimit?: () => number;
+  reportHistory(bytes: number): void;
   engine?: ThemeEngine | null;
   writing?: ThemeEngine | null;
   readOnly: boolean;
@@ -78,7 +76,7 @@ export class MarkdownSurface {
 
   constructor(private readonly opts: MarkdownSurfaceOptions) {
     const { ctx } = opts;
-    this.undoBudget = new CodeMirrorUndoBudget(this.sharedHistory, opts.historyLimit ?? (() => behavior('editorHistoryMaxBytes')));
+    this.undoBudget = new CodeMirrorUndoBudget(this.sharedHistory, opts.reportHistory);
     const resolveImagePath = (src: string) => {
       const direct = linkTarget(ctx, src);
       if (direct.type === 'file' && ctx.files.stat(direct.path)?.kind === 'file') return direct.path;
@@ -201,6 +199,7 @@ export class MarkdownSurface {
     if (opts.previousHistory) {
       this.view.dispatch({ annotations: isolateHistory.of('before') });
       this.undoBudget.reset(opts.previousHistoryBytes ?? codeMirrorHistoryBytes(this.view.state));
+      opts.previousHistory = undefined;
     }
     this.stopVim = vim.watch(this.view);
     this.stopTables = tables.watch(this.view);
@@ -222,14 +221,17 @@ export class MarkdownSurface {
   }
 
   /** Applies outside text (a reload, another view's edit) as one change, outside undo history. */
-  setText(text: string): void {
+  setText(text: string, clearHistory = false): void {
     const { state } = this.view;
     const change = textDiff(state.doc.toString(), text.replace(/\r\n?/g, '\n'));
-    if (!change) return;
+    const effects = clearHistory ? this.sharedHistory.reconfigure(historyField.init(() => emptyHistory())) : undefined;
+    if (!change && !effects) return;
     this.view.dispatch({
-      changes: { from: change.from, to: change.to, insert: change.insert.split('\n').join(state.lineBreak) },
+      ...(change ? { changes: { from: change.from, to: change.to, insert: change.insert.split('\n').join(state.lineBreak) } } : {}),
+      ...(effects ? { effects } : {}),
       annotations: [External, Transaction.addToHistory.of(false)],
     });
+    if (clearHistory) this.undoBudget.reset(0);
   }
 
   /** Puts the caret at the start of a 1-based line and scrolls it to the middle. */
@@ -260,6 +262,10 @@ export class MarkdownSurface {
   restorePeerHistory(snapshot: unknown, bytes: number) {
     this.view.dispatch({ effects: this.sharedHistory.reconfigure(restoreHistory(snapshot)), annotations: isolateHistory.of('before') });
     this.undoBudget.reset(bytes);
+  }
+
+  trimHistory(limit: number) {
+    return this.undoBudget.enforce(this.view, limit);
   }
 
   /** The exact size of the undo history, measured now. */
@@ -300,7 +306,6 @@ export class MarkdownSurface {
 
   destroy() {
     this.destroyed = true;
-    this.undoBudget.stop();
     this.stopVim?.();
     this.stopTables?.();
     this.unsubscribeFiles();

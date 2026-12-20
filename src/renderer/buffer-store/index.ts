@@ -2,6 +2,7 @@ import type { BufferEvent, BufferStore, ConflictChoice, EditOrigin, FileBuffer, 
 import type { NotesApi } from '../../contracts/ipc';
 import type { FileStat, TextFileContent, WsPath } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
+import { editorHistory } from './editor-history';
 import { wsPathKey } from '../../shared/workspace-path';
 
 /** Block: buffer-store (renderer). One FileBuffer per open path (VISION Clarifications 1, 3, 4). */
@@ -221,6 +222,9 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
   const onExternal = (changes: FileChange[]) => {
     for (const change of changes) {
       const path = change.type === 'delete' ? change.path : change.stat.path;
+      if (change.type === 'delete' || change.stat.kind === 'file') {
+        editorHistory(store).invalidate(path, options.caseInsensitive, change.type === 'delete');
+      }
       const prefix = `${key(path)}/`;
       for (const [k, e] of entries) {
         if (k === key(path) || (change.type === 'delete' && k.startsWith(prefix))) void enqueue(e, () => external(e, change));
@@ -440,7 +444,10 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
       let set = listeners.get(k);
       if (!set) listeners.set(k, (set = new Set()));
       set.add(listener);
-      return () => set.delete(listener);
+      return () => {
+        set.delete(listener);
+        if (!set.size && listeners.get(k) === set) listeners.delete(k);
+      };
     },
 
     connect() {
@@ -459,6 +466,7 @@ export function createBufferStore(options: BufferStoreOptions): BufferStoreHandl
     },
 
     async refresh(path) {
+      editorHistory(store).invalidate(path, options.caseInsensitive);
       const e = entries.get(key(path));
       if (e) await enqueue(e, () => external(e));
     },

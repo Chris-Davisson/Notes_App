@@ -65,3 +65,32 @@ export function createKeymapMatcher(keymap: Readonly<Record<string, string>>, ma
   });
   return (e) => bindings.some((b) => matches(b, e, mac));
 }
+
+/** A binding as the keys it needs on this platform, so `Mod+T` and `Ctrl+T` compare equal off a Mac. */
+function chordOf(text: string, mac: boolean): string | null {
+  const b = parseBinding(text);
+  if (!b) return null;
+  return [b.ctrl || (b.mod && !mac), b.mod && mac, b.alt, b.shift, b.code ?? (b.key ?? '').toLowerCase()].join('|');
+}
+
+/**
+ * The keymap in force: the defaults with the user's overrides. A default whose
+ * keys the user gave to a different command is left out, so a default added in
+ * a later version never takes over a shortcut the user chose (dispatch takes
+ * the first match in order).
+ */
+export function effectiveKeymap(
+  defaults: Readonly<Record<string, string>>,
+  overrides: Readonly<Record<string, string>>,
+  mac: boolean,
+): Record<string, string> {
+  const claimed = new Set(Object.values(overrides).map((text) => chordOf(text, mac)).filter((chord) => chord !== null));
+  const kept: Record<string, string> = {};
+  for (const [id, text] of Object.entries(defaults)) {
+    if (Object.hasOwn(overrides, id)) continue;
+    const chord = chordOf(text, mac);
+    if (chord !== null && claimed.has(chord)) continue;
+    kept[id] = text;
+  }
+  return { ...kept, ...overrides };
+}

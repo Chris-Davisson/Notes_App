@@ -62,6 +62,14 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
     listeners.forEach((l) => l());
   };
 
+  const budget = editorHistory(buffers).track(path, limit => {
+    for (const stack of [undoStack, redoStack]) {
+      while (bytes > limit && stack.length) bytes -= stack.shift()!.bytes;
+    }
+    publish({});
+    return bytes;
+  });
+
   const dataOf = (m: Model): CanvasData => ({ nodes: m.nodes.filter(isNode), edges: m.edges.filter(isEdge) });
 
   /** Loading never dirties the buffer: the text stays as it is until a command. */
@@ -72,6 +80,7 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
     undoStack = restored?.undoStack ?? [];
     redoStack = restored?.redoStack ?? [];
     bytes = restored?.bytes ?? 0;
+    budget.update(bytes);
     merging = undefined;
     readOnly = buffer.state === 'readOnly';
     if (buffer.readOnlyReason === 'binary') {
@@ -287,8 +296,7 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
         top.bytes += size;
       } else undoStack.push({ steps, bytes: size, ...(opts.merge !== undefined ? { merge: opts.merge } : {}) });
       bytes += size;
-      const limit = editorHistory(buffers).limit;
-      while (bytes > limit && undoStack.length) bytes -= undoStack.shift()!.bytes;
+      budget.update(bytes);
       merging = opts.merge;
       changed();
       return true;
@@ -317,7 +325,7 @@ export function createCanvasDocument(options: CanvasDocumentOptions): CanvasDocu
     dispose() {
       if (disposed) return;
       if (flushQueued) flush();
-      if (model && !readOnly && lastText !== null && (undoStack.length || redoStack.length)) {
+      if (budget.release() && model && !readOnly && lastText !== null && (undoStack.length || redoStack.length)) {
         spatialHistory.save(buffers, path, lastText, { undoStack, redoStack, bytes }, bytes);
       }
       disposed = true;

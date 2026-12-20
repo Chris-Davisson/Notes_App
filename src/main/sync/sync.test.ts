@@ -256,6 +256,24 @@ it('keeps a destination-only child against a folder deletion and can send it on 
   expect(await note('B/Assets/new.md')).toBe('new');
 });
 
+it('treats a readable profile missing the fields its mode needs as damaged', async () => {
+  const seen: DamagedFile[] = [];
+  const off = onDamaged((entry) => seen.push(entry));
+  try {
+    const profileFile = ws.abs('profile/sync/A.json');
+    await mkdir(ws.abs('profile/sync'), { recursive: true });
+    await writeFile(profileFile, JSON.stringify({ connection: { mode: 'pair' } }));
+    const status = await open('A').restore();
+    expect(status.mode).toBe('off');
+    expect(status.error).toBeUndefined();
+    const backups = (await readdir(ws.abs('profile/sync'))).filter((name) => name.startsWith('A.json.corrupt-'));
+    expect(backups).toHaveLength(1);
+    expect(seen.filter((e) => e.file === profileFile)).toHaveLength(1);
+  } finally {
+    off();
+  }
+});
+
 it('moves a corrupt sync profile aside, reports it, and leaves sync off on restore', async () => {
   const seen: DamagedFile[] = [];
   const off = onDamaged((entry) => seen.push(entry));

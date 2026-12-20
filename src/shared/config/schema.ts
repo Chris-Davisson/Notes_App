@@ -11,6 +11,7 @@ export const behaviorSchema = z
   .object({
     autosaveDebounceMs: ms,
     tokenCountDebounceMs: ms,
+    tokenWorkerIdleMs: ms,
     richSaveDebounceMs: ms,
     closeFlushTimeoutMs: ms,
     windowStateDebounceMs: ms,
@@ -36,8 +37,6 @@ export const behaviorSchema = z
     externalReviewLimit: count,
     externalReviewGroupMs: ms,
     conflictQuietMs: ms,
-    historySessionIdleMs: ms,
-    historySessionIntervalMs: ms,
     editorHistoryMaxBytes: count,
     operationHistoryMaxBytes: count,
     historyMaxBytes: count,

@@ -18,7 +18,7 @@ Loads and saves JSON Canvas nodes and edges for `.canvas` and `.page` files thro
 - `merge` collapses consecutive commands with the same key (typing in a card) into one undo step until `seal()`. New commands clear redo.
 - Loading never dirties the buffer. Commands serialize with the file's original indentation, line endings, and trailing newline, emitted as one user edit per microtask. Autosave, `mtime` checks, conflicts, and History stay in `buffer-store`.
 - A `reloaded` buffer or an external edit from another view reloads the board and clears undo/redo stacks.
-- Each undo entry carries an estimated size. The undo stack drops its oldest entries past the workspace's editor undo budget. `dispose` hands non-empty stacks to the shared editor undo cache, and the next document for the same path takes them back if the text has not changed.
+- Each undo entry carries an estimated size. The workspace budget can trim oldest undo and then furthest redo entries while the board is open, including when the limit is lowered. `dispose` hands non-empty stacks to the shared editor undo cache, and the next document for the same path takes them back if the text has not changed.
 
 ## Dependencies
 

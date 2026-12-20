@@ -47,6 +47,35 @@ export async function checkMarkdownTabs(page) {
   assert.ok(await redo.isEnabled(), 'Text view redo should survive another switch');
   await page.keyboard.press('Meta+Shift+z');
   await lines.nth(1).filter({ hasText: 'test' }).waitFor();
+  // Oversized undo in a mounted model. Shrinking the limit must keep the
+  // current unsaved text and allow the next edit to start a new stack.
+  await page.keyboard.press('Meta+a');
+  // Monaco processes keyboard input one character at a time. Use the paste
+  // event for one edit without touching the machine's clipboard.
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'large edit\n' + 'abcde '.repeat(90000));
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await page.keyboard.press('Meta+ArrowUp');
+  await lines.first().filter({ hasText: 'large edit' }).waitFor();
+  assert.ok(await undo.isEnabled());
+  const setBudget = editorMiB => page.evaluate(editorMiB => window.notesApi.invoke('settings:set', {
+    historyLimits: { editorMiB, versionsMiB: 1024, operationsMiB: 64, trashMiB: 128, reviewPaths: 250 },
+  }), editorMiB);
+  await setBudget(1);
+  await page.waitForFunction(() => document.querySelector('.pane.is-active [data-testid="pane-undo"]')?.disabled);
+  assert.equal((await lines.first().textContent()).replaceAll('\u00a0', ' '), 'large edit');
+  assert.ok(await save.isVisible());
+  await setBudget(128);
+  await lines.first().click();
+  await page.keyboard.press('Meta+ArrowLeft');
+  await page.keyboard.type('X');
+  await lines.first().filter({ hasText: 'Xlarge edit' }).waitFor();
+  await undo.click();
+  await lines.first().filter({ hasText: /^large\sedit$/ }).waitFor();
+  await lines.first().click();
+  console.log('OK  Lowering the active Text undo budget preserves the draft and subsequent undo');
   await page.keyboard.press('Meta+a');
   await page.keyboard.insertText('Sample');
   await save.click();

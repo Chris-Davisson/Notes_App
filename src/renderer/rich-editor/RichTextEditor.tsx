@@ -1,3 +1,4 @@
+import { editorHistory } from '../buffer-store/editor-history';
 import { TextSelection } from 'prosemirror-state';
 import { useEffect, useRef, useState } from 'react';
 import type { RichTextEditorProps } from '../../contracts/rich-editor';
@@ -40,6 +41,7 @@ export function RichTextEditor({ text, boardPath, onChange, initialCoords, onBlu
     const emitText = (t: string) => change.current(/\r?\n$/.test(latest.current) ? t : t.replace(/\r?\n$/, ''));
     const surface = new RichSurface({
       host: host.current,
+      history: editorHistory(services.buffers),
       kind: 'md',
       key: `card:${++editors}`,
       text,

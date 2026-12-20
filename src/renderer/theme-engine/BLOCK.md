@@ -40,7 +40,7 @@ none
 
 New profiles start in Notebook with Calm. Existing profiles without a preset use Power or a preserved custom mix. Both sidebar modes are available by default. The Markdown toolbar setting is independent of the preset. Active Nearby remains visible even when `showNearby` is off.
 
-**History limits (advanced)** under General edits `AppSettings.historyLimits` (`src/shared/history-limits.ts`): saved versions on disk, editor undo, Recent Operations and Trash snapshots in MiB, and External changes in paths. Defaults come from `config/behavior.json`. Apply is disabled until every value is a whole number in range, and a warning shows when a value goes down, since lower limits drop history at once. Settings storage rejects an invalid patch and ignores an invalid saved value.
+**History limits (advanced)** under General edits `AppSettings.historyLimits` (`src/shared/history-limits.ts`): saved versions on disk, editor undo, Recent Operations and Trash snapshots in MiB, and External changes in paths. Open and inactive editors share one estimated memory limit per workspace. Defaults come from `config/behavior.json`. Apply is disabled until every value is a whole number in range, and a warning shows when a value goes down, since lower limits drop history at once. Settings storage rejects an invalid patch and ignores an invalid saved value.
 
 Self-Edit appears under General only when `app:selfStatus` reports available source in an unpackaged build. [Settings storage](../../main/settings.ts) validates saved preferences, backs up malformed files and protects unreadable originals.
 

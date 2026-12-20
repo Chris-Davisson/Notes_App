@@ -23,6 +23,10 @@ export interface PaneLayoutViewProps {
   renderPane(pane: PaneNode, active: boolean): ReactNode;
   /** A file dropped from the tree onto a pane: opened in it, or in a new pane at `edge`. */
   onDropPath(pane: string, path: WsPath, edge: SplitEdge | null): void;
+  /** Opens a new blank tab in `pane` when the tab bar's + button is clicked. */
+  onNewTab?(pane: string): void;
+  /** Tooltip for the tab bar's + button (e.g. with its shortcut). */
+  newTabTooltip?: string;
 }
 
 /**
@@ -157,52 +161,68 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
       data-pane-id={pane.id}
       onPointerDownCapture={() => !active && dispatch({ type: 'focus', pane: pane.id })}
     >
-      <div ref={tabStrip} className="pane__tabs" role="tablist" onDragOver={(e) => draggingTab(e) && e.preventDefault()} onDrop={(e) => dropOnBar(e)}>
-        {pane.tabs.map((tab, i) => {
-          const marker = props.tabMarker(tab);
-          return (
-            <div
-              key={tab.id}
-              role="tab"
-              aria-selected={tab.id === pane.active}
-              tabIndex={tab.id === pane.active ? 0 : -1}
-              onKeyDown={(e) => {
-                if (e.target !== e.currentTarget) return;
-                const index = e.key === 'ArrowLeft' ? (i + pane.tabs.length - 1) % pane.tabs.length
-                  : e.key === 'ArrowRight' ? (i + 1) % pane.tabs.length
-                  : e.key === 'Home' ? 0 : e.key === 'End' ? pane.tabs.length - 1 : -1;
-                if (index < 0) return;
-                e.preventDefault();
-                dispatch({ type: 'activate', pane: pane.id, tab: pane.tabs[index]!.id });
-                tabStrip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
-              }}
-              className={`pane__tab${tab.id === pane.active ? ' is-active' : ''}`}
-              title={props.tabTooltip(tab)}
-              draggable
-              onDragStart={(e) => e.dataTransfer.setData(TAB_DRAG_TYPE, tab.id)}
-              onDragOver={(e) => draggingTab(e) && e.preventDefault()}
-              onDrop={(e) => dropOnBar(e, i)}
-              onClick={() => dispatch({ type: 'activate', pane: pane.id, tab: tab.id })}
-              onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', pane: pane.id, tab: tab.id })}
-            >
-              {tab.content.type === 'file' ? <FileIcon path={tab.content.path} /> :
-                <Icon name={tab.content.type === 'search' ? 'search' : tab.content.type === 'terminal' ? 'terminal' : tab.content.type === 'settings' ? 'settings' : 'history'} />}
-              <span className="pane__tab-title">{props.tabTitle(tab)}</span>
-              {marker && <span className={`pane__tab-marker is-${marker}`} aria-label={marker === 'dirty' ? 'Unsaved' : 'Not saved: conflict'} />}
-              <button
-                type="button"
-                className="pane__tab-close"
-                aria-label="Close"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  dispatch({ type: 'close', pane: pane.id, tab: tab.id });
+      <div className="pane__tabs" onDragOver={(e) => draggingTab(e) && e.preventDefault()} onDrop={(e) => dropOnBar(e)}>
+        <div ref={tabStrip} className="pane__tab-list" role="tablist">
+          {pane.tabs.map((tab, i) => {
+            const marker = props.tabMarker(tab);
+            return (
+              <div
+                key={tab.id}
+                role="tab"
+                aria-selected={tab.id === pane.active}
+                tabIndex={tab.id === pane.active ? 0 : -1}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  const index = e.key === 'ArrowLeft' ? (i + pane.tabs.length - 1) % pane.tabs.length
+                    : e.key === 'ArrowRight' ? (i + 1) % pane.tabs.length
+                    : e.key === 'Home' ? 0 : e.key === 'End' ? pane.tabs.length - 1 : -1;
+                  if (index < 0) return;
+                  e.preventDefault();
+                  dispatch({ type: 'activate', pane: pane.id, tab: pane.tabs[index]!.id });
+                  tabStrip.current?.querySelectorAll<HTMLElement>('[role="tab"]')[index]?.focus();
                 }}
+                className={`pane__tab${tab.id === pane.active ? ' is-active' : ''}`}
+                title={props.tabTooltip(tab)}
+                draggable
+                onDragStart={(e) => e.dataTransfer.setData(TAB_DRAG_TYPE, tab.id)}
+                onDragOver={(e) => draggingTab(e) && e.preventDefault()}
+                onDrop={(e) => dropOnBar(e, i)}
+                onClick={() => dispatch({ type: 'activate', pane: pane.id, tab: tab.id })}
+                onAuxClick={(e) => e.button === 1 && dispatch({ type: 'close', pane: pane.id, tab: tab.id })}
               >
-                <Icon name="close" />
-              </button>
-            </div>
-          );
-        })}
+                {tab.content.type === 'file' ? <FileIcon path={tab.content.path} /> :
+                  <Icon name={tab.content.type === 'search' ? 'search' : tab.content.type === 'terminal' ? 'terminal' : tab.content.type === 'settings' ? 'settings' : tab.content.type === 'newTab' ? 'file' : 'history'} />}
+                <span className="pane__tab-title">{props.tabTitle(tab)}</span>
+                {marker && <span className={`pane__tab-marker is-${marker}`} aria-label={marker === 'dirty' ? 'Unsaved' : 'Not saved: conflict'} />}
+                <button
+                  type="button"
+                  className="pane__tab-close"
+                  aria-label="Close"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    dispatch({ type: 'close', pane: pane.id, tab: tab.id });
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        {props.onNewTab && (
+          <div className="pane__tab-actions">
+            <button
+              type="button"
+              className="pane__tab-add"
+              data-testid="pane-new-tab"
+              aria-label="New tab"
+              title={props.newTabTooltip ?? 'New tab'}
+              onClick={() => props.onNewTab!(pane.id)}
+            >
+              <Icon name="add" />
+            </button>
+          </div>
+        )}
       </div>
       <div
         ref={body}

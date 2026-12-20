@@ -11,6 +11,9 @@ export const UNLIMITED_UNDO_STEPS = 1_000_000_000;
 /** History with no step limit. Pair it with a `CodeMirrorUndoBudget`. */
 export const unlimitedHistory = (): Extension => history({ minDepth: UNLIMITED_UNDO_STEPS });
 
+/** An empty CodeMirror history value for `historyField.init` (clears stale undo/redo). */
+export const emptyHistory = (): unknown => EditorState.create({ extensions: unlimitedHistory() }).field(historyField);
+
 interface HistoryJson {
   done: unknown[];
   undone: unknown[];
@@ -41,76 +44,49 @@ export function addedUndoBytes(tr: Transaction): number {
 export function trimmedHistory(state: EditorState, maxBytes: number): { value: unknown; bytes: number } {
   const json = historyJson(state);
   let bytes = jsonBytes(json);
-  const done = [...json.done];
-  const undone = [...json.undone];
-  while (bytes > maxBytes && done.length) bytes -= jsonBytes(done.shift());
-  while (bytes > maxBytes && undone.length) bytes -= jsonBytes(undone.shift());
+  const cut = (steps: unknown[]) => {
+    let start = 0;
+    while (bytes > maxBytes && start < steps.length) {
+      bytes -= jsonBytes(steps[start++]) + (start < steps.length ? 2 : 0);
+    }
+    return steps.slice(start);
+  };
+  const done = cut(json.done);
+  const undone = cut(json.undone);
   const holder = EditorState.fromJSON(
     { doc: '', selection: { ranges: [{ anchor: 0, head: 0 }], main: 0 }, history: { done, undone } },
     { extensions: unlimitedHistory() },
     { history: historyField },
   );
-  return { value: holder.field(historyField), bytes };
+  return { value: holder.field(historyField), bytes: done.length || undone.length ? bytes : 0 };
 }
 
 /**
- * Keeps one open CodeMirror editor's undo under the workspace's editor undo
- * budget instead of a step count. Each edit adds an estimate. Once the
- * estimate passes the budget, the exact size is measured; if it is within a
- * tenth of the budget, the oldest steps go until a quarter of the budget is
- * free, so measuring and trimming stay rare. `slot` must be the compartment
- * holding the editor's `historyField.init`, if any.
+ * Report estimated growth during edits. Measure the stack only on budget
+ * pressure or close. A cut leaves some room for further edits.
  */
 export class CodeMirrorUndoBudget {
-  private estimate: number;
-  private scheduled = false;
-  private stopped = false;
+  bytes = 0;
 
-  constructor(
-    private readonly slot: Compartment,
-    private readonly limit: () => number,
-    estimate = 0,
-  ) {
-    this.estimate = estimate;
-  }
+  constructor(private readonly slot: Compartment, private readonly report: (bytes: number) => void) {}
 
-  /** The current size estimate, for a peer pane that adopts this history. */
-  get bytes(): number {
-    return this.estimate;
-  }
-
-  /** Adopts a history whose size is already known. */
   reset(bytes: number) {
-    this.estimate = bytes;
+    this.bytes = bytes;
+    this.report(bytes);
   }
 
-  /** Call from an update listener. */
   track(update: ViewUpdate) {
-    for (const tr of update.transactions) this.estimate += addedUndoBytes(tr);
-    if (this.scheduled || this.estimate <= this.limit()) return;
-    this.scheduled = true;
-    // After the update finishes, as CodeMirror defers its own follow-up dispatches.
-    void Promise.resolve().then(() => {
-      this.scheduled = false;
-      if (!this.stopped) this.enforce(update.view);
-    });
+    let added = 0;
+    for (const tr of update.transactions) added += addedUndoBytes(tr);
+    if (added) this.reset(this.bytes + added);
   }
 
-  /** Measures now and trims if the history is close to the budget. */
-  enforce(view: EditorView) {
-    const limit = this.limit();
+  enforce(view: EditorView, limit: number) {
     const exact = codeMirrorHistoryBytes(view.state);
-    if (exact <= limit * 0.9) {
-      this.estimate = exact;
-      return;
-    }
+    if (exact <= limit) return this.bytes = exact;
     const trimmed = trimmedHistory(view.state, Math.floor(limit * 0.75));
-    this.estimate = trimmed.bytes;
+    this.bytes = trimmed.bytes;
     view.dispatch({ effects: this.slot.reconfigure(historyField.init(() => trimmed.value)) });
-  }
-
-  /** The editor is being destroyed: skip any pending trim. */
-  stop() {
-    this.stopped = true;
+    return this.bytes;
   }
 }

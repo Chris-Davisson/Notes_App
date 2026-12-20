@@ -1,4 +1,4 @@
-import { editorHistory, historySlot } from '../buffer-store/editor-history';
+import { type ActiveHistory, editorHistory, historySlot } from '../buffer-store/editor-history';
 import { ThemeContext } from '../theme-engine/context';
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
@@ -17,13 +17,11 @@ import './markdown-view.css';
 
 const CodeView = lazy(() => import('../code-view/CodeView').then((m) => ({ default: m.CodeView })));
 
-/** Per tab: caret and scroll, restored when the tab is shown again. Dropped with the window. */
-const places = new Map<string, { anchor: number; head: number; scrollTop: number }>();
-
 // Tree clicks can replace the tab entirely. Keep recent edits by file, scoped
 // to this workspace session, without retaining editor DOM or writing to disk.
 const histories = historySlot<unknown>('markdown');
-const mounted = new WeakMap<ViewServices['buffers'], Map<WsPath, Set<MarkdownSurface>>>();
+interface OpenNote { peers: Set<MarkdownSurface>; budget: ActiveHistory }
+const mounted = new WeakMap<ViewServices['buffers'], Map<WsPath, OpenNote>>();
 
 export interface MarkdownViewProps {
   path: WsPath;
@@ -65,20 +63,24 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     const formatListeners = new Set<() => void>();
     let adapter: FormatAdapter | null = null;
     let releaseFormat: (() => void) | null = null;
-    const remember = !card && !!viewKey;
-    const open = mounted.get(buffers) ?? new Map<WsPath, Set<MarkdownSurface>>();
-    const peers = open.get(path) ?? new Set<MarkdownSurface>();
-    const matchingPeer = (text: string) => remember ? [...peers].find(peer => peer.text() === text) : undefined;
-    const previous = remember ? histories.take(buffers, path, buffer.text) : undefined;
-    if (remember) {
-      mounted.set(buffers, open);
-      open.set(path, peers);
-    }
+    const open = mounted.get(buffers) ?? new Map<WsPath, OpenNote>();
+    mounted.set(buffers, open);
+    const existing = open.get(path);
+    const peers = existing?.peers ?? new Set<MarkdownSurface>();
+    const budget = existing?.budget ?? editorHistory(buffers).track(path, limit => {
+      const first = peers.values().next().value;
+      if (!first) return 0;
+      const bytes = first.trimHistory(limit);
+      for (const peer of peers) if (peer !== first) peer.restorePeerHistory(first.historySnapshot(), bytes);
+      return bytes;
+    });
+    open.set(path, { peers, budget });
+    const matchingPeer = (text: string) => [...peers].find(peer => peer.text() === text);
     const openPeer = matchingPeer(buffer.text);
     const surface = new MarkdownSurface({
-      previousHistory: openPeer?.historySnapshot() ?? previous,
+      previousHistory: openPeer?.historySnapshot() ?? histories.take(buffers, path, buffer.text),
       previousHistoryBytes: openPeer?.historyEstimate(),
-      historyLimit: () => editorHistory(buffers).limit,
+      reportHistory: budget.update,
       parent: host.current,
       text: buffer.text,
       eol: buffer.eol,
@@ -100,7 +102,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
         formatListeners.forEach((fn) => fn());
       },
     });
-    if (remember) peers.add(surface);
+    peers.add(surface);
     if (!/\.txt$/i.test(path)) {
       adapter = markdownAdapter(surface, formatListeners);
       if (showBar) setFormat(adapter);
@@ -108,7 +110,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
     }
     performance.mark('markdown:mounted');
     if (autoFocus) surface.focus();
-    const place = viewKey ? places.get(viewKey) : undefined;
+    const place = viewKey ? editorHistory(buffers).markdownPlaces.get(viewKey) : undefined;
     if (place) surface.restorePlace(place);
     const releaseCommands = holdMarkdownCommands(services);
     const releaseUndoRedo = registerUndoRedo(viewKey, {
@@ -154,22 +156,20 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       };
     }) : undefined;
     const unsubscribe = buffers.subscribe(path, (event) => {
-      if (event.type === 'reloaded') surface.setText(event.newContent);
+      if (event.type === 'reloaded') surface.setText(event.newContent, true);
       // Another view of the same buffer edited it (a second pane, a board): this one follows, keeping its place.
       else if (event.type === 'changed' && event.buffer.text !== surface.text()) {
         const peer = matchingPeer(event.buffer.text);
-        surface.setText(event.buffer.text);
+        surface.setText(event.buffer.text, !peer);
         if (peer) surface.restorePeerHistory(peer.historySnapshot(), peer.historyEstimate());
       }
     });
     onReady?.();
     return () => {
-      if (viewKey) places.set(viewKey, surface.place());
-      if (remember) {
-        peers.delete(surface);
-        if (!peers.size) open.delete(path);
-      }
-      if (remember && !peers.size && (surface.canUndo() || surface.canRedo())) {
+      if (viewKey) editorHistory(buffers).markdownPlaces.set(viewKey, surface.place());
+      peers.delete(surface);
+      if (!peers.size) open.delete(path);
+      if (!peers.size && budget.release() && (surface.canUndo() || surface.canRedo())) {
         histories.save(buffers, path, surface.text(), surface.historySnapshot(), surface.historyBytes());
       }
       releaseUndoRedo();
@@ -183,7 +183,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card
       surface.destroy();
     };
     // One editor per path and tab; the props it reads are stable for a tab.
-  }, [path, readOnly]);
+  }, [buffers, path, readOnly, viewKey]);
 
   if (readOnly) {
     return (

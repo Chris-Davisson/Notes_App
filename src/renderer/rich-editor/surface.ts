@@ -13,13 +13,18 @@ import { nodeViews } from './node-views';
 import { schemaFor, topLevel } from './schema';
 import { wikiInput } from './wiki-input';
 import { request } from './worker-client';
-import { behavior } from '../../shared/config';
+import type { ActiveHistory, EditorHistory } from '../buffer-store/editor-history';
 
 /** ProseMirror cuts steps only past this depth, so in practice the byte budget decides. */
 const UNLIMITED_UNDO_STEPS = 1_000_000_000;
 /** ProseMirror's history cuts only when more than this many steps are over its depth. */
 const CUT_BATCH = 20;
 export const unlimitedHistory = () => history({ depth: UNLIMITED_UNDO_STEPS });
+
+export function resetHistory(state: EditorState, plugin: Plugin) {
+  const plugins = state.plugins;
+  return state.reconfigure({ plugins: plugins.filter(p => p !== plugin) }).reconfigure({ plugins });
+}
 
 /**
  * The depth to cut an over-budget history of `depth` steps and about `bytes`
@@ -51,8 +56,7 @@ export interface RichHistory {
 
 export interface SurfaceOptions {
   previousHistory?: RichHistory;
-  /** The editor undo budget in bytes; defaults to `editorHistoryMaxBytes`. */
-  historyLimit?: () => number;
+  history: EditorHistory;
   onHistory?(text: string, snapshot: RichHistory): void;
   host: HTMLElement;
   kind: RichDocKind;
@@ -152,13 +156,21 @@ export class RichSurface {
   private destroyed = false;
   /** Estimated undo size: what local edits added, scaled down when steps are cut. */
   private historyBytes = 0;
-  /** Unlimited until the byte budget asks for a cut; see `budgetHistory`. */
-  private historyPlugin = unlimitedHistory();
-  private cutting: { from: number; to: number } | null = null;
+  private readonly historyPlugin = unlimitedHistory();
+  private readonly budget: ActiveHistory;
   /** Text that arrived while a sync or save was running; applied after it. */
   private queued: { text: string; eol: LineEnding } | null = null;
 
   constructor(private readonly o: SurfaceOptions) {
+    this.budget = o.history.track(o.ctx.basePath, () => {
+      // A resize or a single large step can exceed the budget without a
+      // ProseMirror depth cut. Reinitialize just the history plugin.
+      if (this.view) {
+        this.view.updateState(resetHistory(this.view.state, this.historyPlugin));
+        this.o.onStateChange?.();
+      }
+      return this.historyBytes = 0;
+    });
     this.text = o.text;
     this.eol = o.eol;
     o.ctx.definitions = () => this.definitions;
@@ -212,9 +224,11 @@ export class RichSurface {
     const ctx = this.o.ctx;
     const initial = withCaretRoom(doc);
     const previous = this.o.previousHistory;
+    this.o.previousHistory = undefined;
     const plugins = this.plugins();
     const restore = previous?.state.doc.eq(initial);
     if (restore) this.historyBytes = previous!.bytes;
+    this.budget.update(this.historyBytes);
     this.view = new EditorView(this.o.host, {
       state: restore ? previous!.state.reconfigure({ plugins }) : EditorState.create({ doc: initial, plugins }),
       editable: () => this.gated && !this.o.readOnly,
@@ -284,49 +298,27 @@ export class RichSurface {
   private dispatch(tr: Transaction) {
     const view = this.view;
     if (!view) return;
-    view.updateState(view.state.apply(tr));
+    let state = view.state;
+    const local = tr.docChanged && !tr.getMeta(SYNC);
+    if (local && !isHistoryTransaction(tr) && tr.getMeta('addToHistory') !== false) {
+      let added = 2 * Math.max(0, tr.before.content.size - tr.doc.content.size);
+      for (const step of tr.steps) added += 2 * JSON.stringify(step.toJSON()).length;
+      const depth = undoDepth(state);
+      const keep = undoCutDepth(depth, this.historyBytes + added, this.o.history.limit);
+      if (keep !== null) {
+        const plugins = state.plugins;
+        const limited = plugins.map(p => p === this.historyPlugin ? history({ depth: keep }) : p);
+        state = state.reconfigure({ plugins: limited }).apply(tr).reconfigure({ plugins });
+        this.historyBytes = Math.ceil(this.historyBytes * undoDepth(state) / depth);
+      } else state = state.apply(tr);
+      this.historyBytes += added;
+      this.budget.update(this.historyBytes);
+    } else state = state.apply(tr);
+    view.updateState(state);
     this.o.onStateChange?.();
-    if (!tr.docChanged || tr.getMeta(SYNC)) return;
-    if (!isHistoryTransaction(tr) && tr.getMeta('addToHistory') !== false) {
-      for (const step of tr.steps) this.historyBytes += 2 * JSON.stringify(step.toJSON()).length;
-      this.historyBytes += 2 * Math.max(0, tr.before.content.size - tr.doc.content.size);
-    }
-    this.budgetHistory();
+    if (!local) return;
     this.dirty = true;
     this.schedule();
-  }
-
-  /**
-   * Keeps undo under the editor undo budget instead of a step count. Once
-   * the estimate passes the budget, the history plugin is swapped for one
-   * whose depth keeps about three quarters of the budget's worth of steps;
-   * ProseMirror cuts the oldest steps on the next edit, after which the
-   * unlimited plugin returns. Swapping a plugin with the same key keeps the
-   * history itself. ProseMirror cuts only more than `CUT_BATCH` steps at a
-   * time, so a history of a few very large steps can stay over the budget.
-   */
-  private budgetHistory() {
-    const view = this.view;
-    if (!view) return;
-    const depth = undoDepth(view.state);
-    if (this.cutting) {
-      if (depth > this.cutting.to + 1) return;
-      this.historyBytes = Math.round((this.historyBytes * depth) / Math.max(1, this.cutting.from));
-      this.cutting = null;
-      this.swapHistory(unlimitedHistory());
-      return;
-    }
-    const keep = undoCutDepth(depth, this.historyBytes, this.o.historyLimit?.() ?? behavior('editorHistoryMaxBytes'));
-    if (keep === null) return;
-    this.cutting = { from: depth, to: keep };
-    this.swapHistory(history({ depth: keep }));
-  }
-
-  private swapHistory(plugin: Plugin) {
-    const view = this.view!;
-    const old = this.historyPlugin;
-    this.historyPlugin = plugin;
-    view.updateState(view.state.reconfigure({ plugins: view.state.plugins.map((p) => (p === old ? plugin : p)) }));
   }
 
   private schedule() {
@@ -433,7 +425,13 @@ export class RichSurface {
       this.o.onFrontmatter(res.frontmatter);
       const next = PmNode.fromJSON(schemaFor(this.o.kind), res.doc);
       const tr = syncTransaction(this.view.state, withCaretRoom(next));
-      if (tr) this.view.dispatch(tr);
+      if (tr) {
+        this.view.dispatch(tr);
+        this.view.updateState(resetHistory(this.view.state, this.historyPlugin));
+        this.historyBytes = 0;
+        this.budget.update(0);
+        this.o.onStateChange?.();
+      }
       // The worker mirrors `next`; the editor's own blocks equal it, so later splices can compare by identity.
       this.sent = next.childCount === 0 ? next : this.view.state.doc;
       if (this.held) this.dismissHeld();
@@ -489,7 +487,7 @@ export class RichSurface {
   async close(): Promise<void> {
     try {
       await this.flush();
-      if (this.view && this.o.onHistory && !this.held && !this.syncing && (this.canUndo() || this.canRedo())) {
+      if (this.budget.release() && this.view && this.o.onHistory && !this.held && !this.syncing && (this.canUndo() || this.canRedo())) {
         // Keep only document state and the history plugin, dropping the view's callbacks.
         const state = this.view.state.reconfigure({ plugins: [unlimitedHistory()] });
         this.o.onHistory(this.text, { state, bytes: this.historyBytes });
@@ -502,6 +500,7 @@ export class RichSurface {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.budget.release();
     if (lastFocused === this) lastFocused = null;
     if (this.timer !== null) clearTimeout(this.timer);
     this.view?.destroy();

@@ -17,7 +17,6 @@ vi.mock('node:fs/promises', async (original) => {
 });
 
 const IDLE = 120_000;
-const INTERVAL = 300_000;
 const LIMIT = 1000;
 const DAY = 24 * 60 * 60 * 1000;
 const p = (s: string) => s as WsPath;
@@ -46,8 +45,6 @@ async function setup(files: Record<string, string | Uint8Array>, overrides: Part
       caseInsensitive: false,
       ignored,
       textSizeLimitBytes: LIMIT,
-      sessionIdleMs: IDLE,
-      sessionIntervalMs: INTERVAL,
       maxBytes: 1_000_000,
       now: () => clock.now,
       ...overrides,
@@ -121,26 +118,26 @@ describe('history', () => {
     expect(await t.versions(again, 'b.md')).toEqual(['initial:beta while the app was closed', 'initial:beta']);
   });
 
-  it('coalesces a typing session: one version per interval, always the latest text, new session after an idle gap', async () => {
+  it('keeps every distinct save even within a five-minute interval, and across idle gaps', async () => {
     const t = await setup({ 'a.md': 'v0' });
     await t.scan(t.history);
-    const GAP = 60_000; // Well inside the idle limit: one session.
+    const GAP = 60_000;
     await t.save('a.md', 'v1');
     t.tick(GAP);
     await t.save('a.md', 'v2');
     t.tick(GAP);
     await t.save('a.md', 'v3');
-    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v3', 'initial:v0']);
-    expect(await t.blobCount()).toBe(2); // v1 and v2 were replaced and their blobs removed.
+    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v3', 'app:v2', 'app:v1', 'initial:v0']);
+    expect(await t.blobCount()).toBe(4);
     for (const text of ['v4', 'v5', 'v6']) {
       t.tick(GAP);
       await t.save('a.md', text);
     }
-    // v6 lands a full interval after v1 opened the session's version: v5 stays, v6 opens the next.
-    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v6', 'app:v5', 'initial:v0']);
+    const versions = ['app:v6', 'app:v5', 'app:v4', 'app:v3', 'app:v2', 'app:v1', 'initial:v0'];
+    expect(await t.versions(t.history, 'a.md')).toEqual(versions);
     t.tick(IDLE + 1);
     await t.save('a.md', 'v7');
-    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v7', 'app:v6', 'app:v5', 'initial:v0']);
+    expect(await t.versions(t.history, 'a.md')).toEqual(['app:v7', ...versions]);
   });
 
   it('keeps a link rewrite as its own version between typing sessions', async () => {
@@ -155,7 +152,7 @@ describe('history', () => {
     expect(await t.versions(t.history, 'a.md')).toEqual(['app:typed again', 'app:typed, link rewritten', 'app:typed', 'initial:v0']);
   });
 
-  it('never coalesces external changes, and an external change closes the open app version', async () => {
+  it('retains distinct external changes between app saves', async () => {
     const t = await setup({ 'a.md': 'v0' });
     await t.scan(t.history);
     await t.save('a.md', 'mine');
@@ -181,20 +178,18 @@ describe('history', () => {
     await rm(join(t.dir, 'blobs', entry.hash));
     const same = await t.history.recordLocalUnsaved(p('a.md'), 'draft');
     expect(await t.history.readBlob(same.hash)).toBe('draft');
+    expect((await t.history.list(p('a.md'))).filter(e => e.source === 'local-unsaved')).toHaveLength(1);
   });
 
-  it('coalesces local-unsaved snapshots across external writes until the buffer saves or reads', async () => {
+  it('keeps distinct local-unsaved snapshots across external writes and saves', async () => {
     const t = await setup({ 'a.md': 'v0' });
     await t.scan(t.history);
     await t.history.recordLocalUnsaved(p('a.md'), 'typed 1');
     await t.agent(t.history, 'a.md', 'agent 1');
     t.tick(1000);
     await t.history.recordLocalUnsaved(p('a.md'), 'typed 1 2');
-    expect(await t.versions(t.history, 'a.md')).toEqual(['local-unsaved:typed 1 2', 'external:agent 1', 'initial:v0']);
-    // Accept Disk reads the file: the next snapshot belongs to a new buffer text and must not replace this one.
-    t.history.noteRead(p('a.md'));
+    expect(await t.versions(t.history, 'a.md')).toEqual(['local-unsaved:typed 1 2', 'external:agent 1', 'local-unsaved:typed 1', 'initial:v0']);
     await t.history.recordLocalUnsaved(p('a.md'), 'agent 1 plus more');
-    // Keep Mine is an app write: it ends the session too.
     await t.save('a.md', 'kept');
     await t.history.recordLocalUnsaved(p('a.md'), 'kept and more');
     expect(await t.versions(t.history, 'a.md')).toEqual([
@@ -203,6 +198,7 @@ describe('history', () => {
       'local-unsaved:agent 1 plus more',
       'local-unsaved:typed 1 2',
       'external:agent 1',
+      'local-unsaved:typed 1',
       'initial:v0',
     ]);
   });

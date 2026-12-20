@@ -33,7 +33,7 @@ const ArticleCard = lazy(() => import('../article-view/ArticleCard').then((m) =>
 export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'rich') return Promise.all([loaders.rich(), import('../rich-editor/worker-client').then((m) => m.warmWorker())]);
   if (view === 'markdown') return loaders.markdown();
-  if (view === 'page') return Promise.all([loaders.page(), import('../rich-editor/worker-client').then((m) => m.warmWorker())]);
+  if (view === 'page') return loaders.page();
   if (view === 'kanban') return loaders.kanban();
   if (view === 'article') return loaders.article();
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();

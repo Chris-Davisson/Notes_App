@@ -42,8 +42,6 @@ async function setup(files: Record<string, string | Uint8Array>, trashUndoMaxByt
     caseInsensitive: false,
     ignored,
     textSizeLimitBytes: LIMIT,
-    sessionIdleMs: 1,
-    sessionIntervalMs: 1,
     maxBytes: 1_000_000,
   });
   const scanner = new Scanner({ root: ws.root, caseInsensitive: false, ignored, textSizeLimitBytes: LIMIT });

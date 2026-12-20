@@ -278,6 +278,19 @@ async function regression(app) {
     await by('kanban-card-check').first().click();
     await eventually(async () => assert.equal(await disk('Launch.kanban'), board.replace('[ ]', '[x]')));
     console.log('OK  Kanban toggle preserves surrounding Markdown exactly');
+    await open('Plan.md');
+    await editor.waitFor();
+    await open('Launch.kanban');
+    await by('kanban-card-check').first().waitFor();
+    await by('pane-undo').click();
+    await eventually(async () => assert.equal(await disk('Launch.kanban'), board));
+    await open('Plan.md');
+    await editor.waitFor();
+    await open('Launch.kanban');
+    await by('kanban-card-check').first().waitFor();
+    await by('pane-redo').click();
+    await eventually(async () => assert.equal(await disk('Launch.kanban'), board.replace('[ ]', '[x]')));
+    console.log('OK  Kanban undo and redo survive navigation and save exact Markdown');
 
     await open('Examples.page');
     await page.locator('.nb-text input[type=checkbox]').first().click();

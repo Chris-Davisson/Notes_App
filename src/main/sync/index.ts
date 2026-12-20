@@ -36,6 +36,26 @@ interface State {
   changes?: SyncStatus['changes'];
 }
 
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+
+/** A saved profile with every field restore, status and sync read; anything else is treated as damaged. */
+function validState(v: unknown): v is State {
+  if (!isRecord(v) || !isText(v.root) || !isText(v.id) || !isRecord(v.connection)) return false;
+  if (!Array.isArray(v.entries) || !v.entries.every((e) => Array.isArray(e) && e.length === 2 && typeof e[0] === 'string' && typeof e[1] === 'string')) return false;
+  const c = v.connection;
+  switch (c.mode) {
+    case 'host':
+      return isText(c.address) && typeof c.port === 'number' && Number.isInteger(c.port) && isText(c.key) && (c.paused === undefined || typeof c.paused === 'boolean');
+    case 'pair':
+      return isText(c.code);
+    case 'cloud':
+      return isText(c.folder) && isText(c.cloudId);
+    default:
+      return false;
+  }
+}
+
 async function mark(root: string, kind: 'workspace' | 'cloud') {
   const id = randomUUID();
   await writeFile(join(root, marker), JSON.stringify({ version: 1, id, kind }), { flag: 'wx' });
@@ -268,13 +288,11 @@ export function createSync({ root, file, cloned, writer, trash, changed, copy }:
         {
           const loaded = await readJsonFile<unknown>(file);
           if (loaded.state === 'missing') return;
-          const valid = loaded.state === 'ok' && typeof loaded.value === 'object' && loaded.value !== null && !Array.isArray(loaded.value)
-            && typeof (loaded.value as State).connection === 'object' && (loaded.value as State).connection !== null;
-          if (!valid) {
+          if (loaded.state !== 'ok' || !validState(loaded.value)) {
             reportDamaged({ file, backup: loaded.state === 'corrupt' ? loaded.backup : await moveAside(file) });
             return;
           }
-          state = loaded.value as State;
+          state = loaded.value;
         }
         separate(profile, root);
         // A host waits for explicit requests. Clients never contact a peer or

@@ -204,9 +204,24 @@ try {
   await by('writing-status').waitFor();
   await tabs.first().press('ArrowRight');
   await by('whiteboard').waitFor();
+  await by('pane-new-tab').click();
+  await by('start-pane').waitFor();
+  assert.equal(await tabs.count(), 3);
+  // A split blank tab shows a start pane on both sides; keyboard focus in one selects its pane.
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ControlOrMeta+Backslash');
+  const panes = page.locator('section.pane');
+  await panes.nth(1).getByTestId('start-pane').waitFor();
+  assert.match(await panes.nth(1).getAttribute('class'), /is-active/);
+  await panes.nth(0).getByTestId('start-new-file').focus();
+  await page.waitForFunction(() => document.querySelector('section.pane')?.classList.contains('is-active'));
+  await panes.nth(1).locator('.pane__tab-close').click();
+  await panes.nth(1).waitFor({ state: 'detached' });
+  assert.equal(await tabs.count(), 3);
   await settings('light', 1, null);
   await open('Research.page');
   await by('notebook-page-title').waitFor();
+  assert.equal(await tabs.count(), 3);
   // The mode switch shows only with both modes offered (Settings → Display).
   await page.evaluate(() => window.notesApi.invoke('settings:set', { viewModes: 'both' }));
   await by('shell-mode-toggle').click();

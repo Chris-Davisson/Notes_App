@@ -25,7 +25,7 @@ A renderer crash disconnects agent sharing, cancels model requests and ends term
 | `settings.json`, `themes/` | [Settings](src/main/settings.ts) validates app preferences and custom theme tokens. Invalid JSON and non-object settings fall back to Power. If the original cannot be backed up, changes stay in memory until it can be moved aside. |
 | `workspaces.json` | [Access](src/main/access/index.ts) validates folder records, keeps distinct valid IDs and paths, and reopens only a matching last folder. A failed backup blocks registry writes for the session. |
 | `workspace-state/`, `history/` | Workspace-specific layout, reading places, recovery paths, version logs and content blobs. |
-| `sync/`, `nearby.json` | Per-workspace connection and baseline data, plus the independent Nearby preference. |
+| `sync/`, `nearby.json` | Per-workspace connection and baseline data, plus the independent Nearby preference. A sync profile that is not valid JSON, or lacks the fields its mode needs, is moved aside and reported, and sync stays off. |
 | `llm.json`, `web-apps.json` | Model settings and per-page Web grants. |
 
 [App data helpers](src/main/app-data.ts) distinguish missing files from parse and read errors. The app reports affected files and any backup names in a native notice. Backups use `<name>.corrupt-<time>-<id>` beside the original.
@@ -150,7 +150,9 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. The [inventory](docs/VI
 
 ### Undo Scopes
 
-A Markdown note handles Undo and Redo in Markdown and Text views when the tab label has focus. The two views keep separate histories. Split panes using the same view share edit history for the same path and text while keeping separate selections. Selecting a Markdown note in the file tree keeps arrow navigation in the tree. The pane buttons, keyboard shortcuts and native Edit menu target the displayed note. Starting a file operation returns Undo and Redo to the tree.
+`buffer-store/editor-history.ts` tracks the estimated size of mounted stacks and cached snapshots in one workspace budget. Inactive snapshots are evicted first, followed by the least recently updated mounted stacks. Disk History records distinct saves and recovery copies in append-only version entries, with shared blobs and oldest-first eviction of unprotected entries.
+
+An active editable file tab handles Undo and Redo while its tab label has focus. Markdown and Text views keep separate histories. Split panes using the same view share edit history for the same path and text while keeping separate selections. Selecting an editable file in the file tree keeps arrow navigation in the tree while routing pane buttons, keyboard shortcuts and the native Edit menu to the displayed file. Starting a file operation returns Undo and Redo to the tree.
 
 1. **Per-editor text undo:** CodeMirror (`MarkdownView`), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
 2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears automatically on external reload.

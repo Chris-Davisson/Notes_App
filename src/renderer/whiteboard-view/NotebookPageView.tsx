@@ -1,4 +1,4 @@
-import { editorHistory, historySlot } from '../buffer-store/editor-history';
+import { type ActiveHistory, editorHistory, historySlot } from '../buffer-store/editor-history';
 import {
   memo,
   useCallback,
@@ -1805,24 +1805,45 @@ function PageColumnEditor({
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const valueRef = useRef(value);
-  valueRef.current = value;
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const pendingSelectionRef = useRef<{ start: number; end: number } | null>(null);
+  const budget = useRef<ActiveHistory | null>(null);
   const undoStackRef = useRef<TextEditState[]>([]);
   const redoStackRef = useRef<TextEditState[]>([]);
   useLayoutEffect(() => {
     const slot = historySlot<{ undo: TextEditState[]; redo: TextEditState[] }>('column:' + JSON.stringify(columnId));
-    const saved = slot.take(buffers, path, valueRef.current);
+    valueRef.current = value;
+    const saved = slot.take(buffers, path, value);
     undoStackRef.current = saved?.undo ?? [];
     redoStackRef.current = saved?.redo ?? [];
+    const active = editorHistory(buffers).track(path, limit => {
+      let bytes = columnBytes(undoStackRef.current) + columnBytes(redoStackRef.current);
+      for (const stack of [undoStackRef.current, redoStackRef.current]) {
+        while (bytes > limit && stack.length) bytes -= 64 + stack.shift()!.value.length * 2;
+      }
+      return bytes;
+    });
+    budget.current = active;
+    active.update(columnBytes(undoStackRef.current) + columnBytes(redoStackRef.current));
     return () => {
+      budget.current = null;
+      if (!active.release()) return;
       const undo = undoStackRef.current;
       const redo = redoStackRef.current;
       if (undo.length || redo.length) slot.save(buffers, path, valueRef.current, { undo, redo }, columnBytes(undo) + columnBytes(redo));
     };
   }, [buffers, path, columnId]);
   const lastInputKindRef = useRef<'insert' | 'delete' | 'other' | null>(null);
+  useLayoutEffect(() => {
+    if (value === valueRef.current) return;
+    // The board changed this column outside the local text editor.
+    valueRef.current = value;
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    lastInputKindRef.current = null;
+    budget.current?.update(0);
+  }, [value]);
   const prevSelectionRef = useRef<{ start: number; end: number }>({ start: value.length, end: value.length });
 
   const pushUndo = useCallback((snapshot: TextEditState) => {
@@ -1830,11 +1851,9 @@ function PageColumnEditor({
     const top = stack[stack.length - 1];
     if (top && top.value === snapshot.value && top.start === snapshot.start && top.end === snapshot.end) return;
     stack.push(snapshot);
-    let bytes = columnBytes(stack);
-    const limit = editorHistory(buffers).limit;
-    while (bytes > limit && stack.length) bytes -= 64 + stack.shift()!.value.length * 2;
     redoStackRef.current = [];
-  }, [buffers]);
+    budget.current?.update(columnBytes(stack));
+  }, []);
 
   const applyEdit = useCallback(
     (transform: (state: TextEditState) => TextEditState) => {
@@ -1852,6 +1871,7 @@ function PageColumnEditor({
       lastInputKindRef.current = 'other';
       pendingSelectionRef.current = { start: next.start, end: next.end };
       prevSelectionRef.current = { start: next.start, end: next.end };
+      valueRef.current = next.value;
       onChangeRef.current(next.value);
     },
     [pushUndo],
@@ -1907,6 +1927,7 @@ function PageColumnEditor({
         const kind: 'insert' | 'delete' | 'other' = delta > 0 ? 'insert' : delta < 0 ? 'delete' : 'other';
         const insertedChar = delta === 1 ? nextText[e.target.selectionStart - 1] ?? '' : '';
         const shouldCheckpoint =
+          redoStackRef.current.length > 0 ||
           undoStackRef.current.length === 0 ||
           lastInputKindRef.current !== kind ||
           Math.abs(delta) > 1 ||
@@ -1917,6 +1938,7 @@ function PageColumnEditor({
         }
         lastInputKindRef.current = kind;
         prevSelectionRef.current = { start: e.target.selectionStart, end: e.target.selectionEnd };
+        valueRef.current = nextText;
         onChange(nextText);
       }}
       onBlur={(e) => onBlur(e.relatedTarget instanceof Element ? e.relatedTarget : null)}
@@ -1942,6 +1964,8 @@ function PageColumnEditor({
           lastInputKindRef.current = 'other';
           pendingSelectionRef.current = { start: prev.start, end: prev.end };
           prevSelectionRef.current = { start: prev.start, end: prev.end };
+          budget.current?.update(columnBytes(undoStackRef.current) + columnBytes(redoStackRef.current));
+          valueRef.current = prev.value;
           onChangeRef.current(prev.value);
           return;
         }
@@ -1955,6 +1979,8 @@ function PageColumnEditor({
           lastInputKindRef.current = 'other';
           pendingSelectionRef.current = { start: next.start, end: next.end };
           prevSelectionRef.current = { start: next.start, end: next.end };
+          budget.current?.update(columnBytes(undoStackRef.current) + columnBytes(redoStackRef.current));
+          valueRef.current = next.value;
           onChangeRef.current(next.value);
           return;
         }

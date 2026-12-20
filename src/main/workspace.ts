@@ -150,8 +150,6 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       caseInsensitive,
       ignored: createIgnoreMatcher(ignoreGlobs),
       textSizeLimitBytes,
-      sessionIdleMs: behavior('historySessionIdleMs'),
-      sessionIntervalMs: behavior('historySessionIntervalMs'),
       maxBytes: limits.versionsMiB * MiB,
       loadAfter: Promise.all([scanner.listed, background]),
       onChanged: (path) => emit('history:changed', path),
@@ -383,13 +381,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     await s.scanner.listed;
     return s.scanner.list();
   });
-  handle('fs:readText', async (path, sessionId) => {
-    const s = current(sessionId);
-    const result = await s.writePath.readText(path);
-    // A buffer that reads may have reloaded: its next unsaved snapshot starts a new version.
-    s.history.noteRead(path);
-    return result;
-  });
+  handle('fs:readText', async (path, sessionId) => current(sessionId).writePath.readText(path));
   handle('fs:readPreview', (path, maxBytes) => current().writePath.readPreview(path, maxBytes));
   handle('fs:pdfPages', (path) => current().writePath.pdfPages(path));
   handle('fs:readBytes', (path, offset, length) => current().writePath.readBytes(path, offset, length));

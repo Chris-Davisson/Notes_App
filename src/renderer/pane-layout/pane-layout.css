@@ -71,12 +71,48 @@
 .pane__tabs {
   display: flex;
   flex: none;
+  align-items: stretch;
+  min-width: 0;
   height: var(--ui-header);
-  overflow-x: auto;
-  overflow-y: hidden;
   background-color: var(--color-surface);
   border-bottom: var(--size-hairline) solid var(--color-border);
+}
+
+.pane__tab-list {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
+}
+
+.pane__tab-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 var(--space-1);
+}
+
+.pane__tab-add {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-control);
+  height: var(--ui-control);
+  padding: var(--space-1);
+  font: inherit;
+  color: var(--color-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.pane__tab-add:hover {
+  color: var(--color-text);
+  background-color: var(--color-surface-hover);
 }
 
 .pane__tab {

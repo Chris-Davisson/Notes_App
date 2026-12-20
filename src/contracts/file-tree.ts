@@ -57,6 +57,6 @@ export interface FileTreeViewProps {
    */
   onOpen(path: WsPath, focusEditor?: boolean, preview?: boolean): void;
   onFocusEditor?(): void;
-  /** A double-click, or Open in New Tab: the file gets a tab of its own. */
+  /** A double-click, or Open in New Tab: the file gets a tab of its own (filling the pane's blank New tab when that is the active tab). */
   onOpenInNewTab(path: WsPath): void;
 }

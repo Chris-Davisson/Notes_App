@@ -1,5 +1,5 @@
 import { initVimMode, type VimAdapterInstance } from 'monaco-vim';
-import { historySlot } from '../buffer-store/editor-history';
+import { editorHistory, historySlot } from '../buffer-store/editor-history';
 import { ThemeContext } from '../theme-engine/context';
 import { writingStatus } from '../view-renderers/writing-status';
 import { countWords } from '../view-renderers/count-words';
@@ -15,15 +15,39 @@ import { parserFor } from './source';
 import { applyReload } from './reload';
 import './code-view.css';
 
-/** Cursor and scroll per tab, so switching tabs and back keeps your place. Dropped with the window. */
-const viewStates = new Map<string, monaco.editor.ICodeEditorViewState>();
-
 // Monaco owns the undo stack on its model. Keep edited note models across
 // tab switches, but never retain the editor, its DOM, or another workspace.
 type NoteModels = Map<CodeViewProps['path'], monaco.editor.ITextModel>;
 const sessions = new WeakMap<CodeViewProps['buffers'], NoteModels>();
 const inactive = historySlot<monaco.editor.ITextModel>('monaco', model => model.dispose());
 const editBytes = new WeakMap<monaco.editor.ITextModel, number>();
+const tracking = new WeakMap<monaco.editor.ITextModel, () => boolean>();
+
+// One listener per model, including models shared by split panes and entered cards.
+function trackModel(model: monaco.editor.ITextModel, buffers: CodeViewProps['buffers'], path: CodeViewProps['path']) {
+  if (tracking.has(model)) return;
+  const budget = editorHistory(buffers).track(path, () => {
+    // Monaco exposes only whole-stack reset. Preserve the text and each attached view.
+    const views = monaco.editor.getEditors().filter(e => e.getModel() === model).map(e => [e, e.saveViewState()] as const);
+    model.setValue(model.getValue());
+    for (const [editor, state] of views) if (state) editor.restoreViewState(state);
+    return 0;
+  });
+  budget.update(editBytes.get(model) ?? 0);
+  const changes = model.onDidChangeContent(event => {
+    if (event.isFlush) editBytes.delete(model);
+    else if (!event.isUndoing && !event.isRedoing) {
+      const size = event.changes.reduce((n, change) => n + 64 + 2 * (change.rangeLength + change.text.length), 0);
+      editBytes.set(model, (editBytes.get(model) ?? 0) + size);
+    }
+    budget.update(editBytes.get(model) ?? 0);
+  });
+  tracking.set(model, () => {
+    changes.dispose();
+    tracking.delete(model);
+    return budget.release();
+  });
+}
 
 function noteModels(buffers: CodeViewProps['buffers']): NoteModels {
   const existing = sessions.get(buffers);
@@ -51,7 +75,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const buffer = buffers.get(path);
     if (!host.current || !buffer) return;
     let isReadOnly = buffer.state === 'readOnly';
-    const models = viewKey && !isReadOnly ? noteModels(buffers) : undefined;
+    const models = !isReadOnly ? noteModels(buffers) : undefined;
     const previous = models && (models.get(path) ?? inactive.take(buffers, path, buffer.text));
     const eol = buffer.eol === 'crlf' ? monaco.editor.EndOfLineSequence.CRLF : monaco.editor.EndOfLineSequence.LF;
     const reuse = previous && previous.getValue() === buffer.text && previous.getEndOfLineSequence() === eol;
@@ -59,6 +83,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const model = reuse ? previous : monaco.editor.createModel(buffer.text, languageFor(path));
     if (!reuse) model.setEOL(eol);
     models?.set(path, model);
+    if (models) trackModel(model, buffers, path);
     const editor = monaco.editor.create(host.current, { ...editorOptions(), model, readOnly: isReadOnly });
     const stopFocusedEdit = registerFocusedEdit((action) => {
       if (!editor.hasTextFocus()) return false;
@@ -114,13 +139,8 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
     const changes = model.onDidChangeContent((event) => {
       formatter.cancel();
       if (guard.applying || event.isFlush) {
-        editBytes.delete(model);
         notifyUndo();
         return;
-      }
-      if (!event.isUndoing && !event.isRedoing) {
-        const size = event.changes.reduce((n, change) => n + 64 + 2 * (change.rangeLength + change.text.length), 0);
-        editBytes.set(model, (editBytes.get(model) ?? 0) + size);
       }
       if (!applyingPreview) {
         previewSource = null;
@@ -171,7 +191,7 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
         return () => undoListeners.delete(cb);
       },
     });
-    const saved = viewKey ? viewStates.get(viewKey) : undefined;
+    const saved = viewKey ? editorHistory(buffers).codePlaces.get(viewKey) : undefined;
     if (saved) editor.restoreViewState(saved);
     if (autoFocus) editor.focus();
     if (!reuse && supportsFormatting && buffer.state === 'clean') formatter.run(true);
@@ -224,18 +244,19 @@ export function CodeView({ path, buffers, onReady, autoFocus = true, viewKey }: 
       releaseUndoRedo();
       stopReveal();
       const state = editor.saveViewState();
-      if (viewKey && state) viewStates.set(viewKey, state);
+      if (viewKey && state) editorHistory(buffers).codePlaces.set(viewKey, state);
       unsubscribe();
       changes.dispose();
       stopFocusedEdit();
       editor.dispose();
       if (model.isAttachedToEditor()) return;
+      const retain = tracking.get(model)?.();
       if (!models || models.get(path) !== model || buffers.lifetime.aborted) {
         model.dispose();
         return;
       }
       models.delete(path);
-      if (previewSource !== null || isReadOnly || (!model.canUndo() && !model.canRedo())) {
+      if (!retain || previewSource !== null || isReadOnly || (!model.canUndo() && !model.canRedo())) {
         model.dispose();
         return;
       }

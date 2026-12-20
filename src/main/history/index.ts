@@ -30,8 +30,6 @@ export interface HistoryOptions {
   caseInsensitive: boolean;
   ignored: IgnoreMatcher;
   textSizeLimitBytes: number;
-  sessionIdleMs: number;
-  sessionIntervalMs: number;
   /** Unique blob bytes; `setMaxBytes` changes it while the workspace is open. */
   maxBytes: number;
   /**
@@ -47,8 +45,6 @@ export interface History {
   hooks: MutationHooks;
   consumer: ScanConsumer;
   recordExternal(changes: readonly FileChange[]): Promise<void>;
-  /** A buffer read the file: the open local-unsaved session ends (its buffer may have reloaded). */
-  noteRead(path: WsPath): void;
   /** Applies a new size cap at once, evicting oldest entries if the history is over it. */
   setMaxBytes(bytes: number): Promise<void>;
   list(path: WsPath): Promise<HistoryEntry[]>;
@@ -66,13 +62,6 @@ interface Log {
   entries: HistoryEntry[];
 }
 
-/** The open coalescing session of one file for one source class (`app` or `local-unsaved`). */
-interface Session {
-  entry: HistoryEntry;
-  startedAt: number;
-  lastAt: number;
-}
-
 interface Pending {
   path: WsPath;
   hash: string;
@@ -83,9 +72,6 @@ interface Pending {
 const LOAD_CHUNK = 4;
 /** Files recorded per queued chunk while seeding. */
 const SEED_CHUNK = 32;
-/** Sources that end an open local-unsaved session: the buffer's text no longer descends from it. */
-const ENDS_UNSAVED = new Set<HistorySource>(['app', 'restore', 'delete', 'initial']);
-
 const sha256 = (data: string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 
 /**
@@ -118,8 +104,6 @@ export function createHistory(options: HistoryOptions): History {
   let totalBytes = 0;
   let indexed = false;
   let closed = false;
-  const appSessions = new Map<WsPathKey, Session>();
-  const unsavedSessions = new Map<WsPathKey, Session>();
   /** Paths recorded or deleted this session: seeding never overwrites what happened after the scan. */
   const touched = new Set<WsPathKey>();
   const pending = new Map<WsPathKey, Pending>();
@@ -318,23 +302,23 @@ export function createHistory(options: HistoryOptions): History {
     }
     candidates.sort((a, b) => a.entry.time - b.entry.time);
     const touchedLogs = new Set<Log>();
-    const dropped: HistoryEntry[] = [];
+    const dropped = new Set<HistoryEntry>();
     let projected = totalBytes;
     const refs = new Map<string, number>();
     for (const { log, entry } of candidates) {
       if (projected <= maxBytes) break;
-      log.entries = log.entries.filter((e) => e !== entry);
       touchedLogs.add(log);
-      dropped.push(entry);
+      dropped.add(entry);
       const left = (refs.get(entry.hash) ?? blobs.get(entry.hash)?.refs ?? 0) - 1;
       refs.set(entry.hash, left);
       if (left === 0) projected -= entry.size;
     }
     for (const log of touchedLogs) {
+      log.entries = log.entries.filter((entry) => !dropped.has(entry));
       await rewriteLog(log);
       changed(log.path);
     }
-    await dropRefs(dropped);
+    await dropRefs([...dropped]);
   }
 
   // ---- recording --------------------------------------------------------
@@ -343,16 +327,7 @@ export function createHistory(options: HistoryOptions): History {
     return new TextEncoder().encode(text);
   }
 
-  /**
-   * Records `text` for `path`. `app` and `local-unsaved` coalesce into the
-   * open session of their kind (VISION Clarification 6, "Coalescing"): while
-   * writes keep coming within `sessionIdleMs`, each one replaces the session's
-   * open version until `sessionIntervalMs` has passed since that version
-   * started; then the next write starts a new one. So a session keeps its
-   * starting version, at most one version per interval, and always its latest
-   * text. Other sources skip content equal to the newest on-disk entry, except
-   * `delete` and `restore`, which always append. Queue only.
-   */
+  /** Append each distinct save or recovery copy. Queue only. */
   async function record(path: WsPath, text: string, source: HistorySource, knownHash?: string): Promise<HistoryEntry | null> {
     const bytes = encodeText(text);
     if (bytes.length > options.textSizeLimitBytes) return null;
@@ -363,22 +338,12 @@ export function createHistory(options: HistoryOptions): History {
     let log = await findLog(path);
     const onDisk = newestOnDisk(log);
 
-    const coalesced = source === 'app' || source === 'local-unsaved';
-    const sessions = source === 'app' ? appSessions : unsavedSessions;
-    const session = coalesced ? sessions.get(k) : undefined;
-    let open = false;
-    if (session && log && t - session.lastAt <= options.sessionIdleMs && t - session.startedAt < options.sessionIntervalMs) {
-      const at = log.entries.indexOf(session.entry);
-      if (source === 'app') open = at === log.entries.length - 1;
-      else open = at >= 0 && !log.entries.slice(at + 1).some((e) => ENDS_UNSAVED.has(e.source));
-    }
-    if (open && session!.entry.hash === hash) {
-      session!.lastAt = t;
-      return session!.entry;
-    }
-    if (!open && source !== 'delete' && source !== 'restore' && onDisk?.hash === hash) {
-      if (coalesced) sessions.delete(k);
-      return onDisk;
+    const latest = log?.entries.at(-1);
+    if (source === 'local-unsaved') {
+      if (latest?.hash === hash && latest.source !== 'delete') return latest;
+    } else if (source !== 'delete' && source !== 'restore' && onDisk?.hash === hash) {
+      // Saving the disk text again can still close a newer draft.
+      if (source !== 'app' || latest === onDisk) return onDisk;
     }
 
     const entry: HistoryEntry = { time: t, hash, source, size: bytes.length };
@@ -388,18 +353,10 @@ export function createHistory(options: HistoryOptions): History {
       log = { name: logName(path), path, entries: [entry] };
       logs.set(log.name, log);
       await appendLog(log.name, pathLine(path) + entryLine(entry));
-    } else if (open) {
-      const replaced = session!.entry;
-      log.entries = [...log.entries.filter((e) => e !== replaced), entry];
-      await rewriteLog(log);
-      await dropRefs([replaced]);
     } else {
       log.entries.push(entry);
       await appendLog(log.name, entryLine(entry));
     }
-    if (coalesced) sessions.set(k, open ? { entry, startedAt: session!.startedAt, lastAt: t } : { entry, startedAt: t, lastAt: t });
-    if (source !== 'app') appSessions.delete(k);
-    if (ENDS_UNSAVED.has(source)) unsavedSessions.delete(k);
     await enforceCap();
     changed(path);
     return entry;
@@ -415,8 +372,6 @@ export function createHistory(options: HistoryOptions): History {
     addRefs([entry]);
     log.entries.push(entry);
     await appendLog(log.name, entryLine(entry));
-    appSessions.delete(key(path));
-    unsavedSessions.delete(key(path));
     changed(path);
   }
 
@@ -498,11 +453,6 @@ export function createHistory(options: HistoryOptions): History {
           await appendLog(newName, pathLine(newPath));
         }
       }
-      for (const sessions of [appSessions, unsavedSessions]) {
-        const s = sessions.get(key(oldPath));
-        sessions.delete(key(oldPath));
-        if (s) sessions.set(key(newPath), s);
-      }
       touched.add(key(oldPath));
       touched.add(key(newPath));
       changed(oldPath);
@@ -533,13 +483,7 @@ export function createHistory(options: HistoryOptions): History {
       ),
     afterWrite: (path: WsPath, text: string, source: WriteSource) =>
       safely('afterWrite', () =>
-        serial(async () => {
-          if (source !== 'rewrite') return record(path, text, source === 'restore' ? 'restore' : 'app');
-          // A link rewrite is its own version: the typing before it stays, and typing after it starts anew.
-          appSessions.delete(key(path));
-          await record(path, text, 'app');
-          appSessions.delete(key(path));
-        }),
+        serial(() => record(path, text, source === 'restore' ? 'restore' : 'app')),
       ),
     beforeDelete: (path) =>
       safely('beforeDelete', () =>
@@ -650,10 +594,6 @@ export function createHistory(options: HistoryOptions): History {
           );
         }
       }
-    },
-
-    noteRead(path) {
-      unsavedSessions.delete(key(path));
     },
 
     setMaxBytes: (bytes) =>

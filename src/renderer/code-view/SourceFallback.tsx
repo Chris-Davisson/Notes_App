@@ -1,5 +1,5 @@
 import { editorHistory, historySlot } from '../buffer-store/editor-history';
-import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, unlimitedHistory } from '../view-renderers/undo-budget';
+import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, emptyHistory, unlimitedHistory } from '../view-renderers/undo-budget';
 import { ThemeContext } from '../theme-engine/context';
 import { vimPreference } from '../view-renderers/vim';
 import { useContext, useEffect, useRef } from 'react';
@@ -49,7 +49,8 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
     const vim = vimPreference(engine);
     const previous = readOnly ? undefined : histories.take(buffers, path, buffer.text);
     const undoSlot = new Compartment();
-    const undoBudget = new CodeMirrorUndoBudget(undoSlot, () => editorHistory(buffers).limit);
+    const budget = editorHistory(buffers).track(path, limit => undoBudget.enforce(view, limit));
+    const undoBudget = new CodeMirrorUndoBudget(undoSlot, budget.update);
     const view: EditorView = new EditorView({
       parent: host.current,
       doc: buffer.text,
@@ -63,13 +64,13 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
         }]),
         EditorView.updateListener.of((update) => {
           undoBudget.track(update);
+          listeners.forEach((listener) => listener());
           if (!update.docChanged) return;
           formatter.cancel();
           if (!update.transactions.some((tr) => tr.isUserEvent('external'))) {
             previewSource = null;
             buffers.edit(path, update.state.sliceDoc(), 'user');
           }
-          listeners.forEach((listener) => listener());
         }),
       ],
     });
@@ -83,9 +84,15 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
     if (!previous && buffer.state === 'clean') formatter.run(true);
     const unsubscribe = buffers.subscribe(path, (event) => {
       const text = event.type === 'reloaded' ? event.newContent : event.type === 'changed' ? event.buffer.text : null;
-      if (text === null || text === previewSource || text === view.state.sliceDoc()) return;
+      if (text === null || text === previewSource || (event.type !== 'reloaded' && text === view.state.sliceDoc())) return;
       previewSource = null;
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, userEvent: 'external', annotations: Transaction.addToHistory.of(false) });
+      view.dispatch({
+        ...(text !== view.state.sliceDoc() ? { changes: { from: 0, to: view.state.doc.length, insert: text } } : {}),
+        effects: undoSlot.reconfigure(historyField.init(() => emptyHistory())),
+        userEvent: 'external',
+        annotations: Transaction.addToHistory.of(false),
+      });
+      undoBudget.reset(0);
     });
     const stopUndo = registerUndoRedo(viewKey, {
       focus: () => view.focus(),
@@ -101,10 +108,9 @@ export default function SourceFallback({ path, buffers, viewKey, autoFocus, onRe
     if (autoFocus) view.focus();
     onReady?.();
     return () => {
-      if (!readOnly && previewSource === null && (undoDepth(view.state) || redoDepth(view.state))) {
+      if (budget.release() && !readOnly && previewSource === null && (undoDepth(view.state) || redoDepth(view.state))) {
         histories.save(buffers, path, view.state.sliceDoc(), view.state.field(historyField), codeMirrorHistoryBytes(view.state));
       }
-      undoBudget.stop();
       formatter.cancel();
       unsubscribe();
       stopUndo();

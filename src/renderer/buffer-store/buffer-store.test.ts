@@ -5,6 +5,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { FileChange } from '../../contracts/watcher';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createBufferStore } from '.';
+import { historySlot } from './editor-history';
 
 const DEBOUNCE = 500;
 const p = (s: string) => s as WsPath;
@@ -58,7 +59,8 @@ function fakeApi(files: Record<string, string>) {
     disk.set(path, { text, mtimeMs });
     externalListener?.([{ type: 'update', stat: { path: p(path), kind: 'file', size: text.length, mtimeMs } }]);
   };
-  return { api: { invoke, on } as never, invoke, disk, writes, agentWrites, pauseNext };
+  const emitExternal = (changes: FileChange[]) => externalListener?.(changes);
+  return { api: { invoke, on } as never, invoke, disk, writes, agentWrites, emitExternal, pauseNext };
 }
 
 let events: BufferEvent[];
@@ -555,5 +557,16 @@ describe('edits during disk operations', () => {
     store.edit(p('Notes/Board.kanban'), 'dirty', 'user');
     expect(store.hasUnsaved(p('notes/board.kanban'))).toBe(true);
     expect(store.hasUnsaved(p('other.md'))).toBe(false);
+  });
+
+  it('keeps cached undo across external directory updates while invalidating deleted folders', () => {
+    const { store, emitExternal } = setup({ 'docs/note.md': 'hello' });
+    const slot = historySlot<string>('markdown');
+    slot.save(store, p('docs/note.md'), 'hello', 'saved', 10);
+    emitExternal([{ type: 'update', stat: { path: p('docs'), kind: 'dir', size: 0, mtimeMs: 2000 } }]);
+    expect(slot.take(store, p('docs/note.md'), 'hello')).toBe('saved');
+    slot.save(store, p('docs/note.md'), 'hello', 'saved-again', 10);
+    emitExternal([{ type: 'delete', path: p('docs') }]);
+    expect(slot.take(store, p('docs/note.md'), 'hello')).toBeUndefined();
   });
 });
