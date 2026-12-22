@@ -142,6 +142,13 @@ try {
   const fitted = await enlarged.boundingBox();
   await viewer.getByText('Zoom in').click();
   assert.ok((await enlarged.boundingBox()).width > fitted.width);
+  const frame = viewer.locator('.note-viewer-frame');
+  const box = await frame.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 3, box.y + box.height / 2, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(await frame.evaluate(el => el.scrollLeft > 0));
   await viewer.getByText('Fit image').click();
   await page.keyboard.press('Escape');
   await viewer.waitFor({ state: 'detached' });

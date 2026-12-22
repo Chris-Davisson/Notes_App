@@ -130,3 +130,44 @@ it('offers copyable examples only in Docs and keeps code inert', () => {
   expect(show('docs', '<pre>first\n  second</pre>', 'Guide.html' as WsPath)).toContain('<code>first\n  second</code>');
   expect(show('reader', source)).not.toContain('>Copy</button>');
 });
+
+describe('Docs interactions', () => {
+  it('keeps language labels separate from the selected example', () => {
+    const source = ':::tabs\n```sh npm\nnpm install\n```\n```sh pnpm\npnpm install\n```\n:::';
+    const docs = show('docs', source);
+    expect(docs).toContain('role="tablist"');
+    expect(docs).toContain('>npm</button>');
+    expect(docs).toContain('>pnpm</button>');
+    expect(docs).toContain('npm install');
+    expect(docs).not.toContain('pnpm install');
+    expect(show('print', source)).toContain('pnpm install');
+  });
+
+  it('keeps rich details, API tables and numbered steps in the document', () => {
+    const source = [
+      ':::details Help\n\nRead **this**.\n\n:::',
+      ':::api GET /health\n\n| Key | Value |\n| --- | --- |\n| status | 200 |\n\n:::',
+      ':::step Install\nGet the client.\n:::',
+      ':::step Run\nStart it.\n:::',
+    ].join('\n\n');
+    const docs = show('docs', source);
+    expect(docs).toContain('<strong>this</strong>');
+    expect(docs).toContain('GET /health');
+    expect(docs).toContain('<td>200</td>');
+    expect(docs).toContain('<b>1</b>Install');
+    expect(docs).toContain('<b>2</b>Run');
+    expect(docs).not.toContain(':::');
+  });
+
+  it('does not swallow unterminated or invalid groups or parse HTML text as directives', () => {
+    expect(show('docs', ':::tabs\n\nKeep this text.\n\n:::')).toContain('Keep this text.');
+    expect(show('docs', ':::details Help\n\n## Still visible')).toContain(':::details Help');
+    expect(show('docs', '<p>:::step Test</p><p>body</p><p>:::</p>', 'test.html' as WsPath)).not.toContain('<details');
+  });
+
+  it('gives duplicate headings distinct link targets', () => {
+    const docs = show('docs', '# Guide\n\n## Get started\n\n## Get started');
+    expect(docs).toContain('data-slug="get-started"');
+    expect(docs).toContain('data-slug="get-started-1"');
+  });
+});

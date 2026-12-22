@@ -231,7 +231,7 @@
   max-height: 100%;
   cursor: zoom-in;
 }
-.note-viewer-frame[data-zoom="true"] img { max-width: none; max-height: none; min-width: 150%; cursor: zoom-out; }
+.note-viewer-frame[data-zoom="true"] img { max-width: none; max-height: none; min-width: 150%; cursor: grab; touch-action: none; }
 .note-caption { max-height: 20vh; overflow: auto; }
 
 .note-page :is(figure, .note-footnote, .note-mark-entry) { position: relative; }
@@ -324,3 +324,4 @@
   background-color: var(--color-border);
 }
 
+.note-viewer-frame[data-zoom="true"] img:active { cursor: grabbing; }

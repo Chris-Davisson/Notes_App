@@ -15,6 +15,7 @@ import { usePageText } from './page-text';
 import { PreferencesPanel, usePreferences } from './preferences';
 import { usePreviews } from './previews';
 import { useTaskMenu } from './task-menu';
+import { DocsContents } from './templates/docs/DocsContents';
 import { templates } from './templates';
 import '../rich-editor/rich-doc.css';
 import './note-view.css';
@@ -131,6 +132,12 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     }
     if (el.closest('[data-wiki]')) return wiki(el, true, event.metaKey || event.ctrlKey);
     const href = el.closest<HTMLElement>('[data-href]')?.dataset.href;
+    if (has('examples') && note.markdown && href?.startsWith('#')) {
+      let slug = href.slice(1);
+      try { slug = decodeURIComponent(slug); } catch { /* Literal percent. */ }
+      const anchor = page.current!.querySelector<HTMLElement>(`.docs-anchor[data-slug="${CSS.escape(slug)}"]`);
+      if (anchor?.nextElementSibling instanceof HTMLElement) return jumpTo(anchor.nextElementSibling);
+    }
     if (!note.markdown && href?.startsWith('#')) {
       let id = href.slice(1);
       try { id = decodeURIComponent(id); } catch { /* Literal percent in an id. */ }
@@ -163,14 +170,18 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     } else if (e.key === 'Enter' && el.matches('[role=link]')) el.click();
   };
 
+  const titled = useMemo(() => [{ title: note.title, depth: 1, block: -1 }, ...note.sections], [note]);
   const contents = (title: boolean, heading?: string, smooth = false) => {
-    const sections = title ? [{ title: note.title, depth: 1, block: -1 }, ...note.sections] : note.sections;
-    return sections.length > 1 && <Contents sections={sections} current={current} heading={heading} jump={block => {
+    const sections = title ? titled : note.sections;
+    if (sections.length < 2) return null;
+    const jump = (block: number) => {
       setPanel(null);
       const target = page.current!.querySelector<HTMLElement>(`[data-block="${block}"] :is(h1, h2, h3)`);
       if (target) jumpTo(target, smooth);
       if (block === -1) viewport.current!.scrollTop = 0;
-    }} />;
+    };
+    const props = { sections, current, heading, jump };
+    return has('examples') ? <DocsContents note={note} {...props} /> : <Contents {...props} />;
   };
 
   const sideNotes = (notes: string[], i: number) => notes.map(id => (

@@ -51,7 +51,7 @@ Views that need text share one `FileBuffer` per open path.
 
 | Extension / Kind | Default View | Switchable Views | Notes |
 | :--- | :--- | :--- | :--- |
-| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `code` (Text), and the looks `reader` (Reader), `article` (Wiki), `docs` (Docs), `print` (Print) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` or `layout: docs` frontmatter open in Wiki or Docs (`src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
+| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `code` (Text), and the looks `reader` (Reader), `article` (Wiki), `docs` (Docs), `print` (Print) | CodeMirror live preview over raw file text; no Rich view. When neither a per-file nor an extension default is set, notes with `layout: article` or `layout: docs` frontmatter open in Wiki or Docs (`src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
 | `.txt` | `code` (Text) | — | Plain text in Monaco with a CodeMirror fallback |
 | `.docx` | `rich` (Rich) | `markdown`, `media` | Read/written as Markdown via `src/main/rich-docs`; `media` shows Office preview |
 | `.rtf` | `rich` (Rich) | `markdown` | Read/written as Markdown via `src/main/rich-docs` |
@@ -70,7 +70,7 @@ In Notebook, the pane header shows Code only for extensions that default to Code
 
 ### Looks
 
-A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Docs, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. Reader, Wiki, Docs and Print follow the current buffer without mounting editors or registering undo handlers. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
+A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Each look has its own layout and stylesheet. App components supply interactions selected by the template’s `data-tools` attribute. Docs groups code examples and disclosures at render time, preserving the original block positions. Wiki cards use the Wiki template with display-only slots. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. Reader, Wiki, Docs and Print follow the current buffer without mounting editors or registering undo handlers. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
 
 ## 2. Process boundaries
 

@@ -1,5 +1,7 @@
 # One note, many views. What should Reader and Wiki share?
 
+> **Historical record.** This document describes earlier editing experiments. Reader, Wiki, Docs and Print are now read-only. See [current layouts and editing behavior](note-templates.md#choosing-a-layout).
+
 **Notes App · Open design paper · Draft 0.3 · Round 4**
 
 **Latest discussion** — Round 3 reports lost typing and undo in two Reader panes. Round 4 recommends prioritizing editing reliability and deferring a persistent model. The owner has yet to decide whether Reader and Wiki need continuous editing across blocks. See the end of Section 9 for the decision and tests.

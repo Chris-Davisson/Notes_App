@@ -35,7 +35,7 @@ function converter(targets: Targets) {
       case 'strong': return wrap('strong');
       case 'delete': return wrap('del');
       case 'inlineCode': return [h('code', {}, [node.value], at)];
-      case 'code': return [h('pre', { 'data-language': node.lang ?? '' }, [h('code', {}, [node.value])], at)];
+      case 'code': return [h('pre', { 'data-language': node.lang ?? '', 'data-meta': node.meta }, [h('code', {}, [node.value])], at)];
       case 'blockquote': return [callout(node, all) ?? h('blockquote', {}, all(node.children), at)];
       case 'list': return wrap(node.ordered ? 'ol' : 'ul', { start: node.ordered && node.start != null && node.start !== 1 ? String(node.start) : null });
       case 'listItem': return wrap('li', { 'data-checked': node.checked == null ? null : String(node.checked) });

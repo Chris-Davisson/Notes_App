@@ -1,6 +1,6 @@
 # Notes as HTML templates
 
-> **Status:** built on the `note-templates` branch. [Progress](#progress) says what is left. The recipe for a new look is in the [note-view guide](../src/renderer/note-view/BLOCK.md).
+For a working example, open the [software note](software-note.md) and choose **Docs**. For implementation details, see the [note-view guide](../src/renderer/note-view/BLOCK.md).
 
 ## The idea
 
@@ -10,14 +10,14 @@ Markdown ─┐
 HTML ─────┘   (in memory only)       (HTML layout + CSS)
 ```
 
-A file has one Markdown editor and one Text view. Every formatted view is a template over the same HTML tree.
+Markdown and HTML files share four read-only layouts. Edit Markdown in **Markdown** or **Text** and HTML in **Code**. The separate **Web** view opens HTML in a sandbox.
 
 ## Rules
 
 1. **The file is the original.** The tree is rebuilt from it and never saved.
 2. **Source positions stay in the tree.** Wiki tasks use them to locate the original Markdown.
-3. **A template is a layout file and a stylesheet.** The layout places slots. A new look needs no other app code besides its line in the list of views.
-4. **Nothing in a note can run.** HTML goes through an allowlist and is drawn as React elements, never inserted as markup.
+3. **Templates control presentation.** Each folder contains an HTML layout and CSS. App components can add interactions such as code tabs and section search. Register the view in `LOOKS` and import its stylesheet in the [template registry](../src/renderer/note-view/templates/index.ts).
+4. **Only the app supplies interactions in these layouts.** HTML passes through an allowlist and renders as React elements. Scripts, page styles and event handlers from the file are discarded.
 
 ## Layers
 
@@ -27,40 +27,41 @@ A file has one Markdown editor and one Text view. Every formatted view is a temp
 | Sources | `src/shared/note-html/from-markdown.ts`, `from-html.ts` | Turn a file into blocks of semantic HTML |
 | Note | `src/shared/note-html/note.ts` | Title, properties, figures, sections and numbered notes. The same rules for both sources |
 | Draw | `src/renderer/note-view/draw.tsx` | Tree to React. Resolves images and links in the workspace. Board cards use it too |
-| Templates | `src/renderer/note-view/templates/` | One `.html` and one `.css` file per look |
+| Templates | `src/renderer/note-view/templates/` | Each look has a folder containing `index.html`, `styles.css` and optional app components |
 | View | `src/renderer/note-view/NoteView.tsx` | Fills the slots and runs the shared behaviour |
 
-## Decisions
+## Choosing a layout
 
-- The views stay separate choices in the pane header (`reader`, `article`, `print`), so saved tabs, per-file defaults and `layout: article` keep working.
-- Reader, Wiki, Docs and Print are read-only. A separate Markdown or Text pane can edit the same file.
-- HTML files are read-only in the templates. Switch to Code to edit them.
-- The HTML parser is the `@lezer/html` parser already used by the editor. It keeps source positions, which `DOMParser` does not.
-- Optional behaviour is named by the template in `data-tools`, so a look can leave it out.
-- A tab keeps its place when the look changes. Before, Wiki forgot its place on restart and Reader panes on the same file could move each other.
-- Article is now labelled Wiki. Its saved name is still `article`.
-- The app says "side note" everywhere. In the file it is still a Markdown footnote, so other apps can read it.
-- Pictures enlarge on click in every look, not only in Reader.
-- AI tasks get the lead as written, without link definitions from the end of the file.
+| View | Saved name | Features |
+| --- | --- | --- |
+| Reader | `reader` | Typography, highlights, side notes and linked-note previews |
+| Wiki | `article` | Info box, backlinks and Markdown AI tasks |
+| Docs | `docs` | Searchable outline, code examples, linked-note previews, backlinks and expandable groups |
+| Print | `print` | Single-column page with side notes at the end |
 
-## Progress
+For Markdown, a per-file **Default** takes priority over the extension preference. With both unset, YAML frontmatter can request Wiki with `layout: article` or Docs with `layout: docs`. Obsidian Kanban notes open as boards. HTML files normally open in **Web**.
 
-- [x] HTML layer for Markdown and HTML, with tests
-- [x] Draw layer, and board cards moved onto it. Output matched the old renderer on all the Markdown in this repository
-- [x] Template layer and `NoteView`
-- [x] Reader and Wiki as templates, with the old suites passing. Only their selectors changed
-- [x] Print, as a template only. It needed no other code
-- [x] HTML files open in the templates
-- [x] `article-view` and `reader-view` removed
-- [x] Full checks, typing speed measured, block docs updated
+Each tab keeps its reading position when switching layouts. All four layouts can display a live buffer being edited in another pane. Undo belongs to the editor. Click an image to enlarge it, zoom in and drag to pan. Press Escape to return.
 
-Not done:
-
-- Templates are built in. Letting people add their own needs a place to keep them and a check on their HTML and CSS.
-- Print is a look on screen. There is no print or PDF command yet.
-- Messy web pages are only as good as their markup. An `<article>` or `<main>` helps, because the rest of the page is left out.
-- Windows and VoiceOver were not tested, and the packaged app was not built.
+Templates ship with the app. Print provides an on-screen layout. For HTML extraction, a single visible article is preferred. When several articles share a page, the reader keeps them together in their main content area or body.
 
 ## Checks
 
-The desktop tests cover switching looks, navigation, split-pane updates, Markdown side notes and undo isolation. Run them with `npm run test:desktop`.
+The desktop tests cover switching looks, navigation, split-pane updates, Markdown side notes and undo isolation. [The layout test](../scripts/desktop/looks.mjs) also opens the starter note and checks its tabs, steps, API table and disclosures. Run them with `npm run test:desktop`.
+
+## Writing software documentation
+
+Open [the example](software-note.md) in **Docs**. Use **Markdown** or **Text** for editing. Add `layout: docs` to the YAML frontmatter for automatic opening unless a saved view takes priority.
+
+Use top-level headings through level three for navigation. With at least one section after the title, the outline appears on the right or under **Table of contents** in narrow panes. Search filters the outline by heading and section text. Press Enter to jump to the first result. The # button beside a Markdown section heading copies a local fragment for a link like `[Quick start](#quick-start)`. Hover over or focus a wiki link in the body to preview a linked Markdown note. Click to pin it or Cmd/Ctrl+click to open it. Click a local diagram to enlarge it, then zoom in and drag to pan.
+
+Start a group on its own line and close it with `:::`. Leave a blank line on either side of the body for formatted text. Keep groups separate and put headings outside them.
+
+| Opening line | Effect |
+| --- | --- |
+| `:::tabs` | Groups fenced examples. Put a tab label after each language, such as `sh npm`. |
+| `:::details Troubleshooting` | Collapses the explanation under the supplied title. |
+| `:::step Install the client` | Numbers expandable instructions in document order. |
+| `:::api GET /health` | Groups a route's parameters, responses and examples. |
+
+Add `{2,4-6}: Check these values` after a fence language or tab label to mark lines and include a short explanation. Copy always uses the raw code. Wrap only changes its display. Examples over 32,000 characters use plain text. Syntax highlighting supports JavaScript, TypeScript, JSX, TSX, JSON, HTML and CSS. Other languages still support wrapping and copying. Other looks display the group markers as text. HTML files support the outline and code controls, while the groups are specific to Markdown.

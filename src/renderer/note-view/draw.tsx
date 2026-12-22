@@ -4,7 +4,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { WhiteboardFiles } from '../../contracts/views';
 import { type Element, type Html, text } from '../../shared/note-html/tree';
 import { resolveLinkTarget, targetSuffix, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
-import { CodeExample } from './CodeExample';
+import { CodeExample } from './templates/docs/CodeExample';
 import { SvgSequence } from '../view-renderers/SvgSequence';
 import { cycleInterval } from '../view-renderers/svg-frames';
 
@@ -103,7 +103,7 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
         return alt || url ? <span {...anchors} className="rich-image is-missing">{alt || url}</span> : null;
       }
       case 'pre': return ctx?.examples && ctx.links === 'click'
-        ? <div {...anchors} className="docs-example"><CodeExample language={attrs['data-language'] ?? ''} source={text(node)} /></div>
+        ? <div {...anchors} className="docs-example"><CodeExample meta={attrs['data-meta'] ?? ''} language={attrs['data-language'] ?? ''} source={text(node)} /></div>
         : <pre {...anchors} className="rich-code" data-language={attrs['data-language']}><code>{text(node)}</code></pre>;
       case 'code': return 'data-raw' in attrs ? <code {...anchors} className="rich-raw-inline">{text(node)}</code> : <code {...anchors}>{text(node)}</code>;
       case 'table': return <table {...anchors} className="rich-table">{all(children)}</table>;

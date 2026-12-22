@@ -5,17 +5,37 @@ tags: [API, TypeScript]
 ---
 # Local API client
 
-Use this example when setting up a new development machine. Replace the host, port and health endpoint with the ones your service uses.
+Use this guide when setting up a new development machine. Replace the host, port and health endpoint with your service's values. If the server is already running, skip to [Configuration](#configuration).
 
 ## Quick start
 
-Start the development server, then check its health endpoint from a second terminal.
+:::step Start the server
 
-```sh
+From the project directory, run the development script defined in `package.json`. Leave the terminal open and check the port in the startup log.
+
+:::
+
+:::step Check the connection
+
+In a second terminal, request `/health` using one of the examples below. Expect a status of `200` before connecting the client.
+
+:::
+
+:::tabs
+```sh curl
 curl -i http://localhost:3000/health
 ```
+```js JavaScript
+const result = await fetch("http://localhost:3000/health");
+console.log(result.status);
+```
+```python Python
+from urllib.request import urlopen
 
-Expect an HTTP `200` response before connecting the client.
+with urlopen("http://localhost:3000/health", timeout=5) as result:
+    print(result.status)
+```
+:::
 
 ## Configuration
 
@@ -26,7 +46,7 @@ Expect an HTTP `200` response before connecting the client.
 
 ### Example request
 
-```ts
+```ts {5-6}: The request uses the configured host and cancels after five seconds.
 const baseUrl = "http://localhost:3000";
 const timeoutMs = 5000;
 
@@ -38,8 +58,39 @@ async function checkHealth(): Promise<number> {
 }
 ```
 
+## API reference
+
+:::api GET /health
+
+This example endpoint accepts no parameters. It returns a JSON object with a single `status` field.
+
+| HTTP status | Meaning |
+| --- | --- |
+| 200 | The service is ready |
+| 503 | A dependency is unavailable |
+
+```json
+{ "status": "ready" }
+```
+
+:::
+
 ## Troubleshooting
 
-- **Connection refused** — Check the port in the server startup log.
-- **404** — Check whether the service mounts its routes under a prefix like `/api`.
-- **Timeout** — Compare the request duration with the server log before raising the limit.
+:::details Connection refused
+
+Check the port in the startup log. Update the client’s `baseUrl` to match it.
+
+:::
+
+:::details 404 response
+
+Check whether the service mounts its routes under a prefix like `/api`.
+
+:::
+
+:::details Request timeout
+
+Compare the request duration with the server log before raising the timeout.
+
+:::

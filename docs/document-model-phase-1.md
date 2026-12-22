@@ -1,12 +1,14 @@
 # Phase 1 · Shared note interpretation
 
+> **Historical record.** This document describes earlier editing experiments. Reader, Wiki, Docs and Print are now read-only. See [current layouts and editing behavior](note-templates.md#choosing-a-layout).
+
 - [x] Review the design conversation and audit both builders, source editing and margin actions.
 - [x] Run common fixtures against both views.
 - [x] Share title, metadata, section and figure interpretation and full-file positions.
 - [x] Align footnote handling and stabilize highlight anchors.
 - [x] Verify cards, editor and desktop layouts. Record results and limitations.
 
-The working tree includes the rollback to the lower Markdown editor and new Reader margin controls. Both stay in place. The original discussion is historical.
+At the time of this phase, the working tree included the rollback to the lower Markdown editor and new Reader margin controls.
 
 ## What shipped
 

@@ -82,7 +82,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `minPaneSizePx` | 160 px | Smallest a pane can be dragged to in a split |
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `readingPlacePollMs` | 1500 ms | Interval between page checks for the PDF reading position |
-| `readingPageFrameMs` | 16 ms | A Reader or Wiki page that takes longer than this to rebuild waits for a pause in typing |
+| `readingPageFrameMs` | 16 ms | Any formatted note view that takes longer than this to rebuild waits for a pause in typing in the editor |
 | `readingPagePauseMs` | 150 ms | Length of that pause |
 | `codeCopyFeedbackMs` | 2000 ms | How long Docs shows the result of copying a code example |
 | `svgFrameMs` | 500 ms | Default interval between numbered SVG frames in articles and Preview |
@@ -195,7 +195,7 @@ Each block links to its local `BLOCK.md`. The process column identifies the sour
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections | [Details](../src/main/context-bundler/BLOCK.md) |
 | `search-view` | renderer | Saved-text queries, snippets, indexing state and Retry | [Details](../src/renderer/search-view/BLOCK.md) |
 | `links-panel` | renderer | Incoming links, outgoing links and board edges in the sidebar | [Details](../src/renderer/links-panel/BLOCK.md) |
-| `note-view` | renderer | Markdown and HTML files as formatted HTML in the Reader, Wiki and Print templates, with margins, highlights, backlinks and AI tasks | [Details](../src/renderer/note-view/BLOCK.md) |
+| `note-view` | renderer | Markdown and HTML files as formatted HTML in the Reader, Wiki, Docs and Print templates, with layout-specific navigation, code examples, highlights, backlinks and AI tasks | [Details](../src/renderer/note-view/BLOCK.md) |
 | `terminal-host` | main | Shell selection and terminal sessions using `node-pty` | [Details](../src/main/terminal-host/BLOCK.md) |
 | `terminal-view` | renderer | Terminal tabs, session registry and `xterm.js` view | [Details](../src/renderer/terminal-view/BLOCK.md) |
 

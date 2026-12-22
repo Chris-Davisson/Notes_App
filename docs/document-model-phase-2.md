@@ -1,5 +1,7 @@
 # Phase 2 · Moving around a note
 
+> **Historical record.** This document describes earlier editing experiments. Reader, Wiki, Docs and Print are now read-only. See [current layouts and editing behavior](note-templates.md#choosing-a-layout).
+
 Reader and Wiki already agreed on content after [Phase 1](document-model-phase-1.md). This phase compared their HTML and CSS in the running app, starting with figures, captions, navigation and note references. Each was checked with the keyboard, in narrow panes and by jumping to its source. Markdown stays authoritative and each view keeps its own layout.
 
 ## What the comparison found

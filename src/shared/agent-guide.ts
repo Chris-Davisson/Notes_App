@@ -16,11 +16,17 @@ A .canvas file alone does not establish that Obsidian or its plugins are install
 - For a wiki, inspect backlinks and search for existing notes first. Preview drafts with draft_note or preview_wiki. Use exact target paths and verify the saved links.
 - Markdown notes use .md, .markdown or .mdx. Plain text uses .txt.
 
+## Software documentation
+
+Use an ordinary Markdown note with \`layout: docs\` in YAML frontmatter to request the Docs view. Saved view preferences take priority. Use headings through level three for navigation and fenced examples with a language for copying and wrapping.
+
+For code alternatives, surround adjacent fenced examples with \`:::tabs\` and \`:::\` on separate lines. Put a tab label after each language. For expandable content, start with \`:::details Title\`, \`:::step Title\` or \`:::api GET /path\`. Leave blank lines around the body and close with \`:::\`. Keep groups separate and headings outside them.
+
 ## Wiki articles
 
 A wiki article is an ordinary Markdown note that opens as an encyclopedia-style page. Use one for a page about a single subject: a person, place, concept, project or thing. Use a plain note for meetings, logs and to-do lists.
 
-- \`layout: article\` in the frontmatter makes the note open as an article. Add it to turn an existing note into one.
+- \`layout: article\` in the frontmatter requests the Wiki view unless a saved view takes priority. Add it to turn an existing note into one.
 - \`summary\` shows under the title. \`aliases\` lists other names. \`tags\` show as chips. \`image\` is a relative path to an image in the info box.
 - Every other property becomes an info box row; \`first-observed: 1880\` shows as *First observed*. Keep values short.
 - Start with \`# Title\`, then a lead that names the subject in bold and says what it is in the first sentence.

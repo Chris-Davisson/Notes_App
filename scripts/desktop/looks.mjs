@@ -32,8 +32,10 @@ try {
   await writeFile(join(workspace, 'Title.md'), '# Title[^a]\n\nBody\n\n[^a]: Title source\n');
   const example = 'const config = {\n  url: "' + 'x'.repeat(160) + '"\n};';
   const guide = '---\nlayout: docs\nsummary: Client setup\ntags: [API]\n---\n# Client SDK\n\n## Setup\n\n' +
-    '```ts\n' + example + '\n```\n\n### Options\n\n| Key | Type |\n| --- | --- |\n| url | string |\n\n' + long;
+    ':::tabs\n```ts TypeScript {2}: Configure the URL\n' + example + '\n```\n```js JavaScript\nconst url = 1;\n```\n:::\n\n' +
+    ':::details Troubleshooting\nCheck the port.\n:::\n\nSee [[River]] and [options](#options).\n\n### Options\n\n| Key | Type |\n| --- | --- |\n| url | string |\n\n' + long;
   await writeFile(join(workspace, 'Guide.md'), guide);
+  await writeFile(join(workspace, 'Starter.md'), await readFile(new URL('../../docs/software-note.md', import.meta.url)));
   await writeFile(join(workspace, 'Falls.html'), html);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -151,6 +153,23 @@ try {
   await docs.getByRole('button', { name: 'Copy', exact: true }).click();
   await docs.getByText('Copied', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.example), example);
+  assert.ok(await docs.locator('.docs-mark').count());
+  const ts = docs.getByRole('tab', { name: 'TypeScript' });
+  await ts.press('ArrowRight');
+  assert.equal(await docs.locator('pre code').textContent(), 'const url = 1;');
+  await ts.click();
+  await docs.getByText('Troubleshooting').click();
+  await docs.getByText('Check the port.').waitFor();
+  await docs.getByText('River', { exact: true }).hover();
+  await docs.locator('.note-preview').waitFor();
+  await docs.locator('.note-preview').getByText('Close').click();
+  await docs.getByRole('button', { name: 'Copy link #options' }).click();
+  assert.equal(await page.evaluate(() => window.example), '#options');
+  await docs.getByRole('link', { name: 'options', exact: true }).click();
+  await docs.locator('h3:focus').waitFor();
+  const search = docs.getByRole('searchbox');
+  await search.fill('Mile 4');
+  assert.equal(await docs.locator('.docs-rail nav button').count(), 1);
   await docs.locator('.docs-rail').getByText('Mile 4').click();
   await docs.locator('.docs-rail [aria-current]', { hasText: 'Mile 4' }).waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(870, 800));
@@ -158,10 +177,21 @@ try {
   await docs.locator('.note-popover').getByText('Setup', { exact: true }).click();
   assert.ok(await docs.locator('pre').evaluate(el => el.scrollWidth > el.clientWidth));
   assert.ok(await docs.locator('.note-scroll').evaluate(el => el.scrollWidth === el.clientWidth));
+  await docs.getByRole('button', { name: 'Wrap' }).click();
+  assert.ok(await docs.locator('pre').evaluate(el => el.scrollWidth === el.clientWidth));
   await docs.getByText('Client setup').dblclick();
   assert.equal(await page.locator('.cm-content, .monaco-editor').count(), 0);
   assert.equal(await readFile(join(workspace, 'Guide.md'), 'utf8'), guide);
   console.log('OK  Docs opens automatically, highlights and copies code, and adapts to narrow panes');
+  await open('Starter.md');
+  await docs.locator('.note-title', { hasText: 'Local API client' }).waitFor();
+  assert.equal(await docs.locator('.docs-step').count(), 2);
+  assert.equal(await docs.locator('.docs-details').count(), 3);
+  await docs.getByRole('tab', { name: 'Python' }).click();
+  await docs.locator('.docs-tabs pre', { hasText: 'urlopen' }).waitFor();
+  await docs.getByText('GET /health', { exact: true }).click();
+  await docs.locator('.docs-api td', { hasText: '503' }).waitFor();
+  assert.equal(await docs.locator('.note-page').getByText(':::', { exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 } finally {
   await app?.close();

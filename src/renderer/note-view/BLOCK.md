@@ -13,7 +13,7 @@ Show a Markdown or HTML file as formatted HTML in one of several looks. Reader, 
 ## Adding a look
 
 1. Add its name to `LOOKS`. The key is saved with tabs and default views, so keep it once released.
-2. Add `<name>.html` and `<name>.css` to `templates/`, and import the stylesheet in `templates/index.ts`. Start its selectors with `.look-<name>`.
+2. Add `index.html` and `styles.css` to `templates/<name>/`, and import the stylesheet in `templates/index.ts`. Start its selectors with `.look-<name>`.
 
 Print is the smallest example. `looks.test.tsx` checks each look automatically.
 
@@ -31,7 +31,7 @@ The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the pa
 | `<note-bar>` | A toolbar | `show` picks from `contents place time appearance` |
 | `<note-pinned>` | A pinned preview | |
 
-`data-tools` on `<article>` turns on `margin` (side notes and pictures), `highlights`, `previews`, `examples` (copyable code with syntax highlighting) and `tasks` (local AI tasks on right-click). A stylesheet with margins beside the page sets `--beside: 1` on `.note-page` at that width, which lets previews open on hover.
+`data-tools` on `<article>` turns on `margin` (side notes and pictures), `highlights`, `previews`, `examples` (Docs code controls, section search, heading links and Markdown groups) and `tasks` (local AI tasks on right-click). For templates with `previews`, `--beside: 1` on `.note-page` enables hover and focus previews. Reader sets it on wide pages. Docs sets it at every width and shows previews inline.
 
 ## Behavior
 
@@ -55,4 +55,8 @@ none
 
 ## Tests
 
-`src/shared/note-html/note-html.test.ts` covers both sources, positions, numbering and hostile or broken HTML. `looks.test.tsx` runs the same checks on every template and covers cards, covers, previews and highlight relocation. In `scripts/desktop/`, `looks.mjs` covers Print, HTML files and changing looks, `reader.mjs` covers Reader and restarts, `reading-navigation.mjs` covers contents, citations, read-only behavior and narrow panes, and `reading-undo.mjs` checks that a read-only pane reflects changes and leaves undo to the editor.
+`src/shared/note-html/note-html.test.ts` covers both sources, positions, numbering and hostile or broken HTML. `looks.test.tsx` runs the same checks on every template and covers cards, covers, previews and highlight relocation. In `scripts/desktop/`, `looks.mjs` covers Print, HTML files, changing looks, Docs interactions and the software note starter, `reader.mjs` covers Reader and restarts, `reading-navigation.mjs` covers contents, citations, read-only behavior and narrow panes, and `reading-undo.mjs` checks that a read-only pane reflects changes and leaves undo to the editor.
+
+## Interactive documentation
+
+The Docs template owns its code examples, search and Markdown directives in [templates/docs](templates/docs/). The [Docs components](templates/docs/interactions.tsx) group rendered blocks while preserving a slot for each original block in the shared reading layout. The source, cards and other looks stay unchanged. See the [software note](../../../docs/software-note.md) for examples. Only application components supply behavior. Fence metadata, labels and annotations are plain text.

@@ -1,17 +1,17 @@
 import { type Look, LOOKS } from '../../../contracts/view-renderers';
 import { parseHtml } from '../../../shared/note-html/from-html';
 import { elements, type Html } from '../../../shared/note-html/tree';
-import './article.css';
-import './docs.css';
-import './print.css';
-import './reader.css';
+import './article/styles.css';
+import './docs/styles.css';
+import './print/styles.css';
+import './reader/styles.css';
 
 /**
- * A look is `<name>.html` and `<name>.css` here, plus its name in `LOOKS`.
+ * A look is `<name>/index.html` and `styles.css` here, plus its name in `LOOKS`.
  * The HTML places slots (see BLOCK.md). `<main>` scrolls and `<article>` is the
  * page. A wrapper whose slots are all empty is left out.
  */
-const files = import.meta.glob<string>('./*.html', { query: '?raw', import: 'default', eager: true });
+const files = import.meta.glob<string>('./*/index.html', { query: '?raw', import: 'default', eager: true });
 
 export interface Template {
   layout: Html[];
@@ -21,7 +21,7 @@ export interface Template {
 }
 
 function read(look: string): Template {
-  const layout = parseHtml(files[`./${look}.html`]!);
+  const layout = parseHtml(files[`./${look}/index.html`]!);
   const all = elements(layout);
   return {
     layout,

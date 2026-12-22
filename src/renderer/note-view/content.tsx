@@ -1,6 +1,7 @@
 import { createElement, Fragment, type HTMLAttributes, type ReactNode, type RefAttributes } from 'react';
 import type { Note, Section } from '../../shared/note-html/note';
 import { type Element, elements, type Html, isBlank, isElement, text } from '../../shared/note-html/tree';
+import { interactiveBlocks } from './templates/docs/interactions';
 import { Icon } from '../styles/Icon';
 import { anchorProps, draw, type DrawContext, pictureOf } from './draw';
 
@@ -64,10 +65,11 @@ export function drawNote(note: Note, context: DrawContext) {
   };
   const ctx: DrawContext = { ...context, cite };
   const cover = note.cover && pictureOf(ctx, note.cover.children[0] as Element) ? <Figure node={note.cover} ctx={ctx} /> : null;
+  const blocks = note.blocks.map(block => drawBlock(block.node, ctx));
   return {
     cover,
     title: note.titleBlock ? draw(note.titleBlock.node.children, ctx) : note.title,
-    blocks: note.blocks.map(block => drawBlock(block.node, ctx)),
+    blocks: live && ctx.examples ? interactiveBlocks(note, blocks) : blocks,
     notes: new Map([...note.notes].map(([id, { body }]) => [id, draw(body, ctx)])),
     facts: note.facts.map(fact => ({ ...fact, values: fact.values.map(value => draw(value, ctx)) })),
   };

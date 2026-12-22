@@ -3,6 +3,8 @@
 | Topic | Reference |
 | --- | --- |
 | First launch, notes, sharing and commands | [User guide](../README.md) |
+| Reader, Wiki, Docs and Print | [Formatted views](note-templates.md) |
+| Software notes, code tabs and API references | [Formatting guide](note-templates.md#writing-software-documentation) and [starter note](software-note.md) |
 | Processes, startup, file access, view routing and builds | [Architecture](../ARCHITECTURE.md) |
 | Behavior settings, active performance limits and all source blocks | [Configuration and block reference](VISION.md) |
 | Local checks, CI jobs, packaging and downloads | [Testing and releases](RELEASE.md) |

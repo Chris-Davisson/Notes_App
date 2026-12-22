@@ -17,15 +17,29 @@ function parserFor(language: string) {
   }
 }
 
-export default function Syntax({ source, language }: { source: string; language: string }) {
+export default function Syntax({ source, language, lines }: { source: string; language: string; lines: string }) {
   const parser = parserFor(language);
-  if (!parser) return source;
+  const ranges = lines.split(',').slice(0, 64).map(range => range.split('-').map(Number));
   const parts: ReactNode[] = [];
   let offset = 0;
-  highlightTree(parser.parse(source), classHighlighter, (from, to, classes) => {
-    parts.push(source.slice(offset, from), <span key={from} className={classes}>{source.slice(from, to)}</span>);
-    offset = to;
+  let line = 1;
+  function emit(end: number, classes = '') {
+    const tokens = source.slice(offset, end).split('\n');
+    tokens.forEach((value, i) => {
+      if (i) {
+        parts.push('\n');
+        line++;
+      }
+      const marked = lines && ranges.some(([start = 0, stop = start]) => start <= line && line <= stop);
+      const style = marked ? classes + ' docs-mark' : classes;
+      if (value) parts.push(style ? <span key={parts.length} className={style}>{value}</span> : value);
+    });
+    offset = end;
+  }
+  if (parser) highlightTree(parser.parse(source), classHighlighter, (from, to, classes) => {
+    emit(from);
+    emit(to, classes);
   });
-  parts.push(source.slice(offset));
+  emit(source.length);
   return <>{parts}</>;
 }

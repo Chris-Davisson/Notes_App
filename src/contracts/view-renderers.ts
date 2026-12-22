@@ -19,7 +19,7 @@ import type { WhiteboardFiles } from './views';
  * - `board`: Whiteboard (`.canvas`), infinite spatial canvas over JSON Canvas 1.0.
  * - `page`: Notebook Page (`.page`), OneNote-style paper sheet over JSON Canvas 1.0.
  * - `kanban`: Kanban Board (`.kanban`, or Obsidian-format `.md` with `kanban-plugin:` frontmatter).
- * - a `Look`: the file as HTML in one of the templates (`note-view`). `article` is the default for notes with `layout: article` frontmatter.
+ * - a `Look`: the file as HTML in one of the templates (`note-view`). With automatic defaults, Markdown frontmatter can select `layout: article` or `layout: docs`.
  */
 export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | Look;
 
