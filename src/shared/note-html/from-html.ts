@@ -124,25 +124,48 @@ function cleanElement(node: Element, pre: boolean): Html[] {
 
 const isBlankRun = (nodes: readonly Html[]) => nodes.every(isBlank);
 
+/** Every element a reader could see, in order. Skips hidden and discarded
+ * subtrees whole, so nothing inside a template or menu can be chosen. */
+function visible(nodes: readonly Html[], found: Element[] = []): Element[] {
+  for (const node of nodes) {
+    if (!isElement(node) || DROPPED.has(node.tag) || 'hidden' in node.attrs) continue;
+    found.push(node);
+    visible(node.children, found);
+  }
+  return found;
+}
+
+/** Empty anchors and layout placeholders can survive cleaning. Pictures count
+ * as content even when the document has no text or captions. */
+function hasContent(nodes: readonly Html[]): boolean {
+  return nodes.some(node => typeof node === 'string' ? !!node.trim() : node.tag === 'img' || hasContent(node.children));
+}
+
+/** Try a single article first, then its surroundings if the article is empty. */
+function readable(container: Element | undefined, page: readonly Html[]): Element[] {
+  const content = container?.children ?? page;
+  const articles = visible(content).filter(el => el.tag === 'article');
+  const article = articles.length === 1 ? articles[0] : undefined;
+  for (const root of article ? [article, container] : [container]) {
+    const blocks = paragraphs(clean(root?.children ?? page));
+    const first = blocks[0];
+    if (!first || !hasContent(blocks)) continue;
+    const ids = [container?.attrs.id, root !== container && root?.attrs.id].filter((id): id is string => !!id);
+    if (ids.length) first.anchors = [...ids, ...first.anchors ?? []];
+    return blocks;
+  }
+  return [];
+}
+
 /** The article in an HTML file: its blocks, title and description. */
 export function htmlBlocks(source: string) {
   const page = parseHtml(source);
-  // Choose the reading root only among visible elements. Never promote a
-  // template, navigation item or hidden subtree by looking through its parent.
-  function* visible(nodes: Html[]): Generator<Element> {
-    for (const node of nodes) {
-      if (!isElement(node) || DROPPED.has(node.tag) || 'hidden' in node.attrs) continue;
-      yield node;
-      yield* visible(node.children);
-    }
-  }
-  const all = [...visible(page)];
-  const container = all.find(el => el.tag === 'main') ?? all.find(el => el.tag === 'body');
-  const content = container ? container.children : page;
-  const articles = [...visible(content)].filter(el => el.tag === 'article');
-  const root = articles.length === 1 ? articles[0] : container;
-  const blocks = paragraphs(clean(root ? root.children : page));
-  if (root?.attrs.id && blocks[0]) blocks[0].anchors = [root.attrs.id, ...blocks[0].anchors ?? []];
+  const all = visible(page);
+  // Documentation generators often use a landmark on a div instead of <main>.
+  const main = all.find(el => el.tag === 'main') ?? all.find(el => el.attrs.role?.trim().toLowerCase() === 'main');
+  const body = all.find(el => el.tag === 'body');
+  let blocks = main ? readable(main, page) : [];
+  if (!blocks.length) blocks = readable(body, page);
   const metadata = page.flatMap(node => isElement(node) && node.tag === 'html' ? node.children : [node])
     .flatMap(node => isElement(node) && node.tag === 'head' ? node.children : [node]).filter(isElement);
   const title = metadata.find(el => el.tag === 'title');

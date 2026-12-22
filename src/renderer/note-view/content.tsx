@@ -52,7 +52,7 @@ function Figure({ node, note, ctx, cover }: { node: Element; note: Note; ctx: Dr
 /** One picture, with or without a link around it. Other figures are drawn as they are. */
 function isPicture(node: Element) {
   const [picture, ...more] = node.children.filter(child => !isBlank(child) && !(isElement(child) && child.tag === 'figcaption'));
-  return !more.length && picture !== undefined && !text(picture).trim() && [...elements([picture])].filter(el => el.tag === 'img').length === 1;
+  return !more.length && picture !== undefined && !text(picture).trim() && elements([picture]).filter(el => el.tag === 'img').length === 1;
 }
 
 function drawBlock(node: Element, note: Note, ctx: DrawContext): ReactNode {

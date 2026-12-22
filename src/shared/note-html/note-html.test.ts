@@ -73,7 +73,7 @@ describe('Markdown', () => {
     const source = '\uFEFF+++\r\ntags = ["rain"]\r\n+++\r\n🌊 River\r\n\r\n> [!tip] Up\r\n> Water.';
     const [first, second] = markdown(source).blocks.map(b => b.node);
     expect(source.slice(first!.at!.start, first!.at!.end)).toBe('🌊 River');
-    expect([...elements([second!])].filter(el => el.at).map(el => [el.tag, el.at!.line])).toEqual([['aside', 6], ['p', 7]]);
+    expect(elements([second!]).filter(el => el.at).map(el => [el.tag, el.at!.line])).toEqual([['aside', 6], ['p', 7]]);
   });
 });
 
@@ -92,6 +92,37 @@ describe('HTML', () => {
     expect(body(web('<main>Intro<article hidden>Draft</article><article>Story</article>Footer</main>'))).toEqual(['<p>Story</p>']);
   });
 
+  it.each(['<main></main><article>Story</article>', '<body><main id="app"> <script>x()</script></main><article>Story</article></body>'])('reads past an empty main area in %s', source => {
+    expect(body(web(source))).toEqual(['<p>Story</p>']);
+  });
+
+  it.each([
+    '<main><article></article></main><p>Story</p>',
+    '<main><div id="app"></div></main><article>Story</article>',
+    '<body><main><article><p>&nbsp;</p></article><p>Story</p></main></body>',
+    '<body><main><h2></h2><hr><span id="start"></span></main><article>Story</article></body>',
+  ])('ignores empty article and placeholder blocks in %s', source => {
+    expect(body(web(source)).join('')).toContain('<p>Story</p>');
+  });
+
+  it('reads the main landmark of a documentation export without its navigation', () => {
+    const note = web('<body><div role="navigation">Index</div><div role="main"><h1>API</h1><pre>run()</pre></div><footer>Next</footer></body>');
+    expect(note.title).toBe('API');
+    expect(body(note)).toEqual(['<pre data-language=""><code>run()</code></pre>']);
+  });
+
+  it('preserves an image-only main and both its fragment targets', () => {
+    const note = web('<body><main id="gallery"><article id="photo"><img src="view.jpg"></article></main><p>Footer</p></body>');
+    expect(note.blocks).toHaveLength(1);
+    expect(note.blocks[0]).toMatchObject({ figures: true, node: { anchors: ['gallery', 'photo'] } });
+    expect(body(note)[0]).toContain('view.jpg');
+  });
+
+  it('keeps nested articles in reading order without duplicating them', () => {
+    const note = web('<main><article><h1>Essay</h1><p>Intro</p><article><p>Reply</p></article><p>End</p></article></main>');
+    expect(note.title).toBe('Essay');
+    expect(body(note)).toEqual(['<p>Intro</p>', '<p>Reply</p>', '<p>End</p>']);
+  });
 
   it('reads the article and leaves out the page around it', () => {
     const note = web('<!doctype html><html><head><title>River | Site</title>\n<meta name="description" content="A &amp; B">\n</head><body><nav>Menu</nav><main><div><h1>River</h1><p>One&nbsp;two&#8212;three.</p><section><h2>Start</h2>Loose <em>words</em></section></div></main><footer>Foot</footer></body></html>');

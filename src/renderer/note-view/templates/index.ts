@@ -1,6 +1,6 @@
 import { type Look, LOOKS } from '../../../contracts/view-renderers';
 import { parseHtml } from '../../../shared/note-html/from-html';
-import { type Element, elements, type Html } from '../../../shared/note-html/tree';
+import { elements, type Html } from '../../../shared/note-html/tree';
 import './article.css';
 import './print.css';
 import './reader.css';
@@ -21,7 +21,7 @@ export interface Template {
 
 function read(look: string): Template {
   const layout = parseHtml(files[`./${look}.html`]!);
-  const all: Element[] = [...elements(layout)];
+  const all = elements(layout);
   return {
     layout,
     tools: new Set(all.find(el => el.tag === 'article')?.attrs['data-tools']?.split(/\s+/)),

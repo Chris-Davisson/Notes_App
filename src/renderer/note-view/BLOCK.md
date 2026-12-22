@@ -37,7 +37,7 @@ The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the pa
 ## Behavior
 
 - The HTML comes from [`src/shared/note-html`](../../shared/note-html/note.ts), built from the file in memory and never saved. Markdown and HTML share its rules for titles, figures, sections and note numbers. HTML goes through an allowlist. Scripts, styles, forms, frames, `nav` and event handlers are dropped.
-- HTML extraction skips hidden and discarded subtrees. A single visible article is read on its own. Multiple articles stay together inside their main content area or body. Fragment links use targets scoped to the current page so split panes can display the same IDs.
+- HTML extraction skips hidden and discarded subtrees. A single visible article is read on its own. Multiple articles stay together inside their main content area or body. An empty article falls back to its container, and an empty `<main>` falls back to the body. A picture alone counts as content. Empty anchors and layout placeholders do not. Fragment links use targets scoped to the current page so split panes can display the same IDs.
 - A heading promoted to the title keeps its links and citations. Title citations are numbered before body citations.
 - Elements carry their source line. A double-click opens the lower Markdown editor there. HTML files are read-only in a look, and Edit opens their code.
 - Citations open the note beside the block when the look has margins, otherwise the note in the list. Escape and ↩ go back. Contents moves the focus with the page.

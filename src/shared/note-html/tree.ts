@@ -34,13 +34,14 @@ export const isElement = (node: Html | undefined): node is Element => typeof nod
 export const text = (node: Html | readonly Html[]): string =>
   typeof node === 'string' ? node : ('tag' in node ? node.children : node).map(text).join('');
 
-/** Every element, parents first. */
-export function* elements(nodes: readonly Html[]): Generator<Element> {
+/** Every element, parents first. A list, since nested generators slow down with depth. */
+export function elements(nodes: readonly Html[], found: Element[] = []): Element[] {
   for (const node of nodes) {
     if (!isElement(node)) continue;
-    yield node;
-    yield* elements(node.children);
+    found.push(node);
+    elements(node.children, found);
   }
+  return found;
 }
 
 export const isBlank = (node: Html) => typeof node === 'string' ? !node.trim() : node.tag === 'br';
