@@ -349,6 +349,9 @@ describe('formatting bar commands', () => {
     expect(at('> quo|te').quote).toBe(true);
     expect(at('```\nco|de\n```').block).toBe('code');
     expect(at('[li|nk](u)').link).toBe(true);
+    // A side note's marker would show as plain text in properties and code.
+    for (const text of ['Wo|rds', '## Ti|tle', '---\na: 1\n---\nWo|rds']) expect(at(text).note, text).toBe(true);
+    for (const text of ['---\na: 1|\n---\nWords', '```\nco|de\n```', 'A `co|de` b']) expect(at(text).note, text).toBe(false);
   });
 });
 

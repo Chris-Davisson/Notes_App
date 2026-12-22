@@ -1,7 +1,8 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorView } from '@codemirror/view';
 import { EMPTY_FORMAT, type FormatAdapter, type FormatState, type MarkKind } from '../view-renderers/FormatToolbar';
-import { listKindOf, setHeading, setLink, toggleCodeBlock, toggleList, toggleQuote, toggleWrap, insertRule } from './commands';
+import { insertFootnote, listKindOf, setHeading, setLink, toggleCodeBlock, toggleList, toggleQuote, toggleWrap, insertRule } from './commands';
+import { frontmatterEnd } from './syntax';
 import type { MarkdownSurface } from './surface';
 import { insertTable } from './tables';
 
@@ -24,7 +25,9 @@ export function markdownFormat(view: EditorView): FormatState {
   }
   const heading = /^\s{0,3}(#{1,6})(?:[ \t]|$)/.exec(line.text);
   if (heading && block !== 'code') block = `h${heading[1]!.length}` as FormatState['block'];
-  return { block, marks, link, list: listKindOf(line.text), quote: /^\s{0,3}>/.test(line.text) };
+  // Properties and code would show the marker as text.
+  const note = block !== 'code' && !marks.code && state.selection.main.to > frontmatterEnd(state.doc);
+  return { block, marks, link, list: listKindOf(line.text), quote: /^\s{0,3}>/.test(line.text), note };
 }
 
 /** The formatting bar's adapter for one Markdown surface: each action is a text edit. */
@@ -65,6 +68,7 @@ export function markdownAdapter(surface: MarkdownSurface, listeners: Set<() => v
     toggleQuote: () => exec(toggleQuote),
     insertRule: () => exec(insertRule),
     insertTable: () => exec(insertTable),
+    addNote: (text) => exec(insertFootnote(text)),
     focus: () => surface.focus(),
   };
 }

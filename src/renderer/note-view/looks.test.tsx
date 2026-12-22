@@ -15,12 +15,9 @@ const files = {
 const looks = Object.keys(LOOKS) as Look[];
 function show(look: Look, source: string, path = 'Notes/Field.md' as WsPath) {
   const note = readNote(source, path);
-  const drawn = drawNote(note, { basePath: path, workspaceId: 'test', files, links: 'click', lines: true });
+  const drawn = drawNote(note, { basePath: path, workspaceId: 'test', files, links: 'click', examples: templates[look].tools.has('examples') });
   return renderToStaticMarkup(<>{fill(templates[look].layout, noteSlots(note, drawn, true))}</>);
 }
-/** The line a double-click on `text` opens. */
-const lineOf = (page: string, text: string) => Number(/.*data-(?:source|field)-line="(\d+)"/s.exec(page.slice(0, page.indexOf(text)))?.[1]);
-
 describe.each(looks)('the %s look', look => {
   const { layout, slots } = templates[look];
 
@@ -29,7 +26,7 @@ describe.each(looks)('the %s look', look => {
     expect(page.match(/class="note-scroll/g)).toHaveLength(1);
     expect(page.match(/<article/g)).toHaveLength(1);
     expect(page).toMatch(/Title.*Text/s);
-    const shown = ['title', 'summary', 'cover', 'tags', 'facts', 'contents', 'body', 'notes', 'bar', 'pinned', 'edit', 'backlinks'];
+    const shown = ['title', 'summary', 'cover', 'tags', 'facts', 'contents', 'body', 'notes', 'bar', 'pinned', 'backlinks'];
     expect([...slots].filter(slot => !shown.includes(slot))).toEqual([]);
   });
 
@@ -38,9 +35,10 @@ describe.each(looks)('the %s look', look => {
     expect([...page.matchAll(/data-prose="(\d+)"/g)].map(m => Number(m[1]))).toEqual([0, 1, 2, 3, 4]);
   });
 
-  it('opens the exact source line of a figure, callout, table, property or heading', () => {
+  it('renders figures, callouts, properties and tables without source editing controls', () => {
     const page = show(look, '+++\nsummary = "Trip"\n+++\n![One](a.png)\n![Two](a.png)\n\n> [!tip] Heads up\n> Bring water.\n\n<b>raw</b>\n\n| Stop |\n| - |\n| Falls |');
-    expect(['Trip', 'One</figcaption>', 'Two</figcaption>', 'Heads up', 'Bring water.', '&lt;b&gt;', 'Falls'].map(text => lineOf(page, text))).toEqual([2, 4, 5, 7, 8, 10, 12]);
+    for (const part of ['Trip', 'One</figcaption>', 'Two</figcaption>', 'Heads up', 'Bring water.', '&lt;b&gt;', 'Falls']) expect(page).toContain(part);
+    expect(page).not.toMatch(/data-source-line|data-field-line|contenteditable|Start writing/);
   });
 
   it('keeps missing pictures inert, never runs HTML and names citations', () => {
@@ -77,10 +75,10 @@ describe.each(looks)('the %s look', look => {
   });
 });
 
-it('fills the info box with the picture and properties, each with its line', () => {
+it('fills the info box with the picture and properties', () => {
   const page = show('article', '---\ncover: a.png\nfirst-seen: "[[Map]]"\nseen: [June, July]\ntags: [ocean]\naliases: Bore\n---\nText');
   expect(page).toMatch(/note-facts-cover.*Notes\/a\.png/);
-  expect(page).toMatch(/<th scope="row">First seen<\/th><td data-field="first-seen" data-field-line="3"><p><span class="rich-wikilink is-resolved"/);
+  expect(page).toMatch(/<th scope="row">First seen<\/th><td><p><span class="rich-wikilink is-resolved"/);
   expect(page).toContain('<div><p>June</p></div><div><p>July</p></div>');
   expect(page).toMatch(/Also known as Bore.*ocean/s);
   expect(show('article', 'Text')).not.toMatch(/note-facts|<nav|note-ends|note-tags/);
@@ -121,4 +119,14 @@ it('reattaches a highlight after edits only when its place is clear', () => {
   expect(['one one', 'zero and one', 'two', 'one or one'].map(text => locate(text, mark))).toEqual([4, 9, -1, -1]);
   const near = { ...mark, before: 'red ', after: '.' };
   expect(['new one. red one.', 'new red one. red one.'].map(text => locate(text, near))).toEqual([13, -1]);
+});
+
+it('offers copyable examples only in Docs and keeps code inert', () => {
+  const source = '```unknown\n<script>run()</script>\n```';
+  const docs = show('docs', source);
+  expect(docs).toContain('>Copy</button>');
+  expect(docs).toContain('&lt;script&gt;run()&lt;/script&gt;');
+  expect(docs).not.toContain('<script>');
+  expect(show('docs', '<pre>first\n  second</pre>', 'Guide.html' as WsPath)).toContain('<code>first\n  second</code>');
+  expect(show('reader', source)).not.toContain('>Copy</button>');
 });

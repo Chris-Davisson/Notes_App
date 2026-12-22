@@ -160,6 +160,11 @@ function Pane(props: PaneLayoutViewProps & { pane: PaneNode; active: boolean }) 
       className={`pane${active ? ' is-active' : ''}`}
       data-pane-id={pane.id}
       onPointerDownCapture={() => !active && dispatch({ type: 'focus', pane: pane.id })}
+      onFocusCapture={event => {
+        // Keyboard navigation can enter a pane without a pointer event. Keep
+        // commands such as Undo from reaching the editor in the previous pane.
+        if (!active && event.currentTarget.contains(event.target)) dispatch({ type: 'focus', pane: pane.id });
+      }}
     >
       <div className="pane__tabs" onDragOver={(e) => draggingTab(e) && e.preventDefault()} onDrop={(e) => dropOnBar(e)}>
         <div ref={tabStrip} className="pane__tab-list" role="tablist">

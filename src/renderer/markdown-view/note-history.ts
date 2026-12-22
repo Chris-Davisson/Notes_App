@@ -1,14 +1,10 @@
-import { historyField, isolateHistory, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
-import { Compartment, EditorState, type StateCommand, Transaction, type TransactionSpec } from '@codemirror/state';
 import type { BufferStore } from '../../contracts/buffer-store';
-import type { LineEnding, WsPath } from '../../contracts/paths';
+import type { WsPath } from '../../contracts/paths';
 import { type ActiveHistory, editorHistory, historySlot } from '../buffer-store/editor-history';
-import { CodeMirrorUndoBudget, codeMirrorHistoryBytes, emptyHistory, unlimitedHistory } from '../view-renderers/undo-budget';
-import { textDiff } from './reload';
 
 /**
  * Block: markdown-view. One undo history per Markdown file. Every open
- * editor and reading pane on a file is a peer. They exchange CodeMirror's
+ * Markdown editor on a file is a peer. They exchange CodeMirror's
  * immutable history value, never an editor or its listeners.
  */
 export interface HistoryPeer {
@@ -23,7 +19,7 @@ export interface HistoryPeer {
   canRedo(): boolean;
 }
 
-export interface HistorySeed {
+interface HistorySeed {
   previousHistory: unknown;
   previousHistoryBytes: number | undefined;
   reportHistory(bytes: number): void;
@@ -79,111 +75,4 @@ export function joinNoteHistory<T extends HistoryPeer>(buffers: BufferStore, pat
       }
     },
   };
-}
-
-/** CodeMirror counts CRLF as one position. Everything else maps one to one. */
-const flat = (text: string) => text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-function sourceOffset(source: string, at: number) {
-  for (let crlf = source.indexOf('\r\n'); crlf >= 0 && crlf < at; crlf = source.indexOf('\r\n', crlf + 2)) at++;
-  return at;
-}
-
-/** A reading pane's peer: the shared history with no editor on screen. */
-export class ReadingHistory implements HistoryPeer {
-  state: EditorState;
-  private readonly slot = new Compartment();
-  private readonly budget: CodeMirrorUndoBudget;
-
-  constructor(
-    private source: string, eol: LineEnding, seed: HistorySeed,
-    private readonly write: (text: string) => void, private readonly onUpdate: () => void,
-  ) {
-    this.budget = new CodeMirrorUndoBudget(this.slot, seed.reportHistory);
-    const { previousHistory } = seed;
-    this.state = EditorState.create({ doc: source, extensions: [
-      unlimitedHistory(),
-      this.slot.of(previousHistory ? historyField.init(() => previousHistory) : []),
-      eol === 'crlf' ? EditorState.lineSeparator.of('\r\n') : [],
-    ] });
-    if (previousHistory) this.budget.reset(seed.previousHistoryBytes ?? codeMirrorHistoryBytes(this.state));
-  }
-
-  private accept(tr: Transaction) {
-    this.state = tr.state;
-    this.budget.track({ transactions: [tr] });
-    this.onUpdate();
-  }
-
-  dispatch(spec: TransactionSpec) {
-    this.accept(this.state.update(spec));
-  }
-
-  private doc() {
-    return this.state.doc.toString().replace(/\r/g, '\n');
-  }
-
-  private lines(text: string) {
-    return text.split('\n').join(this.state.lineBreak);
-  }
-
-  private diff(text: string) {
-    const change = textDiff(this.doc(), flat(text));
-    return change && { ...change, insert: this.lines(change.insert) };
-  }
-
-  private publish(text: string) {
-    this.source = text;
-    this.write(text);
-  }
-
-  /** One undo step, whichever pane undoes it. */
-  commit(text: string) {
-    const changes = this.diff(text);
-    if (changes) {
-      // An editor that undoes this step puts its caret here.
-      this.dispatch({ selection: { anchor: changes.from }, annotations: Transaction.addToHistory.of(false) });
-      this.dispatch({ changes, annotations: isolateHistory.of('full') });
-    }
-    this.publish(text);
-  }
-
-  private step(command: StateCommand) {
-    const before = this.doc();
-    if (!command({ state: this.state, dispatch: tr => this.accept(tr) })) return false;
-    const change = textDiff(before, this.doc());
-    if (change) {
-      // Splice the file's own text, so line endings elsewhere stay as they are.
-      const { source } = this;
-      this.publish(source.slice(0, sourceOffset(source, change.from)) + this.lines(change.insert) + source.slice(sourceOffset(source, change.to)));
-    }
-    return true;
-  }
-
-  undo() { return this.step(undo); }
-  redo() { return this.step(redo); }
-  canUndo() { return undoDepth(this.state) > 0; }
-  canRedo() { return redoDepth(this.state) > 0; }
-
-  text() { return this.source; }
-
-  setText(text: string, clearHistory = false) {
-    this.source = text;
-    const changes = this.diff(text);
-    this.dispatch({
-      ...(changes ? { changes } : {}),
-      ...(clearHistory ? { effects: this.slot.reconfigure(historyField.init(() => emptyHistory())) } : {}),
-      annotations: Transaction.addToHistory.of(false),
-    });
-    if (clearHistory) this.budget.reset(0);
-  }
-
-  historySnapshot(): unknown { return this.state.field(historyField); }
-  historyEstimate() { return this.budget.bytes; }
-  historyBytes() { return codeMirrorHistoryBytes(this.state); }
-  trimHistory(limit: number) { return this.budget.enforce(this, limit); }
-
-  restorePeerHistory(snapshot: unknown, bytes: number) {
-    this.dispatch({ effects: this.slot.reconfigure(historyField.init(() => snapshot)), annotations: isolateHistory.of('before') });
-    this.budget.reset(bytes);
-  }
 }

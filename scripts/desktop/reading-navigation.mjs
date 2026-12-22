@@ -123,7 +123,7 @@ try {
     for (const text of ['Title one', 'Title two', 'Callout title', 'Callout body text.', 'Upperlakestation',
       'Note beta.', 'A short trip', 'Cover caption', ...(name === 'article' ? ['North'] : [])]) {
       await view.getByText(text).filter({ visible: true }).first().dblclick();
-      assert.equal(await page.getByTestId('reading-editor').count(), 0, name + ' stays read-only on ' + text);
+      assert.equal(await page.locator('.cm-content').count(), 0, name + ' stays read-only on ' + text);
       await page.keyboard.press('Escape');
     }
     console.log('OK  ' + name + ' contents, citations, read-only content and narrow panes');

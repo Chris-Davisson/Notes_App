@@ -40,6 +40,7 @@ const paths = {
   makeTask: 'M20 12v7a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h10 M8 11l4 4 9-10',
   context: 'M8 8h12v13H8z M4 16V3h12',
   link: 'M10 13a4 4 0 0 0 6 0l4-4a4.24 4.24 0 0 0-6-6l-2 2 M14 11a4 4 0 0 0-6 0l-4 4a4.24 4.24 0 0 0 6 6l2-2',
+  sideNote: 'M17 5l2-1v6 M3 9h10 M3 14h18 M3 19h12',
   bold: 'M7 4h6a4 4 0 1 1 0 8H7z M7 12h7a4 4 0 0 1 0 8H7z',
   italic: 'M10 4h9 M5 20h9 M14.5 4l-5 16',
   strike: 'M17 7C16 3 8 3 7 7c-.3 1 0 2 1 3 M3 12h18 M17 15C19 21 8 22 6 17',

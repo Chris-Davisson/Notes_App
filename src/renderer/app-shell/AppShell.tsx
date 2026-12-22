@@ -20,7 +20,7 @@ import type { LinkedTask, MoveOptions, OperationSummary } from '../../contracts/
 import type { Layout, LayoutCommand, PaneNode, SplitEdge, Tab, TabContent } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
 import type { MovedOutside, MovePlan } from '../../contracts/reference-index';
-import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
+import { isLook, type ViewMode, type ViewServices } from '../../contracts/view-renderers';
 import type { WhiteboardFiles } from '../../contracts/views';
 import type { Command, CommandRegistry } from '../../contracts/command-palette';
 import { behavior, getConfig } from '../../shared/config';
@@ -1098,6 +1098,8 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       if (active instanceof Element && active.closest('.monaco-editor') && dispatchFocusedEdit(action)) return;
       const l = latest.current;
       const tab = activeTab(l ? findPane(l, l.activePane) : undefined);
+      // Native Chromium undo can still target a previously focused editor.
+      if (tab?.content.type === 'file' && isLook(tab.content.view)) return;
       const controller = tab ? getUndoRedo(tab.id) : undefined;
       if (controller) {
         if (action === 'undo') controller.undo();

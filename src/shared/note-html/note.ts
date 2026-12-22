@@ -11,8 +11,6 @@ export interface Block {
   node: Element;
   /** Notes cited in it, then the notes those cite. */
   notes: string[];
-  /** How often it cites each note itself. */
-  cites: Map<string, number>;
   figures: boolean;
   /** Tables, code and figures can use more than the text column. */
   wide: boolean;
@@ -98,14 +96,14 @@ export function readNote(source: string, path: WsPath): Note {
 
   const numbers = new Map<string, number>();
   const citations = (nodes: readonly Html[]) => {
-    const counts = new Map<string, number>();
+    const ids = new Set<string>();
     for (const { attrs } of elements(nodes)) {
       const id = attrs['data-cite'];
       if (id === undefined) continue;
-      counts.set(id, (counts.get(id) ?? 0) + 1);
+      ids.add(id);
       if (!numbers.has(id)) numbers.set(id, numbers.size + 1);
     }
-    return counts;
+    return [...ids];
   };
   const sections: Section[] = [];
   let words = 0;
@@ -114,16 +112,16 @@ export function readNote(source: string, path: WsPath): Note {
     const depth = headingDepth(node);
     if (block >= 0 && depth && depth <= 3) sections.push({ title: text(node) || 'Untitled section', depth, block });
     words += text(written).match(/\S+/g)?.length ?? 0;
-    const cites = citations([node]);
+    const notes = citations([node]);
     const figures = 'data-figures' in node.attrs || node.tag === 'figure';
-    return { node, cites, notes: [...cites.keys()], figures, wide: figures || node.tag === 'table' || node.tag === 'pre' };
+    return { node, notes, figures, wide: figures || node.tag === 'table' || node.tag === 'pre' };
   };
   const titleBlock = promoted && makeBlock(promoted, -1);
   const blocks = all.filter(node => node !== promoted).map(makeBlock);
   // Direct citations are numbered first. Iterating the map also visits the
   // notes this finds, once each, even when notes cite each other.
   const nested = new Map<string, string[]>();
-  for (const id of numbers.keys()) nested.set(id, [...citations(footnotes.get(id) ?? []).keys()]);
+  for (const id of numbers.keys()) nested.set(id, citations(footnotes.get(id) ?? []));
   for (const block of titleBlock ? [titleBlock, ...blocks] : blocks) {
     const seen = new Set(block.notes);
     for (const id of seen) for (const next of nested.get(id) ?? []) seen.add(next);

@@ -10,8 +10,6 @@ import { registerLlmSource } from '../view-renderers/llm-source';
 import { formatHandlerForAdapter, setActiveFormatHandler } from '../view-renderers/active-format';
 import { FormatToolbar, type FormatAdapter } from '../view-renderers/FormatToolbar';
 import { registerUndoRedo } from '../view-renderers/undo-redo';
-import { insertFootnote } from './commands';
-import { frontmatterEnd } from './syntax';
 import { markdownAdapter } from './format';
 import { joinNoteHistory } from './note-history';
 import { holdMarkdownCommands } from './palette';
@@ -28,8 +26,6 @@ export interface MarkdownViewProps {
   onReady?(): void;
   /** A board's entered card: the card's own size and type. */
   card?: boolean;
-  reading?: { line: number };
-  onDone?(): void;
 }
 
 /**
@@ -38,13 +34,10 @@ export interface MarkdownViewProps {
  * decisions 1, 5). The pane holds the buffer before this mounts. A read-only
  * buffer (over the text size limit) shows Code/Raw, as before.
  */
-export function MarkdownView({ path, services, viewKey, autoFocus, onReady, reading, onDone, card = false }: MarkdownViewProps) {
+export function MarkdownView({ path, services, viewKey, autoFocus, onReady, card = false }: MarkdownViewProps) {
   const engine = useContext(ThemeContext);
   const { buffers } = services;
   const host = useRef<HTMLDivElement>(null);
-  const editor = useRef<MarkdownSurface | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [inProperties, setInProperties] = useState(false);
   const readOnly = buffers.get(path)?.state === 'readOnly';
   const [format, setFormat] = useState<FormatAdapter | null>(null);
   /** `.txt` is plain text: no formatting bar. Board cards have no room for one. */
@@ -85,10 +78,6 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
         }
       },
       onUpdate: () => {
-        if (reading && editor.current) {
-          const { selection, doc } = editor.current.view.state;
-          setInProperties(selection.main.to <= frontmatterEnd(doc));
-        }
         undoListeners.forEach((fn) => fn());
         formatListeners.forEach((fn) => fn());
       },
@@ -100,8 +89,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
     }
     performance.mark('markdown:mounted');
     if (autoFocus) surface.focus();
-    editor.current = surface;
-    const place = !reading && viewKey ? editorHistory(buffers).markdownPlaces.get(viewKey) : undefined;
+    const place = viewKey ? editorHistory(buffers).markdownPlaces.get(viewKey) : undefined;
     if (place) surface.restorePlace(place);
     const releaseCommands = holdMarkdownCommands(services);
     const releaseUndoRedo = registerUndoRedo(viewKey, {
@@ -148,8 +136,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
     }) : undefined;
     onReady?.();
     return () => {
-      editor.current = null;
-      if (!reading && viewKey) editorHistory(buffers).markdownPlaces.set(viewKey, surface.place());
+      if (viewKey) editorHistory(buffers).markdownPlaces.set(viewKey, surface.place());
       leave();
       releaseUndoRedo();
       releaseFormat?.();
@@ -163,18 +150,6 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
     // One editor per path and tab; the props it reads are stable for a tab.
   }, [buffers, path, readOnly, viewKey]);
 
-  useEffect(() => {
-    if (reading) {
-      setNote(null);
-      editor.current?.revealLine(reading.line);
-    }
-  }, [reading]);
-
-  const cancelNote = () => {
-    setNote(null);
-    editor.current?.focus();
-  };
-
   if (readOnly) {
     return (
       <Suspense fallback={null}>
@@ -183,32 +158,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
     );
   }
   return (
-    <div className={`md-view${card ? ' md-view--card' : ''}`} data-testid="markdown-view"
-      onKeyDown={e => {
-        if (!onDone || e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing) return;
-        if (note === null && e.target !== editor.current?.view.contentDOM) return;
-        e.preventDefault();
-        e.stopPropagation();
-        if (note !== null) cancelNote();
-        else onDone();
-      }}>
-      {onDone && <div className="reading-tools" data-testid="reading-tools">
-        {note === null ? <>
-          <button type="button" disabled={inProperties} onClick={() => setNote('')}>Side note</button>
-          <button type="button" onClick={onDone}>Done</button>
-        </> : (
-          <form onSubmit={e => {
-            e.preventDefault();
-            if (!note.trim() || inProperties) return;
-            editor.current?.run(insertFootnote(note.trim()));
-            cancelNote();
-          }}>
-            <input autoFocus aria-label="Side note" placeholder="Write a side note" value={note} onChange={e => setNote(e.target.value)} />
-            <button disabled={!note.trim() || inProperties}>Add</button>
-            <button type="button" onClick={cancelNote}>Cancel</button>
-          </form>
-        )}
-      </div>}
+    <div className={`md-view${card ? ' md-view--card' : ''}`} data-testid="markdown-view">
       {showBar && format && <FormatToolbar adapter={format} />}
       <div ref={host} className="md-view__host" />
     </div>

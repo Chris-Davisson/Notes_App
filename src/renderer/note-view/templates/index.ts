@@ -2,6 +2,7 @@ import { type Look, LOOKS } from '../../../contracts/view-renderers';
 import { parseHtml } from '../../../shared/note-html/from-html';
 import { elements, type Html } from '../../../shared/note-html/tree';
 import './article.css';
+import './docs.css';
 import './print.css';
 import './reader.css';
 

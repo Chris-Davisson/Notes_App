@@ -2,9 +2,9 @@ import { baseKeymap, chainCommands, exitCode, setBlockType, toggleMark, wrapIn }
 import { redo, undo } from 'prosemirror-history';
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule } from 'prosemirror-inputrules';
 import { keymap } from 'prosemirror-keymap';
-import type { MarkType, Node as PmNode, Schema } from 'prosemirror-model';
+import type { MarkType, Schema } from 'prosemirror-model';
 import { liftListItem, sinkListItem, splitListItem } from 'prosemirror-schema-list';
-import { type Command, type EditorState, Plugin, TextSelection } from 'prosemirror-state';
+import { type Command, Plugin, TextSelection } from 'prosemirror-state';
 import { tableKeymap } from './tables';
 
 /**
@@ -165,11 +165,4 @@ export function markdownKeymaps(schema: Schema): Plugin[] {
 
 export function textKeymaps(): Plugin[] {
   return [keymap({ 'Mod-z': undo, 'Mod-y': redo, 'Shift-Mod-z': redo }), keymap(baseKeymap)];
-}
-
-/** Whether the selection is inside a node of this type. */
-export function insideNode(state: EditorState, name: string): PmNode | null {
-  const { $from } = state.selection;
-  for (let d = $from.depth; d > 0; d--) if ($from.node(d).type.name === name) return $from.node(d);
-  return null;
 }

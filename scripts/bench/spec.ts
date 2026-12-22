@@ -24,5 +24,3 @@ export const BENCH_SPEC = {
   html: { pages: 20, animated: 5 },
   media: { totalBytes: 50 * 1024 * 1024, svgs: 20, pdfs: 5, pdfBytes: 2 * 1024 * 1024, mp4Bytes: 5 * 1024 * 1024, pngs: 40 },
 } as const;
-
-export type BenchSpec = typeof BENCH_SPEC;

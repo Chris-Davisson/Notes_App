@@ -69,6 +69,7 @@ export const behaviorSchema = z
     readingPlacePollMs: ms,
     readingPageFrameMs: ms,
     readingPagePauseMs: ms,
+    codeCopyFeedbackMs: ms,
     /** Narrowest and widest the sidebar can be dragged; main's area keeps `minPaneSizePx` too. */
     sidebarWidthRange: z.tuple([z.number().positive(), z.number().positive()]),
     fontScaleRange: z.tuple([z.number().positive(), z.number().positive()]),

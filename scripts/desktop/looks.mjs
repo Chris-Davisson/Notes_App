@@ -30,6 +30,10 @@ try {
   await writeFile(join(workspace, 'River.md'), `---\nplace: "[[Lake]]"\n---\n# River\n\nThe source.[^a]\n\n${long}[^a]: Survey of 1987.\n`);
   await writeFile(join(workspace, 'Lake.md'), '# Lake\n\nStill water.\n');
   await writeFile(join(workspace, 'Title.md'), '# Title[^a]\n\nBody\n\n[^a]: Title source\n');
+  const example = 'const config = {\n  url: "' + 'x'.repeat(160) + '"\n};';
+  const guide = '---\nlayout: docs\nsummary: Client setup\ntags: [API]\n---\n# Client SDK\n\n## Setup\n\n' +
+    '```ts\n' + example + '\n```\n\n### Options\n\n| Key | Type |\n| --- | --- |\n| url | string |\n\n' + long;
+  await writeFile(join(workspace, 'Guide.md'), guide);
   await writeFile(join(workspace, 'Falls.html'), html);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -57,7 +61,7 @@ try {
   assert.equal(await links.getByText('Survey').count(), 0, 'a side note is not a link');
   const reader = await show('reader');
   await reader.locator('.reader-rail').getByRole('button', { name: 'Mile 7', exact: true }).click();
-  for (const look of ['article', 'print', 'reader']) {
+  for (const look of ['article', 'docs', 'print', 'reader']) {
     await show(look);
     await page.waitForFunction(() => {
       const top = document.querySelector('.note-scroll').getBoundingClientRect().top;
@@ -65,9 +69,9 @@ try {
       return Math.abs(heading.getBoundingClientRect().top - top) < 120;
     }).catch(() => assert.fail(look + ' keeps the place'));
   }
-  console.log('OK  Reader, Wiki and Print keep the same place');
+  console.log('OK  Reader, Wiki, Docs and Print keep the same place');
 
-  // Print has contents, citations and source editing without any code of its own.
+  // Print supports navigation and citations while staying read-only.
   const print = await show('print');
   await print.getByRole('button', { name: 'Table of contents' }).click();
   await print.locator('.note-popover').getByRole('button', { name: 'River', exact: true }).click();
@@ -76,22 +80,41 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.activeElement?.matches('sup button'));
   await print.getByText('The source.').dblclick();
-  await by('reading-editor').locator('.cm-content').waitFor();
-  await page.waitForFunction(() => window.getSelection()?.anchorNode?.parentElement?.closest('.cm-line')?.textContent.startsWith('The source.'));
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
-  await page.keyboard.insertText(' Cold and clear.');
-  await print.getByText('Cold and clear.').waitFor();
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
-  await print.getByText('Cold and clear.').waitFor({ state: 'detached' });
-  await by('reading-tools').getByRole('button', { name: 'Done', exact: true }).click();
+  assert.equal(await print.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+  assert.equal(await page.locator('.cm-content, .monaco-editor').count(), 0);
   const wiki = await show('article');
   await wiki.locator('.note-facts').getByText('Lake').click();
   await page.locator('[data-path="Lake.md"][data-testid="pane-ready"]').waitFor();
-  console.log('OK  Print reads, cites and edits; the Wiki info box links');
+  console.log('OK  Print reads and cites; the Wiki info box links');
 
-  // An HTML file reads the same way. Nothing in it runs, and Edit opens its code.
+  // A side note written in Markdown shows in Reader, and one undo takes it back.
+  const editor = page.locator('.md-view .cm-content');
+  await editor.getByText('Still water.').click();
+  await page.keyboard.press('End');
+  await by('format-sideNote').click();
+  await page.keyboard.insertText('Measured');
+  // Looking back at the text keeps what was written.
+  await editor.getByText('Still water.').click();
+  await page.keyboard.press('End');
+  const field = by('format-note-input');
+  assert.equal(await field.inputValue(), 'Measured');
+  await field.fill('Measured in spring.');
+  await field.press('Enter');
+  await field.waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.activeElement?.matches('.cm-content'));
+  const lake = await show('reader');
+  await lake.getByRole('button', { name: 'Side note 1', exact: true }).waitFor();
+  await lake.locator('.note-footnote').getByText('Measured in spring.').waitFor();
+  await show('markdown');
+  await editor.click();
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await page.waitForFunction(() => !document.querySelector('.md-view .cm-content').textContent.includes('[^1]'));
+  assert.equal(await editor.getByText('Measured in spring.').count(), 0);
+  console.log('OK  The Markdown toolbar adds a side note');
+
+  // An HTML file reads the same way. Nothing runs and editing requires a separate view.
   await open('Falls.html');
-  for (const look of ['reader', 'article', 'print']) {
+  for (const look of ['reader', 'article', 'docs', 'print']) {
     const view = await show(look);
     assert.equal(await view.getByRole('heading', { level: 1 }).textContent(), 'The falls');
     await view.getByText('Jump to access').click();
@@ -100,10 +123,11 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement.textContent), 'The falls');
     await view.getByText('Found in 1802.').dblclick();
     assert.equal(await view.locator('.note-add-zone, .note-remove').count(), 0);
-    assert.equal(await by('reading-editor').count(), 0);
+    assert.equal(await view.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
+    assert.equal(await page.locator('.cm-content, .monaco-editor').count(), 0);
   }
   assert.deepEqual(await page.evaluate(() => [window.ran, /ran|clicked/.test(document.title)]), [undefined, false]);
-  await by('print-view').getByRole('button', { name: 'Edit', exact: true }).click();
+  await by('view-code').click();
   await page.locator('.monaco-editor').first().waitFor();
   await (await show('reader')).getByText('river', { exact: true }).click();
   await page.locator('[data-path="River.md"][data-testid="pane-ready"]').waitFor();
@@ -115,6 +139,29 @@ try {
   await reader.locator('header [data-note="a"]:focus').waitFor();
   assert.equal(await reader.getByRole('button', { name: 'Remove side note' }).count(), 0);
   await reader.locator('header [data-note="a"]').getByText('Title source').waitFor();
+  await open('Guide.md');
+  const docs = by('docs-view');
+  await docs.locator('.docs-rail').waitFor();
+  await docs.locator('.tok-keyword').first().waitFor();
+  assert.equal(await docs.locator('pre code').textContent(), example);
+  // Capture writes in this isolated window without touching the user's clipboard.
+  await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', {
+    value: async value => { window.example = value; }, configurable: true,
+  }));
+  await docs.getByRole('button', { name: 'Copy', exact: true }).click();
+  await docs.getByText('Copied', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.example), example);
+  await docs.locator('.docs-rail').getByText('Mile 4').click();
+  await docs.locator('.docs-rail [aria-current]', { hasText: 'Mile 4' }).waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(870, 800));
+  await docs.getByRole('button', { name: 'Table of contents' }).click();
+  await docs.locator('.note-popover').getByText('Setup', { exact: true }).click();
+  assert.ok(await docs.locator('pre').evaluate(el => el.scrollWidth > el.clientWidth));
+  assert.ok(await docs.locator('.note-scroll').evaluate(el => el.scrollWidth === el.clientWidth));
+  await docs.getByText('Client setup').dblclick();
+  assert.equal(await page.locator('.cm-content, .monaco-editor').count(), 0);
+  assert.equal(await readFile(join(workspace, 'Guide.md'), 'utf8'), guide);
+  console.log('OK  Docs opens automatically, highlights and copies code, and adapts to narrow panes');
   assert.deepEqual(errors, []);
 } finally {
   await app?.close();

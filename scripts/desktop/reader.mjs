@@ -214,7 +214,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.note-scroll').scrollTop > 1000);
   const top = await scroll.evaluate(el => el.scrollTop);
   await reader.locator('h2').filter({ hasText: /^Mile 7$/ }).dblclick();
-  assert.equal(await by('reading-editor').count(), 0);
+  assert.equal(await page.locator('.cm-content').count(), 0);
   assert.equal(await reader.locator('[contenteditable=true]').count(), 0);
   await page.waitForFunction(t => Math.abs(document.querySelector('.note-scroll').scrollTop - t) < 3, top);
   assert.equal(await reader.getAttribute('data-paper'), 'sepia');
@@ -226,7 +226,7 @@ try {
   await cover.waitFor();
   const url = await cover.getAttribute('src');
   await article.getByText('At the crest.').dblclick();
-  assert.equal(await by('reading-editor').count(), 0);
+  assert.equal(await page.locator('.cm-content').count(), 0);
   await view('reader');
   const hero = reader.locator('.note-cover img');
   await hero.waitFor();

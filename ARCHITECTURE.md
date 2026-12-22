@@ -51,7 +51,7 @@ Views that need text share one `FileBuffer` per open path.
 
 | Extension / Kind | Default View | Switchable Views | Notes |
 | :--- | :--- | :--- | :--- |
-| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `code` (Text), and the looks `reader` (Reader), `article` (Wiki), `print` (Print) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, the Wiki look (`src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
+| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `code` (Text), and the looks `reader` (Reader), `article` (Wiki), `docs` (Docs), `print` (Print) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` or `layout: docs` frontmatter open in Wiki or Docs (`src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
 | `.txt` | `code` (Text) | — | Plain text in Monaco with a CodeMirror fallback |
 | `.docx` | `rich` (Rich) | `markdown`, `media` | Read/written as Markdown via `src/main/rich-docs`; `media` shows Office preview |
 | `.rtf` | `rich` (Rich) | `markdown` | Read/written as Markdown via `src/main/rich-docs` |
@@ -70,7 +70,7 @@ In Notebook, the pane header shows Code only for extensions that default to Code
 
 ### Looks
 
-A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. Reader and Wiki display the buffer without editing it. Only Print offers a lower Markdown editor. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
+A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Docs, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. Reader, Wiki, Docs and Print follow the current buffer without mounting editors or registering undo handlers. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
 
 ## 2. Process boundaries
 
@@ -158,7 +158,7 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. The [inventory](docs/VI
 
 An active editable file tab handles Undo and Redo while its tab label has focus. Markdown and Text views keep separate histories. Split panes using the same view share edit history for the same path and text while keeping separate selections. Selecting an editable file in the file tree keeps arrow navigation in the tree while routing pane buttons, keyboard shortcuts and the native Edit menu to the displayed file. Starting a file operation returns Undo and Redo to the tree.
 
-1. **Per-editor text undo:** CodeMirror (`MarkdownView`, shared with `ReadingPane` for Reader and Wiki), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
+1. **Per-editor text undo:** CodeMirror (`MarkdownView`), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
 2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears automatically on external reload.
 3. **Workspace operation stack** in Recent Operations covers moves and their link rewrites, History restores, reference repairs and linked task creation. Task undo and redo verify board contents and refuse to replace subsequent edits even when forced.
 

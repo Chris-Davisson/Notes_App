@@ -4,7 +4,6 @@ import type { Look, ViewRendererProps } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
 import { readNote } from '../../shared/note-html/note';
 import { openExternal, openLink, resolveWiki } from '../rich-editor/context';
-import type { ReadingProps } from '../view-renderers/ReadingPane';
 import { readingPlaces } from '../view-renderers/reading-places';
 import { Backlinks } from './Backlinks';
 import { Block, Contents, drawNote, fill, inPart, noteSlots } from './content';
@@ -12,6 +11,7 @@ import { useHighlights } from './highlights';
 import { ImageViewer, type Picture, pictureAt } from './ImageViewer';
 import { useReadingLayout } from './layout';
 import { jumpTo, noteTrail } from './navigate';
+import { usePageText } from './page-text';
 import { PreferencesPanel, usePreferences } from './preferences';
 import { usePreviews } from './previews';
 import { useTaskMenu } from './task-menu';
@@ -25,8 +25,9 @@ import './note-view.css';
  * place working the same in each. Margins, highlights, previews and AI tasks
  * are there when the template asks for them.
  */
-export function NoteView({ path, look, viewKey, services, autoFocus, onReady, onEdit, source, editing, onSwitchView }: ViewRendererProps & ReadingProps & { look: Look }) {
+export function NoteView({ path, look, viewKey, services, autoFocus, onReady, onSwitchView }: ViewRendererProps & { look: Look }) {
   const { buffers, files, workspaceId } = services;
+  const [source, show] = usePageText(path, buffers);
   const { layout, tools, slots } = templates[look];
   const has = (tool: string) => tools.has(tool);
   const store = readingPlaces(workspaceId);
@@ -41,18 +42,13 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const [trail] = useState(noteTrail);
   const bar = useRef<HTMLDivElement>(null);
   const note = useMemo(() => readNote(source, path), [source, path]);
-  const drawn = useMemo(() => drawNote(note, { basePath: path, workspaceId, files, links: 'click', lines: true }), [note, path, workspaceId, files, version]);
+  const drawn = useMemo(() => drawNote(note, { basePath: path, workspaceId, files, links: 'click', examples: has('examples') }), [note, path, workspaceId, files, version, tools]);
   const { page, viewport, minutes, current } = useReadingLayout(store, path, viewKey, ready && settings.loaded, note.words, drawn);
   const highlights = useHighlights(store, path, page, has('highlights'), [drawn, prefs.images]);
   const previews = usePreviews(services);
   const { draft, setDraft } = highlights;
 
   const writable = buffers.get(path)?.state !== 'readOnly';
-  const edit = onEdit && writable && !editing ? () => {
-    setDraft(null);
-    setPanel(null);
-    onEdit();
-  } : undefined;
   const tasks = useTaskMenu({ enabled: writable && note.markdown && has('tasks'), services, path, note, source, openEditor: () => onSwitchView('markdown') });
 
   useEffect(() => {
@@ -147,10 +143,16 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     if (href) openLink({ basePath: path, files, workspaceId, definitions: () => ({}), open: services.open, openExternal }, href);
     else if (!previews.pinned && !el.closest('.note-preview')) previews.close();
   };
-  const select = () => { if (ready && !editing && highlights.select()) setPanel(null); };
+  const select = () => { if (ready && highlights.select()) setPanel(null); };
 
   const keyDown = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
+    // Keep browser undo out of a neighbouring editor. Highlights use native inputs.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !el.matches('input, textarea') &&
+        (e.key.toLowerCase() === 'z' || (e.ctrlKey && e.key.toLowerCase() === 'y'))) {
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Escape') {
       e.stopPropagation();
       if (draft) setDraft(null);
@@ -223,21 +225,18 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     backlinks: ({ heading }) => <Backlinks path={path} open={services.open} heading={heading} />,
     body: ({ part }) => (
       <>
-        {!note.blocks.length && part !== 'rest' && (edit
-          ? <button className="note-empty" data-field="empty" onClick={edit}>Start writing</button>
-          : <p className="note-empty">There is nothing to read here.</p>)}
+        {!note.blocks.length && part !== 'rest' && <p className="note-empty">There is nothing to read here.</p>}
         {inPart(note, part).map(block)}
         {part !== 'lead' && lost.length > 0 && <footer className="note-lost">Highlights from earlier text{lost.map(mark => highlights.entry(mark, () => setPanel(null)))}</footer>}
       </>
     ),
-    bar: ({ show = 'contents place time edit appearance' }) => {
+    bar: ({ show = 'contents place time appearance' }) => {
       const items = show.split(' ');
       return (
         <div ref={bar} className="note-bar">
           {items.includes('contents') && <button disabled={busy} aria-label="Table of contents" aria-expanded={panel === 'contents'} onClick={toggle('contents')}>☰</button>}
           <span className="note-place">{items.includes('place') && (note.sections.find(s => s.block === current)?.title ?? note.title)}</span>
           {items.includes('time') && prefs.time && <span className="note-time">{minutes ? minutes + ' min left' : 'Finished'}</span>}
-          {items.includes('edit') && edit && <button disabled={busy} title="Edit this note" onClick={edit}>Edit</button>}
           {items.includes('appearance') && <button disabled={busy} title="Appearance" aria-label="Appearance" aria-expanded={panel === 'appearance'} onClick={toggle('appearance')}>Aa</button>}
           {panel && <div className={'note-popover is-' + panel}>{panel === 'contents' ? contents(true) : <PreferencesPanel {...settings} />}</div>}
         </div>
@@ -258,6 +257,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
         '--note-size': prefs.size / 20, '--leading': prefs.spacing, '--measure': prefs.width + 'ch',
         '--letters': prefs.letters / 100 + 'em', '--words': prefs.words / 100 + 'em',
       } as CSSProperties}
+      onPointerDownCapture={show} onKeyDownCapture={show}
       onKeyDown={keyDown} onContextMenu={tasks.open}>
       {picture && <ImageViewer picture={picture} close={() => setPicture(null)} />}
       {highlights.form}

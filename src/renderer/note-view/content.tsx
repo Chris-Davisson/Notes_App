@@ -28,19 +28,14 @@ export function fill(layout: readonly Html[], slots: Partial<Record<string, Slot
   return layout.map(one);
 }
 
-/** Marks a property's text with its line, for double-click. */
-const field = (note: Note, name: string, line: number | undefined) =>
-  note.markdown && line ? { 'data-field': name, 'data-field-line': line } : {};
-
-function Figure({ node, note, ctx, cover }: { node: Element; note: Note; ctx: DrawContext; cover?: boolean }) {
+function Figure({ node, ctx }: { node: Element; ctx: DrawContext }) {
   const caption = node.children.find((child): child is Element => isElement(child) && child.tag === 'figcaption');
   const label = caption ? text(caption).trim() : '';
-  const { at } = node;
   return (
-    <figure {...anchorProps(node)} {...(cover ? field(note, 'image', note.head.lines.image) : ctx.lines && at ? { 'data-source-line': at.line } : {})}>
+    <figure {...anchorProps(node)}>
       <div className="note-picture">
         {draw(node.children.filter(child => child !== caption), ctx)}
-        {ctx.lines && <button type="button" className="note-enlarge" aria-label={label ? `Enlarge image, ${label}` : 'Enlarge image'} />}
+        {ctx.links === 'click' && <button type="button" className="note-enlarge" aria-label={label ? `Enlarge image, ${label}` : 'Enlarge image'} />}
       </div>
       {caption && <figcaption {...anchorProps(caption)}>{draw(caption.children, ctx)}</figcaption>}
     </figure>
@@ -53,28 +48,28 @@ function isPicture(node: Element) {
   return !more.length && picture !== undefined && !text(picture).trim() && elements([picture]).filter(el => el.tag === 'img').length === 1;
 }
 
-function drawBlock(node: Element, note: Note, ctx: DrawContext): ReactNode {
+function drawBlock(node: Element, ctx: DrawContext): ReactNode {
   const items = 'data-figures' in node.attrs ? node.children.filter(isElement) : node.tag === 'figure' ? [node] : [];
   if (!items.length || !items.every(isPicture)) return draw(node, ctx);
-  return <div {...anchorProps(node)} className="note-figures">{items.map((item, i) => <Figure key={i} node={item} note={note} ctx={ctx} />)}</div>;
+  return <div {...anchorProps(node)} className="note-figures">{items.map((item, i) => <Figure key={i} node={item} ctx={ctx} />)}</div>;
 }
 
 /** Everything in the note as React, drawn once and placed by a template.
- * `ctx.lines` makes it interactive; without it nothing can be focused or clicked. */
+ * `ctx.links === 'click'` makes it interactive; without it nothing can be focused or clicked. */
 export function drawNote(note: Note, context: DrawContext) {
-  const { lines } = context;
+  const live = context.links === 'click';
   const cite = (id: string) => {
     const number = note.notes.get(id)?.number;
-    return <sup className="note-cite">{lines ? <button type="button" data-cite={id} aria-label={`Side note ${number}`}>{number}</button> : <span>{number}</span>}</sup>;
+    return <sup className="note-cite">{live ? <button type="button" data-cite={id} aria-label={`Side note ${number}`}>{number}</button> : <span>{number}</span>}</sup>;
   };
   const ctx: DrawContext = { ...context, cite };
-  const cover = note.cover && pictureOf(ctx, note.cover.children[0] as Element) ? <Figure cover node={note.cover} note={note} ctx={ctx} /> : null;
+  const cover = note.cover && pictureOf(ctx, note.cover.children[0] as Element) ? <Figure node={note.cover} ctx={ctx} /> : null;
   return {
     cover,
     title: note.titleBlock ? draw(note.titleBlock.node.children, ctx) : note.title,
-    blocks: note.blocks.map(block => drawBlock(block.node, note, ctx)),
+    blocks: note.blocks.map(block => drawBlock(block.node, ctx)),
     notes: new Map([...note.notes].map(([id, { body }]) => [id, draw(body, ctx)])),
-    facts: note.facts.map(fact => ({ ...fact, values: fact.values.map(value => draw(value, { ...ctx, lines: false })) })),
+    facts: note.facts.map(fact => ({ ...fact, values: fact.values.map(value => draw(value, ctx)) })),
   };
 }
 export type Drawn = ReturnType<typeof drawNote>;
@@ -99,8 +94,8 @@ export function Contents({ sections, current, jump, heading }: { sections: reado
 export function noteSlots(note: Note, drawn: Drawn, live: boolean): Partial<Record<string, Slot>> {
   const { head } = note;
   return {
-    title: () => <h1 className="note-title" {...anchorProps(note.titleBlock?.node)} {...(live ? field(note, 'title', note.titleLine) : {})}>{drawn.title}</h1>,
-    summary: () => head.summary ? <p className="note-summary" {...(live ? field(note, 'summary', head.lines.summary) : {})}>{head.summary}</p> : null,
+    title: () => <h1 className="note-title" {...anchorProps(note.titleBlock?.node)}>{drawn.title}</h1>,
+    summary: () => head.summary ? <p className="note-summary">{head.summary}</p> : null,
     cover: () => drawn.cover && <div className="note-cover note-figures">{drawn.cover}</div>,
     tags: () => head.aliases.length || head.tags.length ? (
       <div className="note-tags">
@@ -115,10 +110,10 @@ export function noteSlots(note: Note, drawn: Drawn, live: boolean): Partial<Reco
           <thead><tr><th colSpan={2}>{note.title}</th></tr></thead>
           <tbody>
             {cover && <tr><td colSpan={2} className="note-facts-cover">{cover}</td></tr>}
-            {drawn.facts.map(({ key, label, line, values }) => (
+            {drawn.facts.map(({ key, label, values }) => (
               <tr key={key}>
                 <th scope="row">{label}</th>
-                <td {...(live ? field(note, key, line) : {})}>{values.length > 1 ? values.map((value, i) => <div key={i}>{value}</div>) : values[0]}</td>
+                <td>{values.length > 1 ? values.map((value, i) => <div key={i}>{value}</div>) : values[0]}</td>
               </tr>
             ))}
           </tbody>
@@ -152,13 +147,11 @@ export const inPart = (note: Note, part: string | undefined) =>
 
 /** A block's text, and beside it whatever the view adds. */
 export function Block({ index, note, live, after, children }: { index: number; note: Note; live: boolean; after?: ReactNode; children: ReactNode }) {
-  const { node, wide } = note.blocks[index]!;
+  const { wide } = note.blocks[index]!;
   const heading = note.sections.some(section => section.block === index);
   return (
-    <div {...(live ? { 'data-block': index, 'data-section': heading ? '' : undefined, 'data-source-line': node.at?.line } : {})}>
-      <div className="note-anchor">
-        {children && <div {...(live ? { 'data-prose': index } : {})} className={wide ? 'note-wide' : undefined}>{children}</div>}
-      </div>
+    <div {...(live ? { 'data-block': index, 'data-section': heading ? '' : undefined } : {})}>
+      {children && <div {...(live ? { 'data-prose': index } : {})} className={wide ? 'note-wide' : undefined}>{children}</div>}
       {after}
     </div>
   );

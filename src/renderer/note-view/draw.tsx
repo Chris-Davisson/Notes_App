@@ -4,6 +4,7 @@ import type { WsPath } from '../../contracts/paths';
 import type { WhiteboardFiles } from '../../contracts/views';
 import { type Element, type Html, text } from '../../shared/note-html/tree';
 import { resolveLinkTarget, targetSuffix, wikiKeys, wikiLookupKey } from '../../shared/references/resolve';
+import { CodeExample } from './CodeExample';
 import { SvgSequence } from '../view-renderers/SvgSequence';
 import { cycleInterval } from '../view-renderers/svg-frames';
 
@@ -17,19 +18,17 @@ import { cycleInterval } from '../view-renderers/svg-frames';
 export interface DrawContext {
   /** Relative paths resolve from this file. */
   basePath: WsPath;
+  examples?: boolean;
   workspaceId: string;
   files: WhiteboardFiles;
   /** `click` for reading views, `modifier` for Notebook Page text. Without it links are plain words. */
   links?: 'click' | 'modifier';
   /** Keep single line breaks, and let tasks be ticked (Notebook Page text). */
   editable?: boolean;
-  /** Mark blocks with the line they came from. */
-  lines?: boolean;
   /** How a citation looks. Without it none are shown. */
   cite?(id: string): ReactNode;
 }
 
-const LINED = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'table', 'aside', 'figure']);
 
 function wikiStatus(files: WhiteboardFiles, target: string) {
   const key = wikiLookupKey(target);
@@ -88,9 +87,8 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
       if (!ctx?.editable || !node.includes('\n')) return node;
       return node.split(/\r?\n/).map((line, i) => <Fragment key={i}>{i > 0 && <br />}{line}</Fragment>);
     }
-    const { tag, attrs, children, at } = node;
+    const { tag, attrs, children } = node;
     const anchors = anchorProps(node);
-    const line = ctx?.lines && at && (LINED.has(tag) || 'data-raw' in attrs) ? { ...anchors, 'data-source-line': at.line } : anchors;
     switch (tag) {
       case 'a':
         if ('data-cite' in attrs) return ctx?.cite?.(attrs['data-cite']!) ?? null;
@@ -104,15 +102,17 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
         if (wiki !== undefined) return wikiLink(wiki, alt);
         return alt || url ? <span {...anchors} className="rich-image is-missing">{alt || url}</span> : null;
       }
-      case 'pre': return <pre {...line} className="rich-code" data-language={attrs['data-language']}><code>{text(node)}</code></pre>;
-      case 'code': return 'data-raw' in attrs ? <code {...line} className="rich-raw-inline">{text(node)}</code> : <code {...anchors}>{text(node)}</code>;
-      case 'table': return <table {...line} className="rich-table">{all(children)}</table>;
+      case 'pre': return ctx?.examples && ctx.links === 'click'
+        ? <div {...anchors} className="docs-example"><CodeExample language={attrs['data-language'] ?? ''} source={text(node)} /></div>
+        : <pre {...anchors} className="rich-code" data-language={attrs['data-language']}><code>{text(node)}</code></pre>;
+      case 'code': return 'data-raw' in attrs ? <code {...anchors} className="rich-raw-inline">{text(node)}</code> : <code {...anchors}>{text(node)}</code>;
+      case 'table': return <table {...anchors} className="rich-table">{all(children)}</table>;
       case 'li': return 'data-checked' in attrs ? task(node, all, Boolean(ctx?.editable)) : <li {...anchors}>{all(children)}</li>;
       case 'aside': {
         const [title, ...rest] = children as Element[];
         const type = attrs['data-callout']!;
         return (
-          <div {...line} className={`rich-callout rich-callout--${type.toLowerCase()}`} data-callout={type}>
+          <div {...anchors} className={`rich-callout rich-callout--${type.toLowerCase()}`} data-callout={type}>
             <div className="rich-callout__title">{all(title!.children)}</div>
             {all(rest)}
           </div>
@@ -122,7 +122,7 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
       default: {
         const { start, scope, colspan, rowspan, title } = attrs;
         return createElement(tag, {
-          ...line, scope, title, ...(start ? { start: Number(start) } : {}),
+          ...anchors, scope, title, ...(start ? { start: Number(start) } : {}),
           ...(colspan ? { colSpan: Number(colspan) || 1 } : {}), ...(rowspan ? { rowSpan: Number(rowspan) || 1 } : {}),
         }, all(children));
       }

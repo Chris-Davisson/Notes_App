@@ -146,7 +146,6 @@ export class RichSurface {
   private sent: PmNode | null = null;
   /** The text the worker's session is on: what this surface last produced or was given. */
   private text: string;
-  private eol: LineEnding;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private saving: Promise<void> | null = null;
   private dirty = false;
@@ -172,7 +171,6 @@ export class RichSurface {
       return this.historyBytes = 0;
     });
     this.text = o.text;
-    this.eol = o.eol;
     o.ctx.definitions = () => this.definitions;
   }
 
@@ -417,7 +415,6 @@ export class RichSurface {
   private async sync(text: string, eol: LineEnding): Promise<void> {
     this.syncing = true;
     this.text = text;
-    this.eol = eol;
     try {
       const res = await request({ op: 'sync', key: this.o.key, text, eol });
       if (this.destroyed || !this.view) return;

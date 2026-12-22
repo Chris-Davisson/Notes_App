@@ -24,7 +24,7 @@ import type { WhiteboardFiles } from './views';
 export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | Look;
 
 /** The templates in `note-view/templates`, with the name each shows. The keys are saved with tabs and default views. */
-export const LOOKS = { reader: 'Reader', article: 'Wiki', print: 'Print' } as const;
+export const LOOKS = { reader: 'Reader', article: 'Wiki', docs: 'Docs', print: 'Print' } as const;
 export type Look = keyof typeof LOOKS;
 export const isLook = (view: string | undefined): view is Look => view !== undefined && Object.hasOwn(LOOKS, view);
 

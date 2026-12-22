@@ -84,6 +84,7 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `readingPlacePollMs` | 1500 ms | Interval between page checks for the PDF reading position |
 | `readingPageFrameMs` | 16 ms | A Reader or Wiki page that takes longer than this to rebuild waits for a pause in typing |
 | `readingPagePauseMs` | 150 ms | Length of that pause |
+| `codeCopyFeedbackMs` | 2000 ms | How long Docs shows the result of copying a code example |
 | `svgFrameMs` | 500 ms | Default interval between numbered SVG frames in articles and Preview |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |

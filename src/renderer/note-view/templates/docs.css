@@ -1,0 +1,92 @@
+/* Keep the reference column readable in a split pane and follow the app theme. */
+.look-docs {
+  --paper: var(--color-surface);
+  --ink: var(--color-text);
+  --link: var(--color-accent-strong);
+  --muted: var(--color-text-muted);
+  color-scheme: inherit;
+}
+.docs-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 48rem);
+  justify-content: center;
+  gap: var(--space-8);
+  padding: var(--space-8) clamp(var(--space-4), 5cqw, 4rem) var(--size-page-trail);
+}
+.docs-rail { display: none; }
+.look-docs:not(:has(.docs-rail)) .note-bar { display: none; }
+@container note (width >= 58rem) {
+  .look-docs .note-bar { display: none; }
+  .docs-layout:has(.docs-rail) { grid-template-columns: minmax(0, 48rem) 14rem; }
+  .docs-rail {
+    display: block;
+    position: sticky;
+    top: var(--space-8);
+    align-self: start;
+  }
+  .docs-rail nav { max-height: calc(100cqh - 2 * var(--space-8)); overflow-y: auto; }
+}
+.docs-rail .note-contents-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-weight: var(--font-weight-bold);
+}
+.docs-rail button {
+  padding: var(--space-1) var(--space-3);
+  padding-left: calc(var(--space-3) + var(--level) * 0.9em);
+  border-left: var(--rule);
+  color: var(--muted);
+}
+.docs-rail button[aria-current] {
+  color: var(--link);
+  background: var(--ui-active);
+  border-color: currentColor;
+  font-weight: var(--font-weight-bold);
+}
+.look-docs .note-page { font: var(--font-size-lg)/1.65 var(--font-ui); overflow-wrap: anywhere; }
+.look-docs header { margin-bottom: 1.75em; }
+.look-docs .note-tags { margin: 0 0 var(--space-3); }
+.look-docs .note-title { margin: 0; font-size: 2.1em; line-height: 1.15; letter-spacing: -0.035em; }
+.look-docs .note-summary { margin: 0.65em 0 0; font-size: 1.1em; color: var(--muted); }
+.look-docs [data-prose] :is(h1, h2) {
+  margin: 2em 0 0.75em;
+  padding-bottom: 0.35em;
+  font-size: 1.5em;
+  letter-spacing: -0.02em;
+  border-bottom: var(--rule);
+}
+.look-docs [data-prose] h3 { margin: 1.6em 0 0.6em; font-size: 1.2em; }
+.look-docs [role=link] { color: var(--link); }
+.look-docs :not(pre) > code { background: var(--tint); border: var(--rule); }
+.look-docs [data-prose]:has(table) { overflow-x: auto; }
+.look-docs table { width: 100%; font-size: 0.92em; }
+.look-docs th { text-align: left; background: var(--tint); }
+.look-docs :is(th, td) { padding: 0.55em 0.8em; border: var(--rule); }
+.look-docs .note-ends { margin-top: 3em; padding-top: 1em; border-top: var(--rule); font-size: 0.9em; }
+.docs-example {
+  margin: 1.2em 0;
+  background: var(--color-bg);
+  border: var(--rule);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.docs-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-3);
+  background: var(--tint);
+  border-bottom: var(--rule);
+  font: var(--font-size-sm)/1.5 var(--font-mono);
+  color: var(--muted);
+  user-select: none;
+}
+.docs-caption button { padding: var(--space-1) var(--space-2); font-family: var(--font-ui); }
+.look-docs .docs-example pre { margin: 0; padding: 1em; border: none; line-height: 1.6; }
+.docs-example :is(.tok-keyword, .tok-bool, .tok-null) { color: var(--color-canvas-6); }
+.docs-example :is(.tok-propertyName, .tok-typeName, .tok-tagName) { color: var(--link); }
+.docs-example .tok-string { color: var(--color-success); }
+.docs-example .tok-number { color: var(--color-warning); }
+.docs-example .tok-comment { color: var(--muted); font-style: italic; }

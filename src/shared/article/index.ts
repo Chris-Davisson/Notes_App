@@ -102,7 +102,12 @@ const asText = (v: string | string[] | undefined): string | undefined => (Array.
 
 /** True when a note asks to open as an article (`layout: article`). */
 export function isArticleMarkdown(text: string): boolean {
-  return asText(property(readFrontmatter(text), 'layout'))?.toLowerCase() === 'article';
+  return noteLayout(text) === 'article';
+}
+
+export function noteLayout(text: string) {
+  const layout = asText(property(readFrontmatter(text), 'layout'))?.toLowerCase();
+  return layout === 'article' || layout === 'docs' ? layout : undefined;
 }
 
 /** Keys the article header shows itself, so the info box leaves them out. */

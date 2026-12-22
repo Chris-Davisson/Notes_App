@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import type { BufferEvent, BufferStore } from '../../contracts/buffer-store';
 import type { LineEnding, WsPath } from '../../contracts/paths';
 import { editorHistory } from '../buffer-store/editor-history';
-import { joinNoteHistory, ReadingHistory } from './note-history';
+import { joinNoteHistory } from './note-history';
 
 const path = 'a.md' as WsPath;
 
@@ -23,8 +23,39 @@ function file(text: string, eol: LineEnding = 'lf') {
       emit({ type: 'changed', buffer });
     },
   } as unknown as BufferStore;
-  const pane = () => joinNoteHistory(buffers, path, seed =>
-    new ReadingHistory(buffer.text, eol, seed, next => buffers.edit(path, next, 'user'), () => {}));
+  // Exercise the shared history lifecycle without mounting a DOM editor.
+  const pane = () => joinNoteHistory(buffers, path, seed => {
+    type Snapshot = { past: string[]; future: string[] };
+    let current = buffer.text;
+    let history = seed.previousHistory as Snapshot ?? { past: [], future: [] };
+    const bytes = () => (history.past.length + history.future.length) * 100;
+    const publish = (next: string, past: string[], future: string[]) => {
+      current = next;
+      history = { past, future };
+      seed.reportHistory(bytes());
+      buffers.edit(path, next, 'user');
+      return true;
+    };
+    return {
+      text: () => current,
+      setText(next: string, clear?: boolean) {
+        current = next;
+        if (clear) history = { past: [], future: [] };
+      },
+      historySnapshot: () => history,
+      restorePeerHistory(snapshot: unknown) { history = snapshot as Snapshot; },
+      historyEstimate: bytes, historyBytes: bytes,
+      trimHistory(limit: number) {
+        history = { past: history.past.slice(Math.max(0, history.past.length - Math.floor(limit / 100))), future: [] };
+        return bytes();
+      },
+      canUndo: () => history.past.length > 0,
+      canRedo: () => history.future.length > 0,
+      commit: (next: string) => publish(next, [...history.past, current], []),
+      undo: () => !!history.past.length && publish(history.past.at(-1)!, history.past.slice(0, -1), [...history.future, current]),
+      redo: () => !!history.future.length && publish(history.future.at(-1)!, [...history.past, current], history.future.slice(0, -1)),
+    };
+  });
   const reload = (next: string) => {
     buffer.text = next;
     emit({ type: 'reloaded', newContent: next });
@@ -80,13 +111,15 @@ it.each([
 ] as const)('keeps %s line endings outside the change exact in %j', (eol, source) => {
   const { buffer, pane } = file(source, eol);
   const { peer } = pane();
+  const other = pane().peer;
   const edited = source.replace('b', 'b[^1]') + '!';
   peer.commit(edited);
   expect(buffer.text).toBe(edited);
-  peer.undo();
+  expect(other.text()).toBe(edited);
+  other.undo();
   expect(buffer.text).toBe(source);
   peer.redo();
-  expect(buffer.text.replace(/\r\n?/g, '\n')).toBe(edited.replace(/\r\n?/g, '\n'));
+  expect(other.text()).toBe(edited);
 });
 
 it('drops the oldest steps in every pane when the budget shrinks', async () => {

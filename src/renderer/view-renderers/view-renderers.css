@@ -13,14 +13,6 @@
   color: var(--color-text-muted);
 }
 
-.view-message__action {
-  font: inherit;
-  color: var(--color-accent);
-  background: none;
-  border: none;
-  cursor: pointer;
-}
-
 .media-view {
   flex: 1;
   min-height: 0;
@@ -861,6 +853,12 @@
   background: var(--color-surface-hover);
 }
 
+.format-bar__button:disabled {
+  color: var(--color-text-faint);
+  background: none;
+  cursor: default;
+}
+
 .format-bar__button.is-active {
   color: var(--color-accent);
   background: var(--ui-active);
@@ -876,6 +874,7 @@
 .format-bar__link {
   width: min(100%, var(--size-toolbar-input));
   padding-inline: var(--ui-gap);
+  place-items: center stretch;
   color: var(--color-text);
   background: var(--color-surface-raised);
   border-color: var(--color-accent);
@@ -1017,44 +1016,3 @@
   justify-self: end;
   z-index: var(--z-pane-header);
 }
-
-/* Fixed shares. Flex sizing measures the page at several heights, and Reader's
- * container units then lay the whole note out again on every keystroke below. */
-.reading-pane {
-  contain: size;
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  height: 100%;
-  min-height: 0;
-  min-width: 0;
-  flex: 1;
-}
-.reading-pane:has(> .reading-editor) { grid-template-rows: minmax(0, 57fr) minmax(0, 43fr); }
-.reading-pane > .note { height: auto; min-height: 0; }
-.reading-tools, .reading-tools form {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--font-size-sm);
-}
-.reading-tools {
-  flex: none;
-  justify-content: flex-end;
-  min-height: var(--ui-header);
-  padding-inline: var(--space-3);
-  border-bottom: var(--ui-rule);
-}
-.reading-tools .format-bar { flex: 1; min-width: 0; padding-inline: 0; border: none; }
-.reading-tools form, .reading-tools input { flex: 1; min-width: 0; }
-.reading-tools > button, .reading-tools form button {
-  background: transparent;
-  font: inherit;
-  color: var(--color-accent);
-  border: none;
-  padding: var(--space-1);
-  cursor: pointer;
-}
-.reading-tools > button:hover, .reading-tools form button:hover { text-decoration: underline; }
-.reading-tools > button:disabled, .reading-tools form button:disabled { color: var(--color-text-muted); }
-
-.reading-editor { min-height: 0; border-top: var(--ui-rule); }

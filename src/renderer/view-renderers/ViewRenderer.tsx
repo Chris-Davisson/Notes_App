@@ -16,7 +16,6 @@ const loaders = {
   page: () => import('../whiteboard-view/NotebookPageView'),
   kanban: () => import('./KanbanView'),
   look: () => import('../note-view/NoteView'),
-  reading: () => import('./ReadingPane'),
   monaco: () => import('../code-view/monaco'),
 };
 /** Board code cards colour through Monaco, loaded with the first one (Phase 5 decision 32). */
@@ -27,7 +26,6 @@ const RichNoteView = lazy(() => loaders.rich().then((m) => ({ default: m.RichNot
 const WhiteboardView = lazy(() => loaders.board().then((m) => ({ default: m.WhiteboardView })));
 const NotebookPageView = lazy(() => loaders.page().then((m) => ({ default: m.NotebookPageView })));
 const KanbanView = lazy(() => loaders.kanban().then((m) => ({ default: m.KanbanView })));
-const ReadingPane = lazy(() => loaders.reading().then((m) => ({ default: m.ReadingPane })));
 const NoteView = lazy(() => loaders.look().then((m) => ({ default: m.NoteView })));
 const NoteCard = lazy(() => import('../note-view/NoteCard').then((m) => ({ default: m.NoteCard })));
 
@@ -37,7 +35,7 @@ export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'markdown') return loaders.markdown();
   if (view === 'page') return loaders.page();
   if (view === 'kanban') return loaders.kanban();
-  if (isLook(view)) return Promise.all([loaders.look(), loaders.reading()]);
+  if (isLook(view)) return loaders.look();
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();
 }
 
@@ -70,9 +68,7 @@ export function ViewRenderer(props: ViewRendererProps) {
   if (isLook(view)) {
     return (
       <Suspense fallback={null}>
-        {binary ? <HexBinaryStudio path={path} onReady={onReady} /> : <ReadingPane key={`${viewKey}:${path}:${view}`} {...props}>
-          {reading => <NoteView {...props} {...reading} look={view} />}
-        </ReadingPane>}
+        {binary ? <HexBinaryStudio path={path} onReady={onReady} /> : <NoteView key={`${viewKey}:${path}:${view}`} {...props} look={view} />}
       </Suspense>
     );
   }

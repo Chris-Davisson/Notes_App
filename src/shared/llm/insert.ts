@@ -4,7 +4,6 @@ import { stripThinking } from './svg';
 
 export type { ArticlePartTarget };
 
-const FENCE = /^---[ \t]*$/;
 const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
 const ATX_HEADING = /^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
 
@@ -310,10 +309,4 @@ export function markdownImageLink(alt: string, href: string): string {
   const safeAlt = alt.replace(/[\r\n[\]]/g, ' ').trim();
   const dest = /[\s()]/.test(href) ? `<${href}>` : href;
   return `![${safeAlt}](${dest})`;
-}
-
-/** True when `source` has a leading YAML frontmatter fence (`---`). */
-export function hasFrontmatterFence(source: string): boolean {
-  const first = source.replace(/^\uFEFF/, '').split(/\r?\n/, 1)[0] ?? '';
-  return FENCE.test(first);
 }

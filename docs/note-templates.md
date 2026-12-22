@@ -6,7 +6,7 @@
 
 ```
 Markdown ─┐
-          ├─► one clean HTML tree ─► template ─► Reader, Wiki, Print…
+          ├─► one clean HTML tree ─► template ─► Reader, Wiki, Docs, Print…
 HTML ─────┘   (in memory only)       (HTML layout + CSS)
 ```
 
@@ -15,7 +15,7 @@ A file has one Markdown editor and one Text view. Every formatted view is a temp
 ## Rules
 
 1. **The file is the original.** The tree is rebuilt from it and never saved.
-2. **Every element remembers its source line and offsets.** Print can use these positions to open the original Markdown at the selected line.
+2. **Source positions stay in the tree.** Wiki tasks use them to locate the original Markdown.
 3. **A template is a layout file and a stylesheet.** The layout places slots. A new look needs no other app code besides its line in the list of views.
 4. **Nothing in a note can run.** HTML goes through an allowlist and is drawn as React elements, never inserted as markup.
 
@@ -33,7 +33,7 @@ A file has one Markdown editor and one Text view. Every formatted view is a temp
 ## Decisions
 
 - The views stay separate choices in the pane header (`reader`, `article`, `print`), so saved tabs, per-file defaults and `layout: article` keep working.
-- Reader and Wiki are read-only. Only Print offers a lower Markdown editor.
+- Reader, Wiki, Docs and Print are read-only. A separate Markdown or Text pane can edit the same file.
 - HTML files are read-only in the templates. Switch to Code to edit them.
 - The HTML parser is the `@lezer/html` parser already used by the editor. It keeps source positions, which `DOMParser` does not.
 - Optional behaviour is named by the template in `data-tools`, so a look can leave it out.
@@ -63,14 +63,4 @@ Not done:
 
 ## Checks
 
-All 974 unit tests passed, with types, lint and the doc check. Every desktop suite passed on macOS against the development build, and `looks.mjs` was added for Print, HTML files and changing looks. 20,000 random notes had side notes removed without breaking a citation.
-
-## Typing speed
-
-Historical measurements before Reader and Wiki became read-only. Median time from a key press in the lower editor to the next painted frame. The budget (`keystrokeToPaint`) is 33 ms.
-
-| Words | Reader, before | Reader | Wiki, before | Wiki | Print |
-| --- | --- | --- | --- | --- | --- |
-| 1,000 | 10 ms | 9 ms | 8 ms | 7 ms | 7 ms |
-| 5,000 | 17 ms | 15 ms | 8 ms | 9 ms | 8 ms |
-| 20,000 | 34 ms | 31 ms | 9 ms | 13 ms | 13 ms |
+The desktop tests cover switching looks, navigation, split-pane updates, Markdown side notes and undo isolation. Run them with `npm run test:desktop`.

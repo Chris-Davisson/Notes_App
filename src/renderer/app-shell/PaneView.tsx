@@ -6,7 +6,7 @@ import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
 import type { FileStat, WsPath } from '../../contracts/paths';
 import { isLook, type ViewMode, type ViewServices } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
-import { isArticleMarkdown } from '../../shared/article';
+import { noteLayout } from '../../shared/article';
 import { isObsidianKanbanMarkdown } from '../../shared/kanban-format';
 import { wsDirname } from '../../shared/workspace-path';
 import { Icon } from '../styles/Icon';
@@ -151,8 +151,8 @@ export function PaneView(props: PaneViewProps) {
 
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
-  // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view, and articles
-  // (`layout: article`) in the Wiki look, once per tab+path, while still letting the user switch that tab back.
+  // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view, and notes
+  // with a layout in Wiki or Docs, once per tab+path, while still letting the user switch that tab back.
   const engine = useContext(ThemeContext);
   const checkedKanbanRef = useRef(new Set<string>());
   useEffect(() => {
@@ -163,7 +163,10 @@ export function PaneView(props: PaneViewProps) {
     checkedKanbanRef.current.add(key);
     if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && !isLook(content.view))) return;
     if (isObsidianKanbanMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
-    else if (content.view === 'markdown' && !defaultView && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? ''] && isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
+    else if (content.view === 'markdown' && !defaultView && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? '']) {
+      const view = noteLayout(buffer.text);
+      if (view) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view });
+    }
   }, [tab, content, buffer, pane.id, dispatch, defaultView]);
 
   const bar = (isCollapsed: boolean) =>

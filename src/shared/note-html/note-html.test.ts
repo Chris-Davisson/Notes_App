@@ -50,7 +50,7 @@ describe('Markdown', () => {
     const note = markdown('A[^x] twice[^x]\n\nB[^z]\n\n[^x]: Outer[^y]\n\n[^y]: Back[^x]\n\n[^y]: Duplicate\n\n[^z]: Later');
     expect([...note.notes].map(([id, n]) => [id, n.number])).toEqual([['x', 1], ['z', 2], ['y', 3]]);
     expect(note.blocks.map(b => b.notes)).toEqual([['x', 'y'], ['z']]);
-    expect([...note.blocks[0]!.cites]).toEqual([['x', 2]]);
+    expect(body(note)[0]?.match(/data-cite="x"/g)).toHaveLength(2);
     expect(note.notes.get('y')!.body.map(show).join('')).toContain('Back');
   });
 

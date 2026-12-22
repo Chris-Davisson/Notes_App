@@ -10,7 +10,7 @@ const workspace = join(root, 'Library');
 const profile = join(root, 'Profile');
 const source = 'First sentence.[^1]\n\nA middle paragraph.[^2]\n\nLast one.\n\n[^1]: note one\n\n[^2]: note two\n';
 const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+';
-const pairs = [['print', 'reader'], ['print', 'article']];
+const pairs = ['reader', 'article', 'docs', 'print'].map(look => ['markdown', look]);
 let app;
 try {
   await mkdir(workspace);
@@ -61,31 +61,21 @@ try {
     }
   };
   const edit = async (i, text) => {
-    await pane(i).locator('[data-source-line]').getByText(text).first().dblclick();
-    await pane(i).getByTestId('reading-editor').locator('.cm-content').waitFor();
-    await page.waitForFunction(t => {
-      const node = window.getSelection()?.anchorNode;
-      return (node instanceof Element ? node : node?.parentElement)?.closest('.cm-line')?.textContent.includes(t);
-    }, text);
+    await pane(i).locator('.cm-line').filter({ hasText: text }).first().click();
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   };
-  const done = i => pane(i).getByTestId('reading-tools').getByRole('button', { name: 'Done', exact: true }).click();
   const button = (i, action) => pane(i).getByTestId('pane-' + action);
-  const enabled = async (i, action, step) => assert.ok(await button(i, action).isEnabled(), step);
-
-  await show('Single', ['print']);
+  await show('Single', ['markdown']);
   await edit(0, 'Last one.');
   await page.keyboard.type(' Typed');
-  await done(0);
   await saved('Single', source.replace('Last one.', 'Last one. Typed'));
-  await enabled(0, 'undo', 'Undo stays available after Done');
+  await view(0, 'print');
+  await pane(0).locator('.note-scroll').focus();
   await page.keyboard.press(mod + 'z');
-  await saved('Single', source, 'Print undoes typing after Done');
-  await page.keyboard.press(mod + 'Shift+z');
-  await saved('Single', source.replace('Last one.', 'Last one. Typed'), 'Print redoes typing');
+  await pane(0).getByText('Last one. Typed').waitFor();
   await view(0, 'markdown');
   await button(0, 'undo').click();
-  await saved('Single', source, 'Markdown view undoes a Print edit');
+  await saved('Single', source, 'Markdown undo survives a round trip through Print');
 
   for (const [n, views] of pairs.entries()) {
     const name = 'Pair' + n;
@@ -95,13 +85,13 @@ try {
     await page.keyboard.type('HELLO', { delay: 30 });
     const hello = source.replace('paragraph.[^2]', 'paragraph.[^2]HELLO');
     await saved(name, hello, label + ' keeps typing');
-    await done(0);
     const mirror = pane(1).locator('.note-scroll');
     await mirror.getByText(/HELLO/).first().waitFor();
     await mirror.focus();
+    await page.locator('.pane.is-active .note-scroll:focus').waitFor();
     await page.keyboard.press(mod + 'z');
     assert.equal(await pane(1).locator('[data-testid="pane-undo"]:enabled').count(), 0);
-    await mirror.getByText(/HELLO/).first().waitFor();
+    assert.ok(await button(0, 'undo').isEnabled(), 'Reading must leave the other editor’s undo intact');
     await button(0, 'undo').click();
     await saved(name, source, label + ' editor undo');
     await mirror.getByText(/HELLO/).first().waitFor({ state: 'detached' });

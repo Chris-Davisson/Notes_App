@@ -19,6 +19,8 @@ export interface FormatState {
   link: boolean;
   list: ListKind | null;
   quote: boolean;
+  /** Whether a side note can go here. Absent where the editor has none. */
+  note?: boolean;
 }
 
 export interface FormatAdapter {
@@ -33,6 +35,8 @@ export interface FormatAdapter {
   toggleQuote(): void;
   insertRule(): void;
   insertTable(): void;
+  /** Puts a side note at the end of the selection. */
+  addNote?(text: string): void;
   focus(): void;
 }
 
@@ -64,14 +68,14 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
   const { ref: barRef, compact } = useCompactBar();
   const moreId = useId();
   const state = useSyncExternalStore(adapter.subscribe, adapter.state);
-  const [linking, setLinking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<{ kind: 'link' | 'note'; value: string } | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const extra = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (linking !== null) input.current?.focus();
-  }, [linking !== null]);
+    if (asking) input.current?.focus();
+  }, [asking?.kind]);
 
-  const button = (key: IconName, title: string, active: boolean, run: () => void) => (
+  const button = (key: IconName, title: string, active: boolean, run: () => void, disabled = false) => (
     <button
       key={key}
       type="button"
@@ -80,6 +84,7 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
       title={title}
       aria-label={title}
       aria-pressed={active}
+      disabled={disabled}
       onMouseDown={keep}
       onClick={run}
     >
@@ -87,12 +92,41 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
     </button>
   );
   const sep = (key: string) => <span key={key} className="format-bar__sep" aria-hidden />;
-  const finishLink = (url: string | null) => {
-    setLinking(null);
+  const finish = (value: string | null) => {
+    const text = value?.trim();
+    if (asking?.kind === 'note' && text && !state.note) return;
+    setAsking(null);
     if (extra.current?.matches(':popover-open')) extra.current.hidePopover();
-    if (url !== null) adapter.setLink(url.trim());
+    if (text !== undefined) {
+      if (asking?.kind === 'link') adapter.setLink(text);
+      else if (text) adapter.addNote?.(text);
+    }
     adapter.focus();
   };
+  const ask = (kind: 'link' | 'note', label: string, placeholder: string) => (
+    <input
+      ref={input}
+      className="format-bar__link"
+      data-testid={`format-${kind}-input`}
+      aria-label={label}
+      placeholder={placeholder}
+      value={asking?.value}
+      onChange={(e) => setAsking({ kind, value: e.target.value })}
+      onBlur={() => {
+        // A note being written survives a look at the text, or a new place for the caret.
+        if (kind === 'link') finish(null);
+        else if (!asking?.value.trim()) setAsking(null);
+      }}
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.nativeEvent.isComposing) return;
+        // Handled here only: the key must not reach the editor that takes focus back.
+        if (e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
+        if (e.key === 'Enter') finish(e.currentTarget.value);
+        else if (e.key === 'Escape') finish(null);
+      }}
+    />
+  );
 
   const styleMenu = (
     <select
@@ -118,27 +152,12 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
     <>
       {button('strike', 'Strikethrough', state.marks.strike, () => adapter.toggleMark('strike'))}
       {button('code', 'Inline code', state.marks.code, () => adapter.toggleMark('code'))}
-      {linking === null ? (
-        button('link', state.link ? 'Edit or remove link' : 'Link', state.link, () => setLinking(''))
-      ) : (
-        <input
-          ref={input}
-          className="format-bar__link"
-          data-testid="format-link-input"
-          aria-label="Link address"
-          placeholder={state.link ? 'New address, or empty to remove' : 'https://… then Enter'}
-          value={linking}
-          onChange={(e) => setLinking(e.target.value)}
-          onBlur={() => finishLink(null)}
-          onKeyDown={(e) => {
-            e.stopPropagation();
-            // Handled here only: the key must not reach the editor that takes focus back.
-            if (e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
-            if (e.key === 'Enter') finishLink(linking);
-            else if (e.key === 'Escape') finishLink(null);
-          }}
-        />
-      )}
+      {asking?.kind === 'link'
+        ? ask('link', 'Link address', state.link ? 'New address, or empty to remove' : 'https://… then Enter')
+        : button('link', state.link ? 'Edit or remove link' : 'Link', state.link, () => setAsking({ kind: 'link', value: '' }))}
+      {adapter.addNote && (asking?.kind === 'note'
+        ? ask('note', 'Side note', 'Write a side note, then Enter')
+        : button('sideNote', 'Side note', false, () => setAsking({ kind: 'note', value: '' }), !state.note))}
     </>
   );
 
@@ -154,7 +173,7 @@ export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
       </button>
       <div ref={extra} className="format-extra" id={moreId} popover="auto" onClick={(e) => {
         const action = (e.target as Element).closest('button');
-        if (action && action.dataset.testid !== 'format-link' && e.currentTarget.matches(':popover-open')) {
+        if (action && !['format-link', 'format-sideNote'].includes(action.dataset.testid!) && e.currentTarget.matches(':popover-open')) {
           e.currentTarget.hidePopover();
           adapter.focus();
         }

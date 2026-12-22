@@ -107,7 +107,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 /** Undo and redo shortcuts for a view without its own text editor. Fields keep theirs. */
-export function undoKeys(e: ReactKeyboardEvent, undo: () => boolean, redo: () => boolean): void {
+function undoKeys(e: ReactKeyboardEvent, undo: () => boolean, redo: () => boolean): void {
   if (isEditableElement(e.target) || !(e.metaKey || e.ctrlKey) || e.altKey) return;
   const key = e.key.toLowerCase();
   const run = key === 'z' ? (e.shiftKey ? redo : undo) : key === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey ? redo : undefined;
