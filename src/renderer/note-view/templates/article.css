@@ -41,7 +41,6 @@
   padding-bottom: var(--space-3);
   border-bottom: var(--ui-rule);
 }
-.wiki-title-row { display: flex; gap: var(--space-4); align-items: baseline; justify-content: space-between; }
 .look-article .note-title {
   margin: 0;
   font-family: var(--font-serif);
@@ -49,15 +48,7 @@
   font-weight: var(--font-weight-normal);
   line-height: 1.15;
 }
-.look-article .note-edit {
-  flex: none;
-  padding: var(--space-1) var(--space-3);
-  font-size: var(--font-size-sm);
-  color: var(--color-text-muted);
-  border: var(--ui-rule);
-  border-radius: var(--radius-md);
-}
-.look-article button:is(.note-edit, .note-contents *, .note-backlinks *):hover {
+.look-article button:is(.note-contents *, .note-backlinks *):hover {
   color: var(--color-text);
   text-decoration: none;
   background-color: var(--color-surface-hover);

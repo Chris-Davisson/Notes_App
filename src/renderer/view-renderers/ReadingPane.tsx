@@ -13,11 +13,10 @@ const MarkdownView = lazy(() => import('../markdown-view/MarkdownView').then(m =
 export interface ReadingProps {
   source: string;
   editing: boolean;
-  onEdit(): void;
-  commit(text: string): void;
+  onEdit?(): void;
 }
 
-/** Margin changes and the Markdown editors on this file share one undo history.
+/** Print and the Markdown editors on this file share one undo history.
  * `viewKey` is absent while the lower editor answers this tab's Undo. */
 function useNoteHistory(path: WsPath, buffers: BufferStore, viewKey: string | undefined) {
   const readOnly = useSyncExternalStore(cb => buffers.subscribe(path, cb), () => buffers.get(path)?.state === 'readOnly');
@@ -48,7 +47,7 @@ function useNoteHistory(path: WsPath, buffers: BufferStore, viewKey: string | un
     };
   }, [buffers, path, readOnly, listeners]);
   useEffect(() => registerUndoRedo(viewKey, controller), [viewKey, controller]);
-  return { commit: (text: string) => peer.current?.commit(text), ...controller };
+  return controller;
 }
 
 /** The text the page shows. Typing below it, or in another pane, comes first.
@@ -82,10 +81,18 @@ function usePageText(path: WsPath, buffers: BufferStore) {
   return [text, show] as const;
 }
 
-/** Reading surfaces stay formatted. The optional lower pane edits the complete note. An HTML file is edited as Code instead. */
-export function ReadingPane({ path, services, viewKey, onSwitchView, children }: ViewRendererProps & { children(props: ReadingProps): ReactNode }) {
+/** Reader and Wiki follow the buffer without registering an editor or undo controller. */
+type PaneProps = ViewRendererProps & { children(props: ReadingProps): ReactNode };
+export function ReadingPane(props: PaneProps) {
+  const [source, show] = usePageText(props.path, props.services.buffers);
+  if (props.view === 'print') return <PrintPane {...props} source={source} show={show} />;
+  return <div className="reading-pane" onPointerDownCapture={show} onKeyDownCapture={show}>
+    {props.children({ source, editing: false })}
+  </div>;
+}
+
+function PrintPane({ path, services, viewKey, onSwitchView, children, source, show }: PaneProps & { source: string; show(): void }) {
   const { buffers } = services;
-  const [source, show] = usePageText(path, buffers);
   const root = useRef<HTMLDivElement>(null);
   const [request, setRequest] = useState<{ line: number } | null>(null);
   const history = useNoteHistory(path, buffers, request ? undefined : viewKey);
@@ -119,7 +126,7 @@ export function ReadingPane({ path, services, viewKey, onSwitchView, children }:
         const block = el.closest<HTMLElement>('[data-source-line], [data-field]');
         if (block && root.current?.contains(block)) open(block);
       }}>
-      {children({ source, editing: Boolean(request), commit: text => { history.commit(text); show(); }, onEdit })}
+      {children({ source, editing: Boolean(request), onEdit })}
       {request && (
         <section className="reading-editor" aria-label="Edit note" data-testid="reading-editor">
           <Suspense fallback={null}>

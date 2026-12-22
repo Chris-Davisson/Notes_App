@@ -113,9 +113,7 @@ try {
   await show('reader');
   await reader.locator('.note-title [data-cite]').click();
   await reader.locator('header [data-note="a"]:focus').waitFor();
-  await reader.getByRole('button', { name: 'Remove side note' }).click();
-  await reader.locator('.note-title [data-cite]').waitFor({ state: 'detached' });
-  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  assert.equal(await reader.getByRole('button', { name: 'Remove side note' }).count(), 0);
   await reader.locator('header [data-note="a"]').getByText('Title source').waitFor();
   assert.deepEqual(errors, []);
 } finally {

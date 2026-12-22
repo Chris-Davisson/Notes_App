@@ -15,7 +15,7 @@ A file has one Markdown editor and one Text view. Every formatted view is a temp
 ## Rules
 
 1. **The file is the original.** The tree is rebuilt from it and never saved.
-2. **Every element remembers its source line and offsets.** Double-click to edit, margin notes and removal change the original file, never generated HTML.
+2. **Every element remembers its source line and offsets.** Print can use these positions to open the original Markdown at the selected line.
 3. **A template is a layout file and a stylesheet.** The layout places slots. A new look needs no other app code besides its line in the list of views.
 4. **Nothing in a note can run.** HTML goes through an allowlist and is drawn as React elements, never inserted as markup.
 
@@ -33,8 +33,8 @@ A file has one Markdown editor and one Text view. Every formatted view is a temp
 ## Decisions
 
 - The views stay separate choices in the pane header (`reader`, `article`, `print`), so saved tabs, per-file defaults and `layout: article` keep working.
-- The lower Markdown editor stays. It is the one Markdown editor, opened under the page.
-- HTML files are read-only in the templates. Edit opens their code.
+- Reader and Wiki are read-only. Only Print offers a lower Markdown editor.
+- HTML files are read-only in the templates. Switch to Code to edit them.
 - The HTML parser is the `@lezer/html` parser already used by the editor. It keeps source positions, which `DOMParser` does not.
 - Optional behaviour is named by the template in `data-tools`, so a look can leave it out.
 - A tab keeps its place when the look changes. Before, Wiki forgot its place on restart and Reader panes on the same file could move each other.
@@ -67,7 +67,7 @@ All 974 unit tests passed, with types, lint and the doc check. Every desktop sui
 
 ## Typing speed
 
-Median time from a key press in the lower editor to the next painted frame. The budget (`keystrokeToPaint`) is 33 ms.
+Historical measurements before Reader and Wiki became read-only. Median time from a key press in the lower editor to the next painted frame. The budget (`keystrokeToPaint`) is 33 ms.
 
 | Words | Reader, before | Reader | Wiki, before | Wiki | Print |
 | --- | --- | --- | --- | --- | --- |

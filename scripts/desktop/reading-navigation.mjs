@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
-/** Contents, citations, source jumps and narrow panes, the same way in Reader and Wiki. */
+/** Contents, citations, read-only content and narrow panes, the same way in Reader and Wiki. */
 const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-reading-navigation-'));
 const workspace = join(root, 'Library');
 const profile = join(root, 'Profile');
@@ -116,127 +116,17 @@ try {
       assert.equal(await scroll.evaluate(el => el.scrollWidth - el.clientWidth), 0, name + ' stays inside a ' + width + 'px window');
     }
 
-    if (name === 'reader') {
-      // One shortcut reaches the paragraph being read. Arrows move, Escape returns.
-      const press = () => page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+m' : 'Control+Alt+m');
-      const plus = '.note-add-zone button';
-      const beside = text => page.waitForFunction(([s, t]) => document.activeElement?.matches(s) &&
-        getComputedStyle(document.activeElement).opacity === '1' &&
-        document.activeElement.closest('.note-anchor').textContent.includes(t), [plus, text]);
-      assert.deepEqual(await view.locator(plus).evaluateAll(all => [...new Set(all.map(el => el.tabIndex))]), [-1]);
-      for (const width of [1700, 420]) {
-        await resize(width);
-        await scroll.evaluate(el => { el.scrollTop = 0; el.focus(); });
-        await press();
-        await beside('Opening words');
-        assert.match(await page.evaluate(() => document.getElementById(document.activeElement.getAttribute('aria-describedby')).textContent), /^Opening words/);
-        await page.keyboard.press('ArrowDown');
-        await beside('The light shifted');
-        await page.keyboard.press('ArrowUp');
-        await beside('Opening words');
-        await page.keyboard.press('Escape');
-        await focused('.note-scroll');
-        const cite = view.getByRole('button', { name: 'Side note 2', exact: true }).first();
-        await cite.focus();
-        await press();
-        await beside('Second');
-        // The last paragraph never reaches the top of the page.
-        for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowDown');
-        await beside('The end.');
-        await page.keyboard.press('ArrowDown');
-        await beside('The end.');
-        await page.keyboard.press('Enter');
-        await view.getByRole('dialog', { name: 'Add to margin' }).waitFor();
-        await page.keyboard.press('Escape');
-        await beside('The end.');
-        await page.keyboard.press('Enter');
-        await view.getByLabel('Side note', { exact: true }).fill('From the keyboard');
-        await view.getByRole('button', { name: 'Add', exact: true }).press('Enter');
-        // The citation it started from is off screen, so the page stays here.
-        await focused('.note-scroll');
-        assert.equal(await view.getByText('From the keyboard').count(), 1);
-        assert.equal(await scroll.evaluate(el => el.scrollWidth - el.clientWidth), 0);
-        const undo = () => page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
-        await undo();
-        await view.getByText('From the keyboard').waitFor({ state: 'detached' });
-
-        // Escape scrolls back to the citation. Adding beside it returns there too.
-        const back = () => page.waitForFunction(() => {
-          const el = document.activeElement;
-          const box = el.getBoundingClientRect();
-          const around = el.closest('.note-scroll').getBoundingClientRect();
-          return el.getAttribute('aria-label') === 'Side note 2' && box.top >= around.top && box.bottom <= around.bottom;
-        });
-        await cite.focus();
-        await press();
-        await beside('Second');
-        if (process.env.READER_SHOTS) await page.screenshot({ path: join(process.env.READER_SHOTS, 'margin-key-' + width + '.png') });
-        for (let i = 0; i < 10; i++) await page.keyboard.press('ArrowDown');
-        await beside('The end.');
-        await page.keyboard.press('Escape');
-        await back();
-        await press();
-        await page.keyboard.press('Enter');
-        await view.getByLabel('Side note', { exact: true }).fill('Beside the citation');
-        await view.getByRole('button', { name: 'Add', exact: true }).press('Enter');
-        await back();
-        await undo();
-        await view.getByText('Beside the citation').waitFor({ state: 'detached' });
-
-        // An import finishes later. Focus still returns, so Undo reaches this note.
-        await cite.focus();
-        await press();
-        await page.keyboard.press('Enter');
-        await view.getByRole('button', { name: 'Image', exact: true }).click();
-        await view.getByLabel('Or import an image').setInputFiles({ name: 'late-' + width + '.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64') });
-        await view.getByLabel('Image caption').fill('Late picture');
-        await view.getByRole('button', { name: 'Add', exact: true }).press('Enter');
-        await view.locator('figcaption', { hasText: 'Late picture' }).waitFor();
-        assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('.note-scroll'))), 'Focus stays in the note');
-        await undo();
-        await view.locator('figcaption', { hasText: 'Late picture' }).waitFor({ state: 'detached' });
-      }
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+p' : 'Control+Shift+p');
-      await page.keyboard.type('Add to Margin');
-      await page.getByTestId('palette-commands').getByText('Reader: Add to Margin').waitFor();
-      await page.keyboard.press('Enter');
-      await focused(plus);
-      await page.keyboard.press('Escape');
-
-      // Settings lists the shortcut with no Reader open, and a new one takes effect.
-      const row = page.locator('.settings__keymap-row').filter({ hasText: 'Reader: Add to Margin' });
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+,' : 'Control+,');
-      await view.waitFor({ state: 'detached' });
-      await page.getByTestId('settings-tab-general').click();
-      await row.getByRole('button', { name: 'Rebind' }).click();
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+j' : 'Control+Alt+j');
-      await row.getByRole('button', { name: 'Reset' }).waitFor();
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+w');
-      await scroll.focus();
-      await press();
-      await focused('.note-scroll');
-      await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+j' : 'Control+Alt+j');
-      await focused(plus);
-      await page.keyboard.press('Escape');
-    }
-
-    // Double-click opens the Markdown behind the exact part.
+    // All parts of the reading surface stay read-only.
+    assert.equal(await view.locator('.note-add-zone, figure .note-remove, .note-footnote .note-remove').count(), 0);
+    assert.equal(await view.getByRole('button', { name: 'Edit', exact: true }).count(), 0);
     await resize(1700);
-    for (const [text, line] of [
-      ['Title one', '![Alt one]'], ['Title two', '![Alt two]'], ['Callout title', '> [!note]'], ['Callout body text.', '> Callout body'],
-      ['Upperlakestation', '| Station'], ['Note beta.', '[^b]:'], ['A short trip', 'summary:'], ['Cover caption', 'cover:'],
-      ...(name === 'article' ? [['North', 'place:']] : []),
-    ]) {
+    for (const text of ['Title one', 'Title two', 'Callout title', 'Callout body text.', 'Upperlakestation',
+      'Note beta.', 'A short trip', 'Cover caption', ...(name === 'article' ? ['North'] : [])]) {
       await view.getByText(text).filter({ visible: true }).first().dblclick();
-      await page.getByTestId('reading-editor').locator('.cm-content').waitFor();
-      await page.waitForFunction(t => {
-        const node = window.getSelection()?.anchorNode;
-        return (node instanceof Element ? node : node?.parentElement)?.closest('.cm-line')?.textContent.startsWith(t);
-      }, line).catch(() => assert.fail(name + ' opens ' + text + ' at ' + line));
-      await page.getByTestId('reading-tools').getByRole('button', { name: 'Done', exact: true }).click();
-      await page.getByTestId('reading-editor').waitFor({ state: 'detached' });
+      assert.equal(await page.getByTestId('reading-editor').count(), 0, name + ' stays read-only on ' + text);
+      await page.keyboard.press('Escape');
     }
-    console.log('OK  ' + name + ' contents, citations, source jumps and narrow panes');
+    console.log('OK  ' + name + ' contents, citations, read-only content and narrow panes');
   }
   assert.deepEqual(errors, []);
 } finally {

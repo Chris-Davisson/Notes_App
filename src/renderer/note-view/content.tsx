@@ -42,8 +42,6 @@ function Figure({ node, note, ctx, cover }: { node: Element; note: Note; ctx: Dr
         {draw(node.children.filter(child => child !== caption), ctx)}
         {ctx.lines && <button type="button" className="note-enlarge" aria-label={label ? `Enlarge image, ${label}` : 'Enlarge image'} />}
       </div>
-      {ctx.lines && note.markdown && <button type="button" className="note-remove" data-start={at?.start} data-end={at?.end}
-        aria-label={cover ? 'Remove cover' : 'Remove image'} title="Remove image from note">×</button>}
       {caption && <figcaption {...anchorProps(caption)}>{draw(caption.children, ctx)}</figcaption>}
     </figure>
   );
@@ -153,14 +151,13 @@ export const inPart = (note: Note, part: string | undefined) =>
   note.blocks.map((_, i) => i).filter(i => part === undefined || (part === 'lead') === (i < note.split));
 
 /** A block's text, and beside it whatever the view adds. */
-export function Block({ index, note, live, id, before, after, children }: { index: number; note: Note; live: boolean; id?: string; before?: ReactNode; after?: ReactNode; children: ReactNode }) {
+export function Block({ index, note, live, after, children }: { index: number; note: Note; live: boolean; after?: ReactNode; children: ReactNode }) {
   const { node, wide } = note.blocks[index]!;
   const heading = note.sections.some(section => section.block === index);
   return (
     <div {...(live ? { 'data-block': index, 'data-section': heading ? '' : undefined, 'data-source-line': node.at?.line } : {})}>
       <div className="note-anchor">
-        {before}
-        {children && <div {...(live ? { id, 'data-prose': index } : {})} className={wide ? 'note-wide' : undefined}>{children}</div>}
+        {children && <div {...(live ? { 'data-prose': index } : {})} className={wide ? 'note-wide' : undefined}>{children}</div>}
       </div>
       {after}
     </div>

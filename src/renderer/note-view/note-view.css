@@ -237,7 +237,7 @@
 .note-page :is(figure, .note-footnote, .note-mark-entry) { position: relative; }
 .note-margin > .note-mark-entry { padding: 0; background: none; }
 .note-mark-entry .note-annotation { margin-bottom: 0; }
-.note .note-remove, .note .note-add-zone button {
+.note .note-remove {
   display: grid;
   place-items: center;
   width: 1.55rem;
@@ -250,51 +250,11 @@
   opacity: 0;
 }
 .note .note-remove { position: absolute; top: -0.45rem; right: -0.45rem; z-index: 1; }
-.note .note-remove:hover, .note .note-add-zone button:hover { text-decoration: none; border-color: var(--link); }
-.note[data-change="false"] figure .note-remove { display: none; }
-.note :is(figure,.note-footnote,.note-mark-entry):is(:hover,:focus-within) > .note-remove,
-.note .note-add-zone:is(:hover,:focus-within) button { opacity: 1; }
-/* Narrow pages have no margin to hover. The + appears there only from the keyboard. */
-/* Only here: a positioned block would cover a box floated beside it. */
-.note-anchor:has(> .note-add-zone) { position: relative; }
-.note-add-zone { position: absolute; top: 0; right: 0; pointer-events: none; }
-.note-add-zone:focus-within { pointer-events: auto; }
-.note-add-zone:focus-within + [data-prose] > * {
-  background: var(--tint);
-  box-shadow: 0 0 0 var(--space-2) var(--tint);
-}
+.note .note-remove:hover { text-decoration: none; border-color: var(--link); }
+.note .note-mark-entry:is(:hover,:focus-within) > .note-remove { opacity: 1; }
 @container note (width >= 60rem) {
-  .note-add-zone {
-    display: flex;
-    justify-content: flex-start;
-    inset-block: 0;
-    right: auto;
-    left: 100%;
-    pointer-events: auto;
-    width: calc(var(--rail) + var(--gap));
-    padding-left: calc(var(--gap) / 2 - 0.775rem);
-  }
-  .note-anchor:hover .note-add-zone button { opacity: 1; }
   .note-margin { z-index: 1; }
-
 }
-.note-add-dialog {
-  width: min(24rem, 90%);
-  padding: var(--space-6);
-  color: var(--ink);
-  background: var(--paper);
-  border: var(--rule);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-md);
-}
-.note-add-dialog form { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
-.note-add-dialog form > div { display: flex; gap: var(--space-3); }
-.note-add-dialog form > div:last-child { justify-content: flex-end; }
-.note-add-dialog :is(textarea,input,select) { width: 100%; padding: var(--space-2); color: var(--ink); background: var(--tint); border: var(--rule); }
-.note-add-dialog textarea { min-height: 6em; }
-.note-add-dialog button { padding: var(--space-1); }
-.note-add-dialog button[aria-pressed="true"], .note-add-dialog button[type="submit"] { color: var(--link); font-weight: bold; }
-.note-add-dialog button:disabled { opacity: 0.5; }
 /* Right-click AI & action menu on articles. */
 .note-menu {
   position: fixed;

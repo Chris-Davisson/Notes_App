@@ -45,7 +45,7 @@ const offered = (task: LlmTask, selection: string) => task.kind !== 'replace-sel
 interface Menu extends ReturnType<typeof partAt> { x: number; y: number; selection: string }
 
 /** Local AI tasks on the part under the pointer. Without one that applies, the native menu opens. */
-export function useTaskMenu({ enabled, services, path, note, source, edit }: { enabled: boolean; services: ViewServices; path: WsPath; note: Note; source: string; edit: (() => void) | undefined }) {
+export function useTaskMenu({ enabled, services, path, note, source, openEditor }: { enabled: boolean; services: ViewServices; path: WsPath; note: Note; source: string; openEditor(): void }) {
   const [config, setConfig] = useState<LlmConfig | null>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -80,6 +80,7 @@ export function useTaskMenu({ enabled, services, path, note, source, edit }: { e
   const tasks = tasksWithModel(config);
   const icon = tasks.find(task => task.kind === 'svg-icon');
   const run = (task: LlmTask, target = menu!.target, targetLabel = menu!.label) => {
+    openEditor();
     services.runLlmTask?.({
       path, taskId: task.id, target, targetLabel,
       context: {
@@ -119,7 +120,6 @@ export function useTaskMenu({ enabled, services, path, note, source, edit }: { e
         })}
         {icon && menu.target.kind !== 'infobox' && item(`${icon.name} → Infobox`, () => run(icon, { kind: 'infobox' }, 'Article infobox'), 'article-menu-infobox-icon')}
         <div className="note-menu-sep" />
-        {item('Edit note', () => edit?.(), undefined, !edit)}
         {services.openLlmSettings && item('Configure Local LLM & Tasks…', services.openLlmSettings, 'article-menu-configure-llm')}
       </div>, document.body),
   };

@@ -145,6 +145,8 @@ try {
   await by('article-menu-task-generate-icon').click();
 
   await by('llm-done').waitFor();
+  await by('markdown-view').waitFor();
+  await by('view-article').click();
   const svgFile = join(workspace, 'assets', 'svg', 'solar-sail', 'propulsion-icon.svg');
   const svgText = await readFile(svgFile, 'utf8');
   assert.ok(svgText.includes('xmlns="http://www.w3.org/2000/svg"'));
@@ -174,6 +176,8 @@ try {
   await by('article-context-menu').waitFor();
   await by('article-menu-task-generate-icon').click();
   await by('llm-done').waitFor();
+  await by('markdown-view').waitFor();
+  await by('view-article').click();
   await by('article-infobox').waitFor();
   const infoboxImg = by('article-infobox').locator('img[src*="assets/svg/solar-sail/icon.svg"]');
   await infoboxImg.waitFor();

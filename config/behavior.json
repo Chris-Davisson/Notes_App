@@ -78,7 +78,6 @@
     "searchWorkspace": "Mod+Shift+F",
     "capture": "Mod+Alt+N",
     "makeTask": "Mod+Alt+K",
-    "addToMargin": "Mod+Alt+M",
     "focusTree": "Mod+Shift+E"
   },
   "webReloadDebounceMs": 100,

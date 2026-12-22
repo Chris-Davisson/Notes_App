@@ -70,7 +70,7 @@ In Notebook, the pane header shows Code only for extensions that default to Code
 
 ### Looks
 
-A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. The lower Markdown editor and margin commands write source edits. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
+A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. Reader and Wiki display the buffer without editing it. Only Print offers a lower Markdown editor. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
 
 ## 2. Process boundaries
 

@@ -4,23 +4,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
-/** Reader, Wiki and their lower editors share one undo history per file. */
+/** Only the editor can change the note, including through undo and redo. */
 const root = await mkdtemp(join(await realpath(tmpdir()), 'notes-reading-undo-'));
 const workspace = join(root, 'Library');
 const profile = join(root, 'Profile');
 const source = 'First sentence.[^1]\n\nA middle paragraph.[^2]\n\nLast one.\n\n[^1]: note one\n\n[^2]: note two\n';
-const first = source.replace('First sentence.[^1]', 'First sentence.').replace('[^1]: note one\n\n', '');
-const both = 'First sentence.\n\nA middle paragraph.\n\nLast one.\n\n';
-const nested = 'First sentence.[^1]\n\nLast one.[^3]\n\n[^1]: note one[^2][^3]\n\n[^2]: inner note\n\n[^3]: shared note\n';
 const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+';
-const pairs = [['reader', 'reader'], ['reader', 'article'], ['article', 'reader'], ['article', 'article']];
+const pairs = [['print', 'reader'], ['print', 'article']];
 let app;
 try {
   await mkdir(workspace);
   await mkdir(profile);
-  const notes = ['Single', 'Removed', 'Mixed', ...pairs.map((_, i) => 'Pair' + i)];
+  const notes = ['Single', ...pairs.map((_, i) => 'Pair' + i)];
   for (const name of notes) await writeFile(join(workspace, name + '.md'), source);
-  await writeFile(join(workspace, 'Nested.md'), nested);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
     env: { ...process.env, NODE_ENV: 'production', NOTES_TEST_PROFILE: profile },
@@ -74,90 +70,45 @@ try {
     await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   };
   const done = i => pane(i).getByTestId('reading-tools').getByRole('button', { name: 'Done', exact: true }).click();
-  const remove = async i => {
-    const label = pane(i).getByLabel('Side note 1', { exact: true }).first();
-    const entry = pane(i).locator('.note-footnote').first();
-    if (!await entry.isVisible()) await label.click();
-    await entry.hover();
-    await entry.getByLabel('Remove side note').click();
-  };
   const button = (i, action) => pane(i).getByTestId('pane-' + action);
   const enabled = async (i, action, step) => assert.ok(await button(i, action).isEnabled(), step);
 
-  await show('Single', ['reader']);
+  await show('Single', ['print']);
   await edit(0, 'Last one.');
   await page.keyboard.type(' Typed');
   await done(0);
   await saved('Single', source.replace('Last one.', 'Last one. Typed'));
   await enabled(0, 'undo', 'Undo stays available after Done');
   await page.keyboard.press(mod + 'z');
-  await saved('Single', source, 'Reader undoes typing after Done');
+  await saved('Single', source, 'Print undoes typing after Done');
   await page.keyboard.press(mod + 'Shift+z');
-  await saved('Single', source.replace('Last one.', 'Last one. Typed'), 'Reader redoes typing');
+  await saved('Single', source.replace('Last one.', 'Last one. Typed'), 'Print redoes typing');
   await view(0, 'markdown');
   await button(0, 'undo').click();
-  await saved('Single', source, 'Markdown view undoes a Reader edit');
-
-  await show('Nested', ['reader']);
-  await remove(0);
-  await saved('Nested', 'First sentence.\n\nLast one.[^3]\n\n[^3]: shared note\n', 'A removed note takes the notes only it cited');
-  await page.keyboard.press(mod + 'z');
-  await saved('Nested', nested, 'One undo restores them all');
-
-  await show('Removed', ['reader']);
-  await remove(0);
-  await edit(0, 'Last one.');
-  await enabled(0, 'undo', 'The lower editor can undo a margin change');
-  await page.keyboard.type(' Typed');
-  await saved('Removed', first.replace('Last one.', 'Last one. Typed'));
-  await page.keyboard.press(mod + 'z');
-  await saved('Removed', first, 'Typing is undone first');
-  await page.keyboard.press(mod + 'z');
-  await saved('Removed', source, 'Then the margin change');
-  await done(0);
-
-  await show('Mixed', ['reader', 'reader']);
-  await edit(1, 'Last one.');
-  await page.keyboard.type(' Typed');
-  await remove(0);
-  await saved('Mixed', first.replace('Last one.', 'Last one. Typed'));
-  await enabled(1, 'undo', 'A margin change in another pane leaves the open editor its undo');
-  await button(1, 'undo').click();
-  await saved('Mixed', source.replace('Last one.', 'Last one. Typed'), 'The margin change is newest');
-  await button(1, 'undo').click();
-  await saved('Mixed', source, 'Then the typing');
-  await done(1);
-  console.log('OK  Reader margin and editor changes share undo');
+  await saved('Single', source, 'Markdown view undoes a Print edit');
 
   for (const [n, views] of pairs.entries()) {
     const name = 'Pair' + n;
     const label = views.join(' and ');
     await show(name, views);
     await edit(0, 'A middle paragraph.');
-    await edit(1, 'First sentence.');
     await page.keyboard.type('HELLO', { delay: 30 });
-    const hello = source.replace('[^1]\n', '[^1]HELLO\n');
-    await saved(name, hello, label + ' keeps all typing');
-    assert.ok(await pane(1).evaluate(el => el.contains(document.activeElement)), label + ' keeps focus');
-    await done(1);
+    const hello = source.replace('paragraph.[^2]', 'paragraph.[^2]HELLO');
+    await saved(name, hello, label + ' keeps typing');
     await done(0);
-    for (const [i, action, text] of [[0, 'undo', source], [1, 'redo', hello], [1, 'undo', source]]) {
-      await button(i, action).click();
-      await saved(name, text, label + ' ' + action + ' in pane ' + i);
-    }
-    if (views.includes('reader')) {
-      const reader = views.indexOf('reader');
-      const last = views.lastIndexOf('reader');
-      await remove(reader);
-      await saved(name, first, label + ' removes one note');
-      await remove(last);
-      await saved(name, both, label + ' removes the other note');
-      for (const [i, action, text] of [[0, 'undo', first], [1, 'undo', source], [0, 'redo', first], [1, 'redo', both]]) {
-        await button(i, action).click();
-        await saved(name, text, label + ' margin ' + action + ' in pane ' + i);
-      }
-    }
-    console.log('OK  ' + label + ' split panes keep typing and share undo');
+    const mirror = pane(1).locator('.note-scroll');
+    await mirror.getByText(/HELLO/).first().waitFor();
+    await mirror.focus();
+    await page.keyboard.press(mod + 'z');
+    assert.equal(await pane(1).locator('[data-testid="pane-undo"]:enabled').count(), 0);
+    await mirror.getByText(/HELLO/).first().waitFor();
+    await button(0, 'undo').click();
+    await saved(name, source, label + ' editor undo');
+    await mirror.getByText(/HELLO/).first().waitFor({ state: 'detached' });
+    await button(0, 'redo').click();
+    await saved(name, hello, label + ' editor redo');
+    await mirror.getByText(/HELLO/).first().waitFor();
+    console.log('OK  ' + label + ' reflects edits without exposing undo');
   }
   assert.deepEqual(errors, []);
 } finally {

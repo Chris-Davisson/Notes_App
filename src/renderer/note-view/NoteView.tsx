@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, type MouseEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import type { Look, ViewRendererProps } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
@@ -11,9 +11,6 @@ import { Block, Contents, drawNote, fill, inPart, noteSlots } from './content';
 import { useHighlights } from './highlights';
 import { ImageViewer, type Picture, pictureAt } from './ImageViewer';
 import { useReadingLayout } from './layout';
-import { type Anchor, removeCover, removeImage, removeNote } from './margin';
-import { focusMargin, holdMargin, moveMargin, onScreen } from './margin-keys';
-import { MarginDialog } from './MarginDialog';
 import { jumpTo, noteTrail } from './navigate';
 import { PreferencesPanel, usePreferences } from './preferences';
 import { usePreviews } from './previews';
@@ -28,7 +25,7 @@ import './note-view.css';
  * place working the same in each. Margins, highlights, previews and AI tasks
  * are there when the template asks for them.
  */
-export function NoteView({ path, look, viewKey, services, autoFocus, onReady, onEdit, source, editing, commit }: ViewRendererProps & ReadingProps & { look: Look }) {
+export function NoteView({ path, look, viewKey, services, autoFocus, onReady, onEdit, source, editing, onSwitchView }: ViewRendererProps & ReadingProps & { look: Look }) {
   const { buffers, files, workspaceId } = services;
   const { layout, tools, slots } = templates[look];
   const has = (tool: string) => tools.has(tool);
@@ -38,17 +35,11 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const [ready, setReady] = useState(false);
   const [version, setVersion] = useState(0);
   const [panel, setPanel] = useState<'appearance' | 'contents' | null>(null);
-  const [adding, setAdding] = useState<{ anchor: Anchor; source: string } | null>(null);
   const [picture, setPicture] = useState<Picture | null>(null);
   /** The margin note opened on a narrow page, as `block:note`. */
   const [expanded, setExpanded] = useState('');
   const [trail] = useState(noteTrail);
-  const root = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
-  /** Where the margin shortcut was pressed. */
-  const origin = useRef<HTMLElement | null>(null);
-  const ids = useId();
-
   const note = useMemo(() => readNote(source, path), [source, path]);
   const drawn = useMemo(() => drawNote(note, { basePath: path, workspaceId, files, links: 'click', lines: true }), [note, path, workspaceId, files, version]);
   const { page, viewport, minutes, current } = useReadingLayout(store, path, viewKey, ready && settings.loaded, note.words, drawn);
@@ -57,13 +48,12 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const { draft, setDraft } = highlights;
 
   const writable = buffers.get(path)?.state !== 'readOnly';
-  const canChange = writable && note.markdown && !editing && has('margin');
-  const edit = writable && !editing ? () => {
+  const edit = onEdit && writable && !editing ? () => {
     setDraft(null);
     setPanel(null);
     onEdit();
   } : undefined;
-  const tasks = useTaskMenu({ enabled: note.markdown && has('tasks'), services, path, note, source, edit: writable ? onEdit : undefined });
+  const tasks = useTaskMenu({ enabled: writable && note.markdown && has('tasks'), services, path, note, source, openEditor: () => onSwitchView('markdown') });
 
   useEffect(() => {
     let live = true;
@@ -73,13 +63,6 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     const off = files.subscribe(() => setVersion(v => v + 1));
     return () => { live = false; off(); };
   }, [files, store]);
-
-  useEffect(() => holdMargin(root.current!, () => {
-    const from = document.activeElement;
-    if (!from?.matches('.note-add-zone button')) origin.current = page.current!.contains(from) ? from as HTMLElement : null;
-    setPanel(null);
-    focusMargin(page.current!, viewport.current!);
-  }), []);
 
   useEffect(() => {
     if (!panel) return;
@@ -103,22 +86,6 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   }, [current]);
 
   const focusPage = () => viewport.current?.focus({ preventScroll: true });
-  const change = (next: string) => {
-    if (canChange && buffers.get(path)?.text === source) {
-      commit(next);
-      // Removing the focused control must leave Undo routed to this pane.
-      focusPage();
-    }
-    setAdding(null);
-  };
-  /** Back from the + to the link, note or heading it was reached from. After adding, only when that needs no scrolling. */
-  const leaveMargin = (added = false) => {
-    const from = origin.current;
-    origin.current = null;
-    if (from?.isConnected && !(added && !onScreen(from, viewport.current!))) from.focus();
-    else focusPage();
-  };
-
   const wiki = (el: Element, pin: boolean, open = false) => {
     const link = el.closest<HTMLElement>('[data-wiki]');
     if (!link || (!pin && (previews.pinned || !link.closest('[data-prose]') || !getComputedStyle(page.current!).getPropertyValue('--beside')))) return;
@@ -157,12 +124,6 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const click = (event: MouseEvent) => {
     const el = event.target as Element;
     if (!draft?.note && !el.closest('button') && window.getSelection()?.isCollapsed) setDraft(null);
-    const remove = el.closest<HTMLButtonElement>('figure button.note-remove');
-    if (remove) {
-      const { start, end } = remove.dataset;
-      change(start !== undefined && end !== undefined ? removeImage(source, Number(start), Number(end)) : removeCover(source));
-      return;
-    }
     const image = pictureAt(el);
     if (image) return setPicture(image);
     const cited = el.closest<HTMLElement>('[data-cite]');
@@ -190,12 +151,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
 
   const keyDown = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    if (el.matches('.note-add-zone button') && ['ArrowDown', 'ArrowUp', 'Escape'].includes(e.key)) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.key === 'Escape') leaveMargin();
-      else moveMargin(page.current!, el, e.key === 'ArrowDown' ? 1 : -1);
-    } else if (e.key === 'Escape') {
+    if (e.key === 'Escape') {
       e.stopPropagation();
       if (draft) setDraft(null);
       else if (panel) setPanel(null);
@@ -215,45 +171,27 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     }} />;
   };
 
-  const sideNotes = ({ node, notes, cites }: typeof note.blocks[number], i: number) =>
-    notes.map(id => {
-      const count = cites.get(id) ?? 0;
-      const label = count <= 1 ? 'Remove side note' : `Remove ${count === 2 ? 'both' : count} references in this block`;
-      return (
-        <div key={id} className="note-footnote" tabIndex={-1} data-note={id} data-expanded={expanded === i + ':' + id}>
-          <b>{note.notes.get(id)!.number}</b> {drawn.notes.get(id)}
-          {canChange && count > 0 && <button type="button" className="note-remove" aria-label={label} title={label}
-            onClick={() => change(removeNote(source, id, node.at!))}>×</button>}
-        </div>
-      );
-    });
+  const sideNotes = (notes: string[], i: number) => notes.map(id => (
+    <div key={id} className="note-footnote" tabIndex={-1} data-note={id} data-expanded={expanded === i + ':' + id}>
+      <b>{note.notes.get(id)!.number}</b> {drawn.notes.get(id)}
+    </div>
+  ));
 
   // A page of nothing but pictures keeps them in the text.
   const sideImages = has('margin') && prefs.images === 'side' && note.blocks.some(block => !block.figures);
   const block = (i: number) => {
-    const { node, figures, notes } = note.blocks[i]!;
+    const { figures, notes } = note.blocks[i]!;
     const side = sideImages && figures;
     const marks = highlights.in(i);
     const showPreview = previews.block === i;
     const beside = has('margin') ? notes : [];
-    const { at } = node;
-    const anchor = canChange && at && node.tag === 'p' ? { start: at.start, end: at.start + source.slice(at.start, at.end).trimEnd().length } : undefined;
     return (
-      <Block key={i} index={i} note={note} live id={ids + i}
-        before={anchor && (
-          <div className="note-add-zone">
-            <button type="button" tabIndex={-1} title="Add to margin" aria-label="Add to margin" aria-describedby={ids + i} onClick={event => {
-              if (event.detail) origin.current = null;
-              setDraft(null);
-              setAdding({ anchor, source });
-            }}>+</button>
-          </div>
-        )}
+      <Block key={i} index={i} note={note} live
         after={(side || beside.length > 0 || marks.length > 0 || showPreview) && (
           <aside className="note-margin">
             {side && drawn.blocks[i]}
             {showPreview && (previews.pinned ? <div className="note-inline-pin">{previews.card}</div> : previews.card)}
-            {beside.length > 0 && sideNotes(note.blocks[i]!, i)}
+            {sideNotes(beside, i)}
             {marks.map(mark => highlights.entry(mark, () => setPanel(null)))}
           </aside>
         )}>
@@ -272,7 +210,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       <>
         {simple.title!(attrs)}
         {has('margin') && !!note.titleBlock?.notes.length && (
-          <aside className="note-margin">{sideNotes(note.titleBlock, -1)}</aside>
+          <aside className="note-margin">{sideNotes(note.titleBlock.notes, -1)}</aside>
         )}
       </>
     ),
@@ -282,7 +220,6 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     },
     contents: attrs => contents('title' in attrs, attrs.heading, 'smooth' in attrs),
     pinned: () => previews.pinned && <div className="note-pinned">{previews.card}</div>,
-    edit: () => edit && <button type="button" className="note-edit" title="Edit this note" onClick={edit}>Edit</button>,
     backlinks: ({ heading }) => <Backlinks path={path} open={services.open} heading={heading} />,
     body: ({ part }) => (
       <>
@@ -315,15 +252,13 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   });
 
   return (
-    <div ref={root} className={`note look-${look}`} data-testid={look + '-view'} data-change={canChange}
+    <div className={`note look-${look}`} data-testid={look + '-view'}
       {...(slots.has('bar') ? { 'data-paper': prefs.paper, 'data-type': prefs.type } : {})}
       style={{
         '--note-size': prefs.size / 20, '--leading': prefs.spacing, '--measure': prefs.width + 'ch',
         '--letters': prefs.letters / 100 + 'em', '--words': prefs.words / 100 + 'em',
       } as CSSProperties}
       onKeyDown={keyDown} onContextMenu={tasks.open}>
-      {adding && adding.source === source && canChange && <MarginDialog files={files} path={path} source={source} anchor={adding.anchor}
-        close={() => setAdding(null)} apply={next => { change(next); leaveMargin(true); }} />}
       {picture && <ImageViewer picture={picture} close={() => setPicture(null)} />}
       {highlights.form}
       {filled}
