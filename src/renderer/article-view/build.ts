@@ -12,6 +12,11 @@ export interface Section {
 export interface BuiltArticle {
   head: ReturnType<typeof articleHead>;
   title: string;
+  /** Parsed body without the promoted title, including note-wide definitions. */
+  root: Root;
+  bodyLine: number;
+  titleLine: number;
+  split: number;
   /** Markdown before the first section heading (the lead), and from it on. */
   lead: string;
   rest: string;
@@ -23,12 +28,13 @@ export interface BuiltArticle {
 export function buildArticle(text: string, path: WsPath): BuiltArticle {
   const fm = readFrontmatter(text);
   const head = articleHead(fm);
-  let body = text.slice(fm.end);
+  const body = text.slice(fm.end);
+  const bodyLine = text.slice(0, fm.end).split('\n').length;
   let root: Root;
   try {
     root = parseMarkdown(body);
   } catch {
-    return { head, title: head.title ?? fileTitle(path), lead: body, rest: '', sections: [] };
+    root = { type: 'root', children: [{ type: 'code', value: body }] };
   }
   let title = head.title;
   let start = 0;
@@ -50,12 +56,14 @@ export function buildArticle(text: string, path: WsPath): BuiltArticle {
     if ('children' in n) for (const c of n.children) visit(c as Nodes);
   };
   visit(root);
-  body = body.slice(start);
-  const at = split - start;
-  return { head, title: title || fileTitle(path), lead: withDefs(body.slice(0, at)), rest: withDefs(body.slice(at)), sections };
+  return {
+    head, title: title || fileTitle(path), sections,
+    bodyLine, titleLine: bodyLine + (titleHeading?.position?.start.line ?? 1) - 1, split, root: titleHeading ? { ...root, children: root.children.slice(1) } : root,
+    lead: withDefs(body.slice(start, split)), rest: withDefs(body.slice(split)),
+  };
 }
 
-function plain(node: Nodes | Heading): string {
+export function plain(node: Nodes | Heading): string {
   if ('value' in node && typeof node.value === 'string') {
     if (node.type !== 'wikiLink') return node.value;
     const [target = '', alias] = node.value.split('|');

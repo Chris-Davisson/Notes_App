@@ -3,7 +3,7 @@ import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorSelection, EditorState, type StateCommand, type TransactionSpec } from '@codemirror/state';
 import { describe, expect, it, vi } from 'vitest';
 import type { WsPath } from '../../contracts/paths';
-import { changeListDepth, insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
+import { changeListDepth, insertFootnote, insertRule, listKindOf, setHeading, setLink, toggleChecked, toggleCodeBlock, toggleList, toggleQuote, toggleWrap } from './commands';
 import { markdownFormat } from './format';
 import type { EditorView } from '@codemirror/view';
 import { frontmatterSpecs, type PreviewLinks, type PreviewSpec, previewSpecs } from './preview';
@@ -376,4 +376,12 @@ describe('numbered list depth', () => {
     const code = stateOf('~~~\n1. A\n2. |\n~~~');
     expect(exec(code, changeListDepth(false))).toBe(code);
   });
+});
+
+it('adds a footnote at the selection end, retaining the text, unique IDs and line endings', () => {
+  const next = exec(stateOf('The |valley|.[^1]\n\n[^1]: Old\n'), insertFootnote('New'));
+  expect(next.sliceDoc()).toBe('The valley[^2].[^1]\n\n[^1]: Old\n\n[^2]: New\n');
+  expect(next.selection.main.head).toBe('The valley[^2]'.length);
+  const end = EditorState.create({ doc: 'End', selection: { anchor: 3 }, extensions: [EditorState.lineSeparator.of('\r\n')] });
+  expect(exec(end, insertFootnote('Here')).sliceDoc()).toBe('End[^1]\r\n\r\n[^1]: Here\r\n');
 });

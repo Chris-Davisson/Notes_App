@@ -19,9 +19,10 @@ import type { WhiteboardFiles } from './views';
  * - `board`: Whiteboard (`.canvas`), infinite spatial canvas over JSON Canvas 1.0.
  * - `page`: Notebook Page (`.page`), OneNote-style paper sheet over JSON Canvas 1.0.
  * - `kanban`: Kanban Board (`.kanban`, or Obsidian-format `.md` with `kanban-plugin:` frontmatter).
+ * - `reader`: Long-form Markdown with margin notes and personal highlights.
  * - `article`: Article (`.md`; the default for notes with `layout: article` frontmatter), a read-first wiki page over the note's text.
  */
-export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | 'article';
+export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | 'article' | 'reader';
 
 /** The view a path opens in, and the views it can switch to (the default first). */
 export interface ViewRule {

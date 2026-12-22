@@ -8,7 +8,7 @@ export { viewRuleFor };
 
 /** Views that read the file's text through its buffer, so the pane holds the buffer while the tab is open. */
 export function needsBuffer(path: WsPath | string, view: ViewMode): boolean {
-  if (view === 'code' || view === 'markdown' || view === 'rich' || view === 'board' || view === 'page' || view === 'kanban' || view === 'article') return true;
+  if (view === 'code' || view === 'markdown' || view === 'rich' || view === 'board' || view === 'page' || view === 'kanban' || view === 'reader' || view === 'article') return true;
   // Keep the source draft available to the live preview and on return to Code.
   if (view === 'web') return fileKindOf(path) === 'html';
   if (view !== 'media') return false;
@@ -26,7 +26,7 @@ export function needsBuffer(path: WsPath | string, view: ViewMode): boolean {
 export function allowedViewsFor(path: WsPath | string, text?: string, currentView?: ViewMode): readonly ViewMode[] {
   const { allowed } = viewRuleFor(path);
   if (fileKindOf(path) === 'note' && (currentView === 'kanban' || (text !== undefined && isObsidianKanbanMarkdown(text)))) {
-    return ['kanban', ...allowed.filter((v) => v !== 'article')];
+    return ['kanban', ...allowed.filter((v) => v !== 'article' && v !== 'reader')];
   }
   return allowed;
 }
@@ -46,6 +46,7 @@ export const VIEW_LABELS: Record<ViewMode, string> = {
   board: 'Board',
   page: 'Page',
   kanban: 'Kanban',
+  reader: 'Reader',
   article: 'Article',
 };
 

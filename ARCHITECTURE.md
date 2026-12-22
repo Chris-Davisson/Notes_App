@@ -2,7 +2,7 @@
 
 Notes App runs as a single-window Electron application. This page maps the window, workspace services, file formats and build outputs. The [block inventory](docs/VISION.md#block-inventory) links to each component’s contracts and tests.
 
-Implemented: `access`, `sync`, `workspace-scanner`, `watcher`, `write-path`, `rich-docs`, `history`, `operation-stack`, `reference-index`, `media-protocol`, `buffer-store`, `file-tree`, `code-view`, `conflict-bar`, `history-view`, `broken-references`, `canvas-document`, `whiteboard-view`, `view-renderers`, `pane-layout`, `command-palette`, `theme-engine`, `app-shell`, `md-bridge`, `rich-editor`, `markdown-view`, `web-sandbox`, `web-view`, `terminal-host`, `terminal-view`, `text-index`, `agent-support`, `llm`, `context-bundler`, `search-view`, `links-panel`, and `article-view`.
+Implemented: `access`, `sync`, `workspace-scanner`, `watcher`, `write-path`, `rich-docs`, `history`, `operation-stack`, `reference-index`, `media-protocol`, `buffer-store`, `file-tree`, `code-view`, `conflict-bar`, `history-view`, `broken-references`, `canvas-document`, `whiteboard-view`, `view-renderers`, `pane-layout`, `command-palette`, `theme-engine`, `app-shell`, `md-bridge`, `rich-editor`, `markdown-view`, `web-sandbox`, `web-view`, `terminal-host`, `terminal-view`, `text-index`, `agent-support`, `llm`, `context-bundler`, `search-view`, `links-panel`, `article-view`, and `reader-view`.
 
 ---
 
@@ -51,7 +51,7 @@ Views that need text share one `FileBuffer` per open path.
 
 | Extension / Kind | Default View | Switchable Views | Notes |
 | :--- | :--- | :--- | :--- |
-| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `article` (Article), `code` (Text) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, a read-only wiki page (`ArticleView`, `src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
+| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `reader` (Reader), `article` (Article), `code` (Text) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, a read-only wiki page (`ArticleView`, `src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
 | `.txt` | `code` (Text) | — | Plain text in Monaco with a CodeMirror fallback |
 | `.docx` | `rich` (Rich) | `markdown`, `media` | Read/written as Markdown via `src/main/rich-docs`; `media` shows Office preview |
 | `.rtf` | `rich` (Rich) | `markdown` | Read/written as Markdown via `src/main/rich-docs` |

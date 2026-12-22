@@ -433,3 +433,16 @@
   margin: var(--space-1) 0;
   background-color: var(--color-border);
 }
+
+.article__ref {
+  padding: 0;
+  color: var(--color-accent);
+  background: transparent;
+  border: none;
+  font: inherit;
+  cursor: pointer;
+}
+.article__ref:hover { text-decoration: underline; }
+.article__references li { scroll-margin-block: var(--space-4); }
+.article__references li:focus { outline: var(--size-hairline) solid var(--color-accent); }
+.article__references p { margin: var(--space-2) 0; }

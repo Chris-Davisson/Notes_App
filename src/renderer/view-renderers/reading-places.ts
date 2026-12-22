@@ -1,4 +1,7 @@
 import type { WsPath } from '../../contracts/paths';
+import type { ViewMode } from '../../contracts/view-renderers';
+import { fileKindOf } from '../../shared/file-kind';
+import { viewRuleFor } from '../../shared/file-kind/views';
 import { behavior } from '../../shared/config';
 import { api } from '../ipc';
 
@@ -14,7 +17,9 @@ export interface ReadingSpot {
   page?: number;
   /** EPUB chapter index. */
   chapter?: number;
-  /** EPUB: fraction of the chapter scrolled, 0 to 1. */
+  /** Markdown block index plus the fraction scrolled through it. */
+  block?: number;
+  /** EPUB or Markdown: fraction of the chapter scrolled, 0 to 1. */
   scroll?: number;
 }
 
@@ -24,7 +29,16 @@ export interface Bookmark extends ReadingSpot {
   created: number;
 }
 
+export interface Annotation {
+  id: string;
+  offset: number;
+  quote: string;
+  note: string;
+}
+
 export interface ReadingPlace extends ReadingSpot {
+  defaultView?: ViewMode;
+  annotations?: readonly Annotation[];
   bookmarks: readonly Bookmark[];
 }
 
@@ -57,8 +71,23 @@ export class ReadingPlaces {
   /** Records where the reader is; a no-op when nothing changed. */
   setSpot(path: WsPath, spot: ReadingSpot): void {
     const cur = this.get(path);
-    if ((spot.page === undefined || spot.page === cur.page) && (spot.chapter === undefined || spot.chapter === cur.chapter) && (spot.scroll === undefined || spot.scroll === cur.scroll)) return;
+    if ((spot.block === undefined || spot.block === cur.block) && (spot.page === undefined || spot.page === cur.page) && (spot.chapter === undefined || spot.chapter === cur.chapter) && (spot.scroll === undefined || spot.scroll === cur.scroll)) return;
     this.update(path, { ...cur, ...spot });
+  }
+
+  defaultView(path: WsPath): ViewMode | undefined {
+    const view = this.get(path).defaultView;
+    return view && fileKindOf(path) === 'note' && viewRuleFor(path).allowed.includes(view) ? view : undefined;
+  }
+
+  setDefaultView(path: WsPath, view: ViewMode | undefined): void {
+    this.update(path, { ...this.get(path), defaultView: view });
+    this.flush();
+  }
+
+  setAnnotations(path: WsPath, annotations: readonly Annotation[]): void {
+    this.update(path, { ...this.get(path), annotations });
+    this.flush();
   }
 
   addBookmark(path: WsPath, mark: ReadingSpot & { label: string }): void {
@@ -143,10 +172,11 @@ function compareSpots(a: ReadingSpot, b: ReadingSpot): number {
 const num = (v: unknown, min: number, max: number) => (typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : undefined);
 
 function readSpot(v: Record<string, unknown>): ReadingSpot {
+  const block = num(v.block, 0, Number.MAX_SAFE_INTEGER);
   const page = num(v.page, 1, Number.MAX_SAFE_INTEGER);
   const chapter = num(v.chapter, 0, Number.MAX_SAFE_INTEGER);
   const scroll = num(v.scroll, 0, 1);
-  return { ...(page !== undefined ? { page: Math.round(page) } : {}), ...(chapter !== undefined ? { chapter: Math.round(chapter) } : {}), ...(scroll !== undefined ? { scroll } : {}) };
+  return { ...(block !== undefined ? { block } : {}), ...(page !== undefined ? { page: Math.round(page) } : {}), ...(chapter !== undefined ? { chapter: Math.round(chapter) } : {}), ...(scroll !== undefined ? { scroll } : {}) };
 }
 
 /** Saved places, dropping anything malformed. */
@@ -159,7 +189,12 @@ export function readPlaces(value: unknown): Record<string, ReadingPlace> {
     const bookmarks = (Array.isArray(r.bookmarks) ? r.bookmarks : [])
       .filter((b): b is Record<string, unknown> => typeof b === 'object' && b !== null && typeof (b as Record<string, unknown>).id === 'string' && typeof (b as Record<string, unknown>).label === 'string')
       .map((b) => ({ ...readSpot(b), id: b.id as string, label: b.label as string, created: num(b.created, 0, Number.MAX_SAFE_INTEGER) ?? 0 }));
-    out[path] = { ...readSpot(r), bookmarks };
+    const annotations = (Array.isArray(r.annotations) ? r.annotations : []).filter((a): a is Annotation =>
+      a && typeof a.id === 'string' && typeof a.note === 'string' && typeof a.quote === 'string' &&
+      a.quote.length > 0 && Number.isSafeInteger(a.offset) && a.offset >= 0);
+    const defaultView = typeof r.defaultView === 'string' && fileKindOf(path) === 'note'
+      ? viewRuleFor(path).allowed.find(view => view === r.defaultView) : undefined;
+    out[path] = { ...readSpot(r), bookmarks, ...(defaultView ? { defaultView } : {}), ...(annotations.length ? { annotations } : {}) };
   }
   return out;
 }

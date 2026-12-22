@@ -16,6 +16,7 @@ import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
 import { allowedViewsFor, hasSourceBackup, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
+import { readingPlaces } from '../view-renderers/reading-places';
 import { requestReveal } from '../view-renderers/reveal';
 import { canMakeTask } from '../view-renderers/task-source';
 import { getUndoRedo, useUndoRedo } from '../view-renderers/undo-redo';
@@ -91,6 +92,8 @@ export function PaneView(props: PaneViewProps) {
   const tab = activeTab(pane);
   const content = tab?.content;
   const path = content?.type === 'file' ? content.path : null;
+  const places = readingPlaces(services.workspaceId);
+  const defaultView = useSyncExternalStore(places.subscribe, () => path ? places.defaultView(path) : undefined);
   const [readyTab, setReadyTab] = useState<string | null>(null);
   const buffer = useBuffer(buffers, path);
   const [preparingDocument, setPreparingDocument] = useState(false);
@@ -158,17 +161,18 @@ export function PaneView(props: PaneViewProps) {
     const key = `${tab.id}:${content.path}`;
     if (checkedKanbanRef.current.has(key)) return;
     checkedKanbanRef.current.add(key);
-    if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && content.view !== 'article')) return;
+    if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && content.view !== 'article' && content.view !== 'reader')) return;
     if (isObsidianKanbanMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
-    else if (content.view === 'markdown' && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? ''] && isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
-  }, [tab, content, buffer, pane.id, dispatch]);
+    else if (content.view === 'markdown' && !defaultView && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? ''] && isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
+  }, [tab, content, buffer, pane.id, dispatch, defaultView]);
 
   const bar = (isCollapsed: boolean) =>
     path &&
     conflict && <ConflictBar path={path} disk={conflict.disk} collapsed={isCollapsed} onResolve={(choice) => void buffers.resolveConflict(path, choice)} onExpand={() => fatigue.expand(path)} />;
 
   const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
-  const visibleViews = notebookMode && path && viewRuleFor(path).default !== 'code' ? allowedViews.filter((v) => v !== 'code') : allowedViews;
+  const noteViews = allowedViews.includes('reader');
+  const visibleViews = notebookMode && !noteViews && path && viewRuleFor(path).default !== 'code' ? allowedViews.filter((v) => v !== 'code') : allowedViews;
   const view = content?.type === 'file' ? content.view : undefined;
   const alternate = visibleViews.find((v) => v !== view);
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
@@ -273,7 +277,7 @@ export function PaneView(props: PaneViewProps) {
           <button
             type="button"
             className="app-shell__link"
-            onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'file', path: content.path, view: preferredView(content.path, engine?.settings()?.defaultViews) } })}
+            onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'file', path: content.path, view: places.defaultView(content.path) ?? preferredView(content.path, engine?.settings()?.defaultViews) } })}
           >
             Back to file
           </button>
@@ -318,6 +322,16 @@ export function PaneView(props: PaneViewProps) {
                 </button>
               ))}
             </span>
+          )}
+          {noteViews && content?.type === 'file' && (
+            <label className="pane-default-view" title={defaultView === content.view
+              ? 'Clear the default view for this file'
+              : `Open this file in ${viewLabelFor(content.path, content.view)} by default${defaultView ? ' (currently ' + viewLabelFor(content.path, defaultView) + ')' : ''}`}>
+              <input type="checkbox" data-testid="file-default-view" aria-label="Default view for this file"
+                checked={defaultView === content.view}
+                onChange={event => places.setDefaultView(content.path, event.currentTarget.checked ? content.view : undefined)} />
+              <span>Default</span>
+            </label>
           )}
           {!notebookMode && content?.type === 'file' && (
             <button type="button" className="pane-action" aria-label="History" title="History" data-testid="show-history" onClick={() => dispatch({ type: 'open', pane: pane.id, content: { type: 'history', path: content.path } })}>

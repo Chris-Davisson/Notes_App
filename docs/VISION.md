@@ -192,6 +192,7 @@ Each block links to its local `BLOCK.md`. The process column identifies the sour
 | `context-bundler` | main | Structured LLM Markdown bundles from notes, folders, and board card selections | [Details](../src/main/context-bundler/BLOCK.md) |
 | `search-view` | renderer | Saved-text queries, snippets, indexing state and Retry | [Details](../src/renderer/search-view/BLOCK.md) |
 | `links-panel` | renderer | Incoming links, outgoing links and board edges in the sidebar | [Details](../src/renderer/links-panel/BLOCK.md) |
+| `reader-view` | renderer | Long-form Markdown reading, margin notes, highlights and reading position | [Details](../src/renderer/reader-view/BLOCK.md) |
 | `article-view` | renderer | Markdown article reading, properties, contents, backlinks and configured AI tasks | [Details](../src/renderer/article-view/BLOCK.md) |
 | `terminal-host` | main | Shell selection and terminal sessions using `node-pty` | [Details](../src/main/terminal-host/BLOCK.md) |
 | `terminal-view` | renderer | Terminal tabs, session registry and `xterm.js` view | [Details](../src/renderer/terminal-view/BLOCK.md) |

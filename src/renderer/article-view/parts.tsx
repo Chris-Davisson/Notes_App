@@ -1,11 +1,9 @@
-import type { ReactNode } from 'react';
-import { mediaUrl } from '../../contracts/media-protocol';
+import { withMarkdownTree, type CardMarkdownContext } from '../whiteboard-view/markdown';
+import { Fragment, type ReactNode } from 'react';
 import { propertyLabel } from '../../shared/article';
-import { resolveLinkTarget, targetSuffix } from '../../shared/references/resolve';
-import { imageUrl, resolveWiki, type RichContext } from '../rich-editor/context';
+import type { RichContext } from '../rich-editor/context';
+import { noteImage } from './note-image';
 import { Icon } from '../styles/Icon';
-import { SvgSequence } from '../view-renderers/SvgSequence';
-import { cycleInterval } from '../view-renderers/svg-frames';
 import type { BuiltArticle, Section } from './build';
 
 /** Title, short description, aliases and tags. `onEdit` adds the Edit button. */
@@ -14,14 +12,14 @@ export function ArticleHeader({ article, onEdit }: { article: BuiltArticle; onEd
   return (
     <header className="article__header">
       <div className="article__title-row">
-        <h1 className="article__title">{article.title}</h1>
+        <h1 className="article__title" data-field="title" data-heading-line={article.titleLine}>{article.title}</h1>
         {onEdit && (
-          <button type="button" className="article__edit" onClick={onEdit} title="Edit in Markdown">
+          <button type="button" className="article__edit" onClick={onEdit} title="Edit this article">
             Edit
           </button>
         )}
       </div>
-      {head.summary && <p className="article__summary">{head.summary}</p>}
+      {head.summary && <p className="article__summary" data-field="summary">{head.summary}</p>}
       {(head.aliases.length > 0 || head.tags.length > 0) && (
         <div className="article__meta">
           {head.aliases.length > 0 && <span className="article__aliases">Also known as {head.aliases.join(', ')}</span>}
@@ -37,7 +35,7 @@ export function ArticleHeader({ article, onEdit }: { article: BuiltArticle; onEd
 /** The info box: the picture and the note's other properties. Nothing when there are neither. */
 export function Infobox({ article, ctx, md, animate = false }: { article: BuiltArticle; ctx: RichContext; md(source: string): ReactNode; animate?: boolean }) {
   const { head } = article;
-  const image = head.image ? infoboxImage(ctx, head.image, animate) : null;
+  const image = head.image ? noteImage(ctx, head.image, animate)?.content : null;
   if (head.facts.length === 0 && !image) return null;
   return (
     <table className="article__infobox" data-testid="article-infobox">
@@ -55,7 +53,7 @@ export function Infobox({ article, ctx, md, animate = false }: { article: BuiltA
         {head.facts.map((f) => (
           <tr key={f.key}>
             <th scope="row">{propertyLabel(f.key)}</th>
-            <td>{Array.isArray(f.value) ? f.value.map((v, i) => <div key={i}>{md(v)}</div>) : md(f.value)}</td>
+            <td data-field={Array.isArray(f.value) ? undefined : f.key}>{Array.isArray(f.value) ? f.value.map((v, i) => <div key={i}>{md(v)}</div>) : md(f.value)}</td>
           </tr>
         ))}
       </tbody>
@@ -80,20 +78,30 @@ export function Contents({ sections, current, onJump }: { sections: readonly Sec
   );
 }
 
-/** The info box picture: a path, a relative link or a `[[wikilink]]` to a workspace image. */
-function infoboxImage(ctx: RichContext, value: string, animate: boolean): ReactNode {
-  const raw = value.trim();
-  const wiki = /^!?\[\[([^\]]+)\]\]$/.exec(raw);
-  const target = wiki ? wiki[1]!.split('|')[0]!.trim() : raw;
-  const suffix = targetSuffix(target);
-  const hit = wiki ? resolveWiki(ctx.files, target.slice(0, target.length - suffix.length)) : null;
-  const path = hit ? (hit.status === 'resolved' ? hit.path : null) : resolveLinkTarget(ctx.basePath, target);
-  const stat = path ? ctx.files.stat(path) : undefined;
-  const src = path && stat?.kind === 'file' ? mediaUrl(ctx.workspaceId, path, stat.mtimeMs) : !hit ? imageUrl(ctx, raw) : null;
-  if (!src) return null;
-  const interval = animate && path && /\.svg$/i.test(path) ? cycleInterval(target) : null;
-  if (interval && path) {
-    return <SvgSequence key={target} path={path} workspaceId={ctx.workspaceId} files={ctx.files} src={src} alt="" interval={interval} />;
-  }
-  return <img src={src} alt="" draggable={false} />;
+/** Render both sides of Contents from a single parse, so a footnote in the lead
+ * can use a definition after the last section and both keep their source lines. */
+export function articleBody(article: BuiltArticle, context: CardMarkdownContext) {
+  const ids = new Map<string, number>();
+  const footnote = (id: string) => {
+    if (!ids.has(id)) ids.set(id, ids.size + 1);
+    return <sup><button className="article__ref" type="button" data-footnote={ids.get(id)}>[{ids.get(id)}]</button></sup>;
+  };
+  return withMarkdownTree(article.root, { ...context, links: true, sourceLine: article.bodyLine, footnote }, draw => {
+    const lead: ReactNode[] = [];
+    const rest: ReactNode[] = [];
+    const notes = new Map<string, ReactNode>();
+    for (const [i, node] of article.root.children.entries()) {
+      if (node.type === 'footnoteDefinition' || node.type === 'definition') continue;
+      const group = (node.position?.start.offset ?? 0) < article.split ? lead : rest;
+      group.push(<Fragment key={i}>{draw(node)}</Fragment>);
+    }
+    for (const node of article.root.children) {
+      if (node.type !== 'footnoteDefinition') continue;
+      notes.set(node.identifier, node.children.map((child, i) => <Fragment key={i}>{draw(child)}</Fragment>));
+    }
+    const references = [...ids].map(([id, number]) => (
+      <li key={id} tabIndex={-1} data-note={number}>{notes.get(id)}</li>
+    ));
+    return { lead, rest, references };
+  });
 }

@@ -374,9 +374,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       }),
     [workspace.id, info, buffers, unsavedUnder],
   );
+  const places = readingPlaces(workspace.id);
   const fileTab = useCallback((path: WsPath, view?: ViewMode): TabContent => ({
-    type: 'file', path, view: view ?? preferredView(path, engine.settings()?.defaultViews),
-  }), [engine]);
+    type: 'file', path, view: view ?? places.defaultView(path) ?? preferredView(path, engine.settings()?.defaultViews),
+  }), [engine, places]);
   const treeSort = settings?.treeSort ?? 'name';
   useEffect(() => tree.setSort(treeSort), [tree, treeSort]);
   const fatigue = useMemo(
@@ -415,10 +416,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
   useEffect(() => {
     const stop = tree.connect();
     // The session, its active tabs' buffers, and their view chunks load alongside the tree instead of after it.
-    const restored = Promise.all([api.invoke('appState:get', workspace.id, LAYOUT_KEY), api.invoke('appState:get', workspace.id, LAST_PATH_KEY)]).then(([saved, last]) => {
+    const restored = Promise.all([api.invoke('appState:get', workspace.id, LAYOUT_KEY), api.invoke('appState:get', workspace.id, LAST_PATH_KEY), places.ready()]).then(([saved, last]) => {
       let l = restoreLayout(saved, (path, view) => {
         const rule = viewRuleFor(path);
-        return rule.allowed.includes(view) ? view : rule.default;
+        return places.defaultView(path) ?? (rule.allowed.includes(view) ? view : rule.default);
       });
       if (!l) {
         l = emptyLayout(newId);
@@ -456,7 +457,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       requestAnimationFrame(() => api.send('app:workspaceShown', workspace.id));
     });
     return stop;
-  }, [tree, workspace.id, firstPaint, terminals, fileTab]);
+  }, [tree, workspace.id, firstPaint, terminals, fileTab, places]);
 
   // The session is saved on every change (a divider drag changes it once, on release).
   useEffect(() => {

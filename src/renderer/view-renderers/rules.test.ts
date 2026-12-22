@@ -4,6 +4,9 @@ import { allowedViewsFor, needsBuffer, viewLabelFor, viewRuleFor } from './rules
 
 describe('default view by extension (Clarification 3 + Universal Studios)', () => {
   it('uses the exact extension regardless of case and ignores incompatible modes', () => {
+    expect(preferredView('notes/A.MD', { md: 'reader' })).toBe('reader');
+    expect(needsBuffer('notes/A.MD', 'reader')).toBe(true);
+    expect(viewLabelFor('notes/A.MD', 'reader')).toBe('Reader');
     expect(preferredView('notes/A.MD', { md: 'article' })).toBe('article');
     expect(preferredView('notes/A.mdx', { md: 'article' })).toBe('markdown');
     expect(preferredView('a.txt', { txt: 'article' })).toBe('code');
@@ -11,8 +14,8 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
   });
 
   it.each([
-    ['notes/a.md', 'markdown', ['markdown', 'article', 'code']],
-    ['a.markdown', 'markdown', ['markdown', 'article', 'code']],
+    ['notes/a.md', 'markdown', ['markdown', 'reader', 'article', 'code']],
+    ['a.markdown', 'markdown', ['markdown', 'reader', 'article', 'code']],
     ['A.TXT', 'code', ['code']],
     ['letter.rtf', 'rich', ['rich', 'markdown']],
     ['site/index.html', 'web', ['web', 'code']],
@@ -72,7 +75,7 @@ describe('default view by extension (Clarification 3 + Universal Studios)', () =
   });
 
   it('offers Kanban on .md only when Obsidian kanban-plugin frontmatter is present', () => {
-    expect(allowedViewsFor('notes/a.md', '# Regular note\n\n- item\n')).toEqual(['markdown', 'article', 'code']);
+    expect(allowedViewsFor('notes/a.md', '# Regular note\n\n- item\n')).toEqual(['markdown', 'reader', 'article', 'code']);
     expect(allowedViewsFor('notes/board.md', '---\nkanban-plugin: board\n---\n\n## Todo\n')).toEqual(['kanban', 'markdown', 'code']);
     expect(allowedViewsFor('notes/a.md', '# Regular note', 'kanban')).toEqual(['kanban', 'markdown', 'code']);
     expect(allowedViewsFor('notes/plain.txt', '---\nkanban-plugin: board\n---\n')).toEqual(['code']);

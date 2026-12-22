@@ -15,6 +15,23 @@ const run = (fn: (state: EditorState) => TransactionSpec | null): StateCommand =
     return true;
   };
 
+/** Keep a selection intact and add the reference and definition in one undo step. */
+export function insertFootnote(note: string): StateCommand {
+  return run(({ doc, selection, lineBreak }) => {
+    const used = new Set(doc.toString().match(/\[\^\d+\]/g));
+    let number = 1;
+    while (used.has(`[^${number}]`)) number++;
+    const marker = `[^${number}]`;
+    const from = selection.main.to;
+    const gap = doc.line(doc.lines).length || from === doc.length ? lineBreak.repeat(2) : lineBreak;
+    const definition = gap + marker + ': ' + note + lineBreak;
+    return {
+      changes: [{ from, insert: marker }, { from: doc.length, insert: definition }],
+      selection: EditorSelection.cursor(from + marker.length),
+    };
+  });
+}
+
 /** Wraps each selection in `marker` (`**`, `*`, `~~`, `` ` ``), or unwraps it when it is already wrapped; an empty selection gets a pair with the caret inside. */
 export function toggleWrap(marker: string): StateCommand {
   return run((state) =>

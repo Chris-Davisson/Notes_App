@@ -634,3 +634,42 @@
 .md-view .cm-panels.cm-panels-bottom:not(:has(> :not([hidden]))) {
   display: none;
 }
+
+/* On-page editing inherits the selected passage's typography and paper. */
+.reading-pane .inline-hidden, .reading-pane .inline-cell > :not(.inline-passage) { display: none; }
+.reading-pane .inline-passage {
+  height: auto;
+  min-width: 0;
+  flex: 1;
+  border-radius: 0;
+  text-align: start;
+  position: relative;
+}
+.reading-pane .inline-passage::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  right: calc(100% + var(--space-2));
+  width: var(--size-edge-width);
+  background: var(--link, var(--color-accent));
+  opacity: 0.65;
+}
+.reading-pane .inline-passage :is(.cm-editor, .cm-scroller, .cm-content) {
+  height: auto;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  overflow: visible;
+}
+.reading-pane .inline-passage .cm-content {
+  padding: 0;
+  margin: 0;
+  max-width: none;
+  min-width: 0;
+  caret-color: currentColor;
+}
+.reading-pane .inline-passage .cm-cursor { border-color: var(--ink, var(--color-text)); }
+.reading-pane .inline-passage .cm-selectionBackground {
+  background-color: color-mix(in srgb, var(--link, var(--color-accent)) 25%, transparent);
+}

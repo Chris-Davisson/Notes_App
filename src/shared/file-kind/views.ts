@@ -14,7 +14,7 @@ import { fileKindOf, knownExtensions } from '.';
  * PDF → Data/Media (`Preview`); code and `.json` → Code/Raw (with `Preview`
  * switchable on `.json` for the interactive tree/GeoJSON explorer).
  */
-const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'article', 'code'] };
+const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'reader', 'article', 'code'] };
 /** Word documents keep the read-only Office preview as a third view. */
 const WORD: ViewRule = { default: 'rich', allowed: ['rich', 'markdown', 'media'] };
 const RTF: ViewRule = { default: 'rich', allowed: ['rich', 'markdown'] };

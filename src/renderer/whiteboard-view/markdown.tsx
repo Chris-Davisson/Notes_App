@@ -1,4 +1,4 @@
-import type { Blockquote, Definition, Nodes, PhrasingContent, RootContent } from 'mdast';
+import type { Blockquote, Nodes, PhrasingContent, Root, RootContent } from 'mdast';
 import { SvgSequence } from '../view-renderers/SvgSequence';
 import { cycleInterval } from '../view-renderers/svg-frames';
 import { Fragment, type ReactNode } from 'react';
@@ -31,7 +31,12 @@ const rendered = new Map<string, ReactNode>();
 /** Rendered texts kept for reuse; the oldest is dropped past this. A card re-mounted by culling hits it. */
 const CACHE_ENTRIES = 2000;
 
-let ctx: CardMarkdownContext | null = null;
+interface TreeContext extends CardMarkdownContext {
+  sourceLine?: number;
+  footnote?(id: string): ReactNode;
+}
+
+let ctx: TreeContext | null = null;
 let definitions = new Map<string, string>();
 
 export function renderMarkdown(text: string, context?: CardMarkdownContext): ReactNode {
@@ -45,19 +50,11 @@ export function renderMarkdown(text: string, context?: CardMarkdownContext): Rea
   }
   let out: ReactNode;
   try {
-    ctx = context ?? null;
     const root = parseMarkdown(text);
-    definitions = new Map();
-    const visit = (n: { type: string; children?: unknown[] }) => {
-      if (n.type === 'definition') definitions.set((n as unknown as Definition).identifier, (n as unknown as Definition).url);
-      n.children?.forEach((c) => visit(c as typeof n));
-    };
-    visit(root);
-    out = ctx?.preserveLineBreaks ? rootBlocksWithBlanks(root.children) : children(root.children);
+    out = withMarkdownTree(root, context, () =>
+      context?.preserveLineBreaks ? rootBlocksWithBlanks(root.children) : children(root.children));
   } catch {
     out = <p>{text}</p>;
-  } finally {
-    ctx = null;
   }
   // A live sequence subscribes to the current workspace's files. Never cache
   // that subscription source across workspace sessions.
@@ -65,6 +62,26 @@ export function renderMarkdown(text: string, context?: CardMarkdownContext): Rea
   rendered.set(key, out);
   if (rendered.size > CACHE_ENTRIES) rendered.delete(rendered.keys().next().value!);
   return out;
+}
+
+/** Render an already parsed document synchronously with shared link definitions.
+ * Reader needs the source positions of each block and renders notes separately. */
+export function withMarkdownTree<T>(root: Root, context: TreeContext | undefined, build: (draw: typeof render) => T): T {
+  const previous = ctx;
+  const previousDefinitions = definitions;
+  ctx = context ?? null;
+  definitions = new Map();
+  try {
+    const visit = (node: Nodes) => {
+      if (node.type === 'definition') definitions.set(node.identifier, node.url);
+      if ('children' in node) node.children.forEach(visit);
+    };
+    visit(root);
+    return build(render);
+  } finally {
+    ctx = previous;
+    definitions = previousDefinitions;
+  }
 }
 
 /** Renders top-level blocks while preserving leading and extra blank lines between blocks. */
@@ -116,7 +133,7 @@ function wikiStatus(target: string): string | null {
 function linkAttrs(attr: 'data-href' | 'data-wiki', target: string | undefined, label: string | undefined) {
   if (!target || !(ctx?.preserveLineBreaks || ctx?.links)) return {};
   const title = label === undefined ? undefined : ctx.links ? `Open ${label}` : `Ctrl/Cmd+Click to open ${label}`;
-  return { [attr]: target, title };
+  return { [attr]: target, title, ...(ctx?.footnote ? { tabIndex: 0, role: 'link' } : {}) };
 }
 
 function children(nodes: readonly RootContent[] | readonly Nodes[]): ReactNode {
@@ -130,14 +147,22 @@ function taskLabel(node: Nodes): string {
 }
 
 function render(node: Nodes): ReactNode {
+  const line = ctx?.sourceLine ? ctx.sourceLine + (node.position?.start.line ?? 1) - 1
+    : ctx?.footnote ? node.position?.start.line : undefined;
+  const passage = line && node.position ? {
+    'data-source-line': line, 'data-end-line': line + node.position.end.line - node.position.start.line,
+    'data-column': node.position.start.column, 'data-end-column': node.position.end.column,
+  } : {};
   switch (node.type) {
     case 'root':
       return children(node.children);
+    case 'footnoteReference':
+      return ctx?.footnote?.(node.identifier) ?? null;
     case 'paragraph':
-      return <p>{children(node.children)}</p>;
+      return <p {...passage}>{children(node.children)}</p>;
     case 'heading': {
       const H = `h${Math.min(node.depth, 6)}` as 'h1';
-      return <H>{children(node.children)}</H>;
+      return <H {...passage}>{children(node.children)}</H>;
     }
     case 'text': {
       if (!ctx?.preserveLineBreaks || !node.value.includes('\n')) return node.value;
@@ -159,7 +184,7 @@ function render(node: Nodes): ReactNode {
       return <code>{node.value}</code>;
     case 'code':
       return (
-        <pre className="rich-code" data-language={node.lang ?? ''}>
+        <pre {...passage} className="rich-code" data-language={node.lang ?? ''}>
           <code>{node.value}</code>
         </pre>
       );
@@ -232,7 +257,7 @@ function render(node: Nodes): ReactNode {
     }
     case 'table':
       return (
-        <table className="rich-table">
+        <table {...passage} className="rich-table">
           <tbody>
             {node.children.map((row, r) => (
               <tr key={r}>

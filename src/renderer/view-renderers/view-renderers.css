@@ -1017,3 +1017,41 @@
   justify-self: end;
   z-index: var(--z-pane-header);
 }
+
+.reading-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+}
+.reading-pane > :is(.reader, .article) { flex: 1; min-height: 0; }
+.reading-tools, .reading-tools form {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-sm);
+}
+.reading-tools {
+  order: -1;
+  flex: none;
+  justify-content: flex-end;
+  min-height: var(--ui-header);
+  padding-inline: var(--space-3);
+  border-bottom: var(--ui-rule);
+}
+.reading-tools .format-bar { flex: 1; min-width: 0; padding-inline: 0; border: none; }
+.reading-tools form, .reading-tools input { flex: 1; min-width: 0; }
+.reading-tools > button, .reading-tools form button {
+  background: transparent;
+  font: inherit;
+  color: var(--color-accent);
+  border: none;
+  padding: var(--space-1);
+  cursor: pointer;
+}
+.reading-tools > button:hover, .reading-tools form button:hover { text-decoration: underline; }
+.reading-tools > button:disabled, .reading-tools form button:disabled { color: var(--color-text-muted); }
+
+.reading-tools ~ .reader .reader-bar { display: none; }

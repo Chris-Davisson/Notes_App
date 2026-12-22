@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewRendererProps } from '../../contracts/view-renderers';
 import { LiveWebView } from '../web-view/LiveWebView';
+import { ReadingPane } from './ReadingPane';
 import { MediaView } from './MediaView';
 import './view-renderers.css';
 
@@ -15,6 +16,7 @@ const loaders = {
   board: () => import('../whiteboard-view/WhiteboardView'),
   page: () => import('../whiteboard-view/NotebookPageView'),
   kanban: () => import('./KanbanView'),
+  reader: () => import('../reader-view/ReaderView'),
   article: () => import('../article-view/ArticleView'),
   monaco: () => import('../code-view/monaco'),
 };
@@ -26,6 +28,7 @@ const RichNoteView = lazy(() => loaders.rich().then((m) => ({ default: m.RichNot
 const WhiteboardView = lazy(() => loaders.board().then((m) => ({ default: m.WhiteboardView })));
 const NotebookPageView = lazy(() => loaders.page().then((m) => ({ default: m.NotebookPageView })));
 const KanbanView = lazy(() => loaders.kanban().then((m) => ({ default: m.KanbanView })));
+const ReaderView = lazy(() => loaders.reader().then((m) => ({ default: m.ReaderView })));
 const ArticleView = lazy(() => loaders.article().then((m) => ({ default: m.ArticleView })));
 const ArticleCard = lazy(() => import('../article-view/ArticleCard').then((m) => ({ default: m.ArticleCard })));
 
@@ -35,6 +38,7 @@ export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'markdown') return loaders.markdown();
   if (view === 'page') return loaders.page();
   if (view === 'kanban') return loaders.kanban();
+  if (view === 'reader') return loaders.reader();
   if (view === 'article') return loaders.article();
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();
 }
@@ -48,7 +52,7 @@ export function preloadView(view: ViewMode): Promise<unknown> {
 export function ViewRenderer(props: ViewRendererProps) {
   const { path, view, services, viewKey, autoFocus, onReady } = props;
   const binary =
-    (view === 'code' || view === 'markdown' || view === 'rich' || view === 'kanban' || view === 'article') &&
+    (view === 'code' || view === 'markdown' || view === 'rich' || view === 'kanban' || view === 'article' || view === 'reader') &&
     services.buffers.get(path)?.readOnlyReason === 'binary';
   // A board's live HTML card (Phase 5 decision 30): the same Live Web frame, unfocused; nothing waits on it.
   const { buffers } = services;
@@ -154,14 +158,13 @@ export function ViewRenderer(props: ViewRendererProps) {
           <KanbanView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} />
         </Suspense>
       );
+    case 'reader':
     case 'article':
-      return binary ? (
+      return (
         <Suspense fallback={null}>
-          <HexBinaryStudio path={path} onReady={onReady} />
-        </Suspense>
-      ) : (
-        <Suspense fallback={null}>
-          <ArticleView key={`${viewKey}:${path}`} path={path} services={services} viewKey={viewKey} autoFocus={autoFocus} onReady={onReady} onEdit={() => props.onSwitchView('markdown')} />
+          {binary ? <HexBinaryStudio path={path} onReady={onReady} /> : <ReadingPane key={`${viewKey}:${path}:${view}`} {...props}>
+            {reading => view === 'reader' ? <ReaderView {...props} {...reading} /> : <ArticleView {...props} {...reading} />}
+          </ReadingPane>}
         </Suspense>
       );
     case 'media':

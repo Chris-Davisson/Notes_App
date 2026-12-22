@@ -12,7 +12,7 @@ import { acceptCompletion } from '@codemirror/autocomplete';
 import { defaultKeymap, historyField, historyKeymap, isolateHistory, indentLess, indentMore, insertNewline, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { indentUnit } from '@codemirror/language';
 import { Compartment, EditorSelection, EditorState, type Extension, Transaction } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
+import { Direction, drawSelection, EditorView, keymap, placeholder } from '@codemirror/view';
 import type { LineEnding } from '../../contracts/paths';
 import type { RichContext } from '../rich-editor/context';
 import { imageUrl, isImagePath, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
@@ -37,6 +37,8 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
+  /** Inline edits use the reading pane's whole-file undo stack. */
+  externalHistory?: boolean;
   previousHistory?: unknown;
   /** Size of `previousHistory` when the caller knows it (a peer pane's estimate); measured otherwise. */
   previousHistoryBytes?: number;
@@ -63,6 +65,18 @@ const markFocused = (surface: MarkdownSurface | null) => {
 
 // Capture only the immutable history value, never a previous editor or its listeners.
 const restoreHistory = (value: unknown) => historyField.init(() => value);
+
+/** A block widget above the caret can throw off CodeMirror's hit test at
+ * the edge of a wrapped line. Leave normal navigation to the default keymap. */
+function guardLineEnd(view: EditorView): boolean {
+  const { doc, selection } = view.state;
+  if (selection.ranges.length !== 1 || view.textDirectionAt(selection.main.head) !== Direction.LTR) return false;
+  const line = doc.lineAt(selection.main.head);
+  const hit = view.moveToLineBoundary(selection.main, true).head;
+  if (hit >= line.from && hit <= line.to) return false;
+  view.dispatch({ selection: { anchor: line.to }, scrollIntoView: true, userEvent: 'select' });
+  return true;
+}
 
 export class MarkdownSurface {
   readonly view: EditorView;
@@ -171,6 +185,8 @@ export class MarkdownSurface {
           },
         }),
         keymap.of([
+          { key: 'End', run: guardLineEnd },
+          { mac: 'Cmd-ArrowRight', run: guardLineEnd },
           { key: 'Mod-b', run: toggleWrap('**') },
           { key: 'Mod-i', run: toggleWrap('*') },
           { key: 'Mod-Shift-x', run: toggleWrap('~~') },
@@ -189,6 +205,9 @@ export class MarkdownSurface {
         imageDrag,
         wikiCompletion({ basePath: ctx.basePath, files: () => ctx.files.files() }),
       );
+    }
+    if (opts.externalHistory) {
+      extensions.push(EditorState.transactionExtender.of(() => ({ annotations: Transaction.addToHistory.of(false) })));
     }
     extensions.push(keymap.of([...historyKeymap, ...defaultKeymap]));
     const state = EditorState.create({ doc: opts.text, extensions });

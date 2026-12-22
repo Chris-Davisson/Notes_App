@@ -245,6 +245,7 @@ export function useBufferUndoRedo(path: WsPath, buffers: BufferStore, viewKey?: 
 
   return {
     commitEdit,
+    separateUndoGroup: () => { stackRef.current.lastEditAt = -Infinity; },
     undo,
     redo,
     canUndo: stackRef.current.past.length > 0,

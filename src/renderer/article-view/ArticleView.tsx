@@ -9,20 +9,19 @@ import { wsBasename, wsDirname } from '../../shared/workspace-path';
 import { api } from '../ipc';
 import { openExternal, openLink, resolveWiki, type RichContext } from '../rich-editor/context';
 import { FileIcon } from '../styles/Icon';
+import type { ReadingProps } from '../view-renderers/ReadingPane';
 import { renderMarkdown } from '../whiteboard-view/markdown';
 import { buildArticle } from './build';
-import { ArticleHeader, Contents, Infobox } from './parts';
+import { articleBody, ArticleHeader, Contents, Infobox } from './parts';
 import '../rich-editor/rich-doc.css';
 import './article-view.css';
 
-export interface ArticleViewProps {
+export interface ArticleViewProps extends ReadingProps {
   path: WsPath;
   services: ViewServices;
   viewKey: string;
   autoFocus: boolean;
   onReady(): void;
-  /** The header's Edit button: back to the Markdown editor. */
-  onEdit(): void;
 }
 
 interface ArticleMenuState {
@@ -135,13 +134,11 @@ function detectClickedPart(
 /**
  * Block: article-view (renderer). A note read as a wiki article: title,
  * summary and tags from its properties, an info box of the other properties,
- * the lead, a contents list, the body, and the notes that link here. Read-only
- * and built from the note's buffer on every change; Edit switches to Markdown.
+ * the lead, a contents list, the body, and the notes that link here. The editor shares the live buffer with the page.
  */
-export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdit }: ArticleViewProps) {
+export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdit, source: text, editing }: ArticleViewProps) {
   const { buffers, files, workspaceId } = services;
-  const [text, setText] = useState(() => buffers.get(path)?.text ?? '');
-  const [, setFilesVersion] = useState(0);
+  const [filesVersion, setFilesVersion] = useState(0);
   const [incoming, setIncoming] = useState<WsPath[]>([]);
   const [current, setCurrent] = useState(0);
   const [llmConfig, setLlmConfig] = useState<LlmConfig | null>(null);
@@ -149,14 +146,6 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const sync = () => setText(buffers.get(path)?.text ?? '');
-    sync();
-    return buffers.subscribe(path, (e) => {
-      if (e.type === 'changed' || e.type === 'reloaded') sync();
-    });
-  }, [buffers, path]);
 
   // Wikilinks and images resolve against the file list; re-render when it changes.
   useEffect(() => files.subscribe(() => setFilesVersion((v) => v + 1)), [files]);
@@ -216,7 +205,9 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
     () => ({ basePath: path, workspaceId, files, definitions: () => ({}), open: (p) => services.open(p), openExternal }),
     [path, workspaceId, files, services],
   );
+  const body = useMemo(() => articleBody(article, { boardPath: path, workspaceId, files }), [article, path, workspaceId, files, filesVersion]);
   const md = (source: string) => renderMarkdown(source, { boardPath: path, workspaceId, files, links: true });
+  const writable = buffers.get(path)?.state !== 'readOnly';
 
   useLayoutEffect(() => {
     const el = rootRef.current;
@@ -250,6 +241,12 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
 
   const onClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
+    if (target.closest('.inline-passage')) return;
+    const number = target.closest<HTMLElement>('[data-footnote]')?.dataset.footnote;
+    if (number) {
+      rootRef.current?.querySelector<HTMLElement>(`[data-note="${number}"]`)?.focus();
+      return;
+    }
     const wiki = target.closest<HTMLElement>('.rich-wikilink[data-wiki]');
     if (wiki) {
       e.preventDefault();
@@ -265,6 +262,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   };
 
   const onContextMenu = (e: MouseEvent) => {
+    if ((e.target as Element).closest('.inline-passage')) return;
     const selection = window.getSelection()?.toString().trim() ?? '';
     // Nothing to offer here (no model, or only selection tasks and no selection): keep the native menu (Copy).
     if (!services.runLlmTask || !tasksWithModel(llmConfig).some((task) => offered(task, selection))) return;
@@ -320,19 +318,27 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
       tabIndex={-1}
       onScroll={onScroll}
       onClick={onClick}
+      onKeyDown={e => {
+        if (e.key === 'Enter' && (e.target as Element).matches('[role=link]')) (e.target as HTMLElement).click();
+      }}
       onContextMenu={onContextMenu}
     >
       <div className="article__layout">
         {contents && <aside className="article__rail">{contents}</aside>}
         <article className="article__page">
-          <ArticleHeader article={article} onEdit={onEdit} />
+          <ArticleHeader article={article} {...(writable && !editing ? { onEdit } : {})} />
 
           <div ref={bodyRef} className="article__body rich-doc">
             <Infobox article={article} ctx={ctx} md={md} animate />
-            {article.lead.trim() ? md(article.lead) : !article.rest.trim() && <p className="article__empty">This article is empty. Choose Edit to start writing.</p>}
+            {body.lead.length ? body.lead : !body.rest.length && <p className="article__empty" data-field="empty">This article is empty. Choose Edit to start writing.</p>}
             {contents && <div className="article__inline-contents">{contents}</div>}
-            {md(article.rest)}
+            {body.rest}
           </div>
+
+          {body.references.length > 0 && <section className="article__backlinks article__references">
+            <h2>Footnotes</h2>
+            <ol>{body.references}</ol>
+          </section>}
 
           {incoming.length > 0 && (
             <footer className="article__backlinks" data-testid="article-backlinks">
@@ -421,13 +427,14 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
             <button
               type="button"
               role="menuitem"
+              disabled={!writable}
               className="article-menu__item"
               onClick={() => {
                 setMenu(null);
                 onEdit();
               }}
             >
-              Edit in Markdown
+              Edit note
             </button>
             {services.openLlmSettings && (
               <button

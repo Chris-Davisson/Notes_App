@@ -482,6 +482,26 @@
   padding-block: 0;
 }
 
+.pane-default-view {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding-inline-end: var(--ui-gap);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.pane-default-view input { margin: 0; cursor: pointer; }
+.pane-tools:popover-open .pane-default-view { display: flex; padding: var(--ui-gap); }
+.pane-tools:popover-open .pane-default-view span::after { content: ' for this file'; }
+
+@container pane-head (width < 68em) {
+  .pane-tools:not(:popover-open) .pane-default-view span { display: none; }
+  .pane-tools:not(:popover-open):has(.pane-default-view) .app-shell__views { margin-inline: 0; }
+  .pane-tools:not(:popover-open):has(.pane-default-view) .app-shell__view { padding-inline: var(--space-1); }
+}
+
 .app-shell__view.is-active {
   color: var(--color-text);
   background: var(--color-surface-raised);
