@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LlmConfig, LlmProvider, LlmTask, LlmTaskKind } from '../../contracts/llm';
 import {
   cloneBuiltinTasks,
@@ -8,6 +8,8 @@ import {
   defaultBaseUrlFor,
   TASK_KINDS,
 } from '../../shared/llm/tasks';
+import { parseTaskMarkdown, taskMarkdown } from '../../shared/llm/task-markdown';
+import { isSafeFileName, toWsPath } from '../../shared/workspace-path';
 import { api } from '../ipc';
 
 const kindLabel = (kind: LlmTaskKind) => TASK_KINDS.find((k) => k.value === kind)?.label ?? kind;
@@ -26,7 +28,11 @@ function sameServer(draft: string, saved: string): boolean {
   }
 }
 
-export function LlmSettings() {
+export function LlmSettings({ sessionId, onRefreshTree }: { sessionId: string; onRefreshTree: (() => Promise<void>) | undefined }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const [exportId, setExportId] = useState('');
+  const [destination, setDestination] = useState('');
+  const [fileNotice, setFileNotice] = useState('');
   const [config, setConfig] = useState<LlmConfig | null>(null);
   const [provider, setProvider] = useState<LlmProvider>('ollama');
   const [baseUrl, setBaseUrl] = useState(DEFAULT_OLLAMA_URL);
@@ -139,14 +145,52 @@ export function LlmSettings() {
       const saved = await api.invoke('llm:saveConfig', { tasks: nextTasks });
       syncFromConfig(saved);
       if (notice) setStatus({ kind: 'ok', text: notice });
+      return true;
     } catch (err) {
       setStatus({ kind: 'err', text: err instanceof Error ? err.message : String(err) });
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const importTask = async (file: File) => {
+    setSaving(true);
+    try {
+      if (!/\.(md|markdown)$/i.test(file.name) || file.size > 64 * 1024) throw new Error('Choose a Markdown task up to 64 KB.');
+      setExportId('');
+      const draft = parseTaskMarkdown(await file.text(), 'custom-' + crypto.randomUUID());
+      startEditTask(draft);
+      setFileNotice('Review the prompt and output action. Save task adds a new copy to your settings.');
+    } catch (error) {
+      setFileNotice(error instanceof Error ? error.message : 'Could not read the task.');
+    } finally { setSaving(false); }
+  };
+
+  const exportTask = async (task: LlmTask) => {
+    const path = destination.trim();
+    if (!/\.(md|markdown)$/i.test(path) || !path.split('/').every(part => isSafeFileName(part) && !part.startsWith('.'))) {
+      setFileNotice('Enter a relative Markdown path in an existing workspace folder.');
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await api.invoke('fs:createFile', toWsPath(path), taskMarkdown(task), sessionId);
+      if (!result.ok) {
+        setFileNotice(result.reason === 'exists' ? 'File already exists. Choose another name.' : 'Check the folder and file name, then try again.');
+        return;
+      }
+      setExportId('');
+      setFileNotice('Saved ' + path + ' in this workspace.');
+      await onRefreshTree?.().catch(() => setFileNotice('Saved ' + path + '. Refresh the file tree to see it.'));
+    } catch {
+      setFileNotice('Could not export this task. Check the workspace and destination.');
+    } finally { setSaving(false); }
+  };
+
   const startEditTask = (task: LlmTask) => {
+    setExportId('');
+    setFileNotice('');
     setEditingTaskId(task.id);
     setTaskDraft({ ...task });
   };
@@ -159,12 +203,12 @@ export function LlmSettings() {
       kind: 'insert-markdown',
       prompt: 'For "{{title}}" (section: "{{section}}"):\n{{text}}\n\nWrite a concise Markdown addition.',
     };
-    setEditingTaskId(id);
-    setTaskDraft(draft);
+    startEditTask(draft);
   };
 
   const commitTaskDraft = async () => {
     if (!config || !taskDraft) return;
+    setFileNotice('');
     const clean: LlmTask = {
       ...taskDraft,
       name: taskDraft.name.trim() || 'Untitled Task',
@@ -178,7 +222,7 @@ export function LlmSettings() {
     }
     const exists = config.tasks.some((t) => t.id === clean.id);
     const nextTasks = exists ? config.tasks.map((t) => (t.id === clean.id ? clean : t)) : [...config.tasks, clean];
-    await saveTasks(nextTasks, `Saved task "${clean.name}".`);
+    if (!await saveTasks(nextTasks, `Saved task "${clean.name}".`)) return;
     setEditingTaskId(null);
     setTaskDraft(null);
   };
@@ -344,7 +388,16 @@ export function LlmSettings() {
         <div className="settings__banner-head">
           <h2 className="settings__heading">Reusable AI Tasks</h2>
           <div className="settings__actions">
-            <button type="button" className="settings__btn" data-testid="llm-add-task" onClick={startNewTask}>
+            <input hidden ref={picker} type="file" accept=".md,.markdown" data-testid="llm-task-file"
+              onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void importTask(file);
+              }} />
+            <button type="button" className="settings__btn" disabled={saving || !!taskDraft || !config} onClick={() => picker.current?.click()}>
+              Import Markdown
+            </button>
+            <button type="button" className="settings__btn" disabled={saving || !!taskDraft} data-testid="llm-add-task" onClick={startNewTask}>
               + Add task
             </button>
             <button type="button" className="settings__link" disabled={saving} onClick={() => void resetBuiltins()}>
@@ -356,7 +409,26 @@ export function LlmSettings() {
           Right-click any article section, infobox, or editable note — or open the Command Palette — to run these tasks. Prompts can use <code>{'{{title}}'}</code>, <code>{'{{section}}'}</code>, <code>{'{{part}}'}</code>, <code>{'{{text}}'}</code>, and <code>{'{{selection}}'}</code>.
         </p>
 
+        {!exportId && fileNotice && <p className="settings__note" role="status">{fileNotice}</p>}
         <div className="settings__llm-list">
+          {isNewDraft && taskDraft && (
+            <div className="settings__llm-card" data-testid="llm-task-new">
+              <div className="settings__llm-card-head">
+                <strong>Review task</strong>
+              </div>
+              <TaskEditor
+                draft={taskDraft}
+                saving={saving}
+                onChange={setTaskDraft}
+                onSave={() => void commitTaskDraft()}
+                onCancel={() => {
+                  setFileNotice('');
+                  setEditingTaskId(null);
+                  setTaskDraft(null);
+                }}
+              />
+            </div>
+          )}
           {tasks.map((task) => {
             const isEditing = editingTaskId === task.id && taskDraft;
             return (
@@ -376,6 +448,12 @@ export function LlmSettings() {
                     >
                       {isEditing ? 'Close' : 'Edit'}
                     </button>
+                    <button type="button" className="settings__link" disabled={saving || !!taskDraft}
+                      onClick={() => {
+                        setFileNotice('');
+                        setExportId(task.id);
+                        setDestination(task.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() + '.md');
+                      }}>Export Markdown</button>
                     {tasks.length > 1 && (
                       <button
                         type="button"
@@ -388,6 +466,19 @@ export function LlmSettings() {
                     )}
                   </div>
                 </div>
+                {exportId === task.id && (
+                  <form className="settings__llm-editor" onSubmit={event => { event.preventDefault(); void exportTask(task); }}>
+                    <label className="settings__row">
+                      <span>Workspace path</span>
+                      <input type="text" value={destination} onChange={event => setDestination(event.target.value)} />
+                    </label>
+                    <p className="settings__note" role="status">{fileNotice || 'Creates a new file with the prompt and task options. Existing files stay unchanged.'}</p>
+                    <div className="settings__actions">
+                      <button type="submit" className="settings__btn settings__btn--primary" disabled={saving}>Save Markdown</button>
+                      <button type="button" className="settings__btn" onClick={() => { setExportId(''); setFileNotice(''); }}>Cancel</button>
+                    </div>
+                  </form>
+                )}
                 {isEditing && (
                   <TaskEditor
                     draft={taskDraft}
@@ -403,24 +494,6 @@ export function LlmSettings() {
               </div>
             );
           })}
-
-          {isNewDraft && taskDraft && (
-            <div className="settings__llm-card" data-testid="llm-task-new">
-              <div className="settings__llm-card-head">
-                <strong>New Task</strong>
-              </div>
-              <TaskEditor
-                draft={taskDraft}
-                saving={saving}
-                onChange={setTaskDraft}
-                onSave={() => void commitTaskDraft()}
-                onCancel={() => {
-                  setEditingTaskId(null);
-                  setTaskDraft(null);
-                }}
-              />
-            </div>
-          )}
         </div>
       </section>
     </div>

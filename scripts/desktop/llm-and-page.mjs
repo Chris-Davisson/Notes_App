@@ -131,6 +131,31 @@ try {
   await by('llm-status').filter({ hasText: /Connected — loaded 2 models/ }).waitFor();
   assert.equal(await by('llm-model').inputValue(), 'llama3.2:latest');
 
+  const task = by('llm-task-generate-icon');
+  const exportFile = async () => {
+    await task.getByText('Export Markdown').click();
+    await task.getByLabel('Workspace path').fill('Space/Icon.md');
+    await task.getByText('Save Markdown').click();
+  };
+  await exportFile();
+  await by('llm-tasks').getByText('Saved Space/Icon.md in this workspace.').waitFor();
+  const taskPath = join(workspace, 'Space', 'Icon.md');
+  const exported = await readFile(taskPath, 'utf8');
+  assert.ok(exported.includes('type: task') && exported.includes('kind: svg-icon') && !exported.includes(mockUrl));
+  await exportFile();
+  await task.getByText(/File already exists/).waitFor();
+  await task.getByText('Cancel').click();
+  await by('llm-task-file').setInputFiles(taskPath);
+  const draft = by('llm-task-new');
+  await draft.waitFor();
+  assert.equal(await draft.getByLabel('Output action').inputValue(), 'svg-icon');
+  assert.ok((await draft.getByLabel('Prompt template').inputValue()).includes('{{title}}'));
+  await draft.getByLabel('Task name').fill('Imported icon');
+  await draft.getByText('Save task').click();
+  await by('llm-tasks').getByText('Imported icon', { exact: true }).waitFor();
+  assert.equal(await readFile(taskPath, 'utf8'), exported);
+  console.log('OK  Markdown task export, overwrite protection and review before import');
+
   // 3. Open the nested Article, right-click the "Propulsion" heading, and generate an SVG icon filed under assets/svg/solar-sail/.
   await page.locator('.file-tree__row[data-path="Space"]').click();
   await open('Space/Solar.md');
@@ -153,7 +178,7 @@ try {
   assert.ok(!svgText.includes('<script'), 'sanitizer must strip scripts');
   assert.ok(!svgText.includes('onload'), 'sanitizer must strip event handlers');
   // Verify the article's own folder stays clean (no SVG dumped beside Solar.md).
-  assert.deepEqual(await readdir(join(workspace, 'Space')), ['Solar.md']);
+  assert.deepEqual((await readdir(join(workspace, 'Space'))).sort(), ['Icon.md', 'Solar.md']);
 
   // Verify the SVG is rendered live inside Article view right away.
   const img = by('article-view').locator('img[src*="propulsion-icon.svg"]');

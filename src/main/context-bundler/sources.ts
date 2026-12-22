@@ -11,7 +11,7 @@ import type { BundlerDeps } from '.';
 export function bundleSources(request: BundleRequest, deps: BundlerDeps) {
   const key = (p: WsPath) => wsPathKey(p, deps.caseInsensitive);
   const excluded = new Set(request.exclude?.map(key));
-  const allowed = (p: WsPath) => !excluded.has(key(p));
+  const allowed = (p: WsPath) => !excluded.has(key(p)) && (deps.allowPath?.(p) ?? true);
   const files = deps.files();
   const catalog = new Map(files.map((p) => [key(p), p]));
   const canonical = (p: WsPath) => catalog.get(key(p)) ?? p;

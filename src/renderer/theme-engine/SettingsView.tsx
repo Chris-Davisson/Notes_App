@@ -219,7 +219,7 @@ export function SettingsView({
       </div>
       <div id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`}>
       {page === 'sync' && <SyncSettings buffers={buffers} key={sessionId} sessionId={sessionId} />}
-      {page === 'ai' && <LlmSettings />}
+      {page === 'ai' && <LlmSettings sessionId={sessionId} onRefreshTree={onRefreshTree} />}
       {/* General: self-editing studio */}
       {page === 'general' && selfStatus?.available && (
         <section className="settings__section settings__section--wide">

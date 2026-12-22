@@ -22,6 +22,8 @@ export interface BundlerDeps {
   outgoing(path: WsPath): Promise<Reference[]>;
   /** Every file in the workspace. */
   files(): WsPath[];
+  /** Limit generated paths and reads without changing how ambiguous links resolve. */
+  allowPath?(path: WsPath): boolean;
   workspaceLabel: string;
   caseInsensitive: boolean;
   maxBytes: number;

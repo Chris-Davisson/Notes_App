@@ -167,7 +167,7 @@ export interface WritePathInvoke {
   'fs:writeText': { args: [request: WriteTextRequest, sessionId: string]; result: MutationResult };
   /** Back up the original bytes and authorize this document version for native editing. */
   'fs:backUpDocument': { args: [path: WsPath, backup: WsPath, expectedMtimeMs: number, sessionId: string]; result: MutationResult };
-  'fs:createFile': { args: [path: WsPath, text: string]; result: MutationResult };
+  'fs:createFile': { args: [path: WsPath, text: string, sessionId?: string]; result: MutationResult };
   'fs:createFolder': { args: [path: WsPath]; result: MutationResult };
   'fs:copy': { args: [from: WsPath, to: WsPath]; result: MutationResult };
   /** Plain move with no reference rewrite. In-app moves use `ops:move`, which calls this internally. */

@@ -18,6 +18,8 @@ Sends model and task requests to Ollama or an OpenAI-compatible endpoint. Main s
 
 App-wide config is stored atomically in `<userData>/llm.json` with `0o600` permissions. Main returns `hasApiKey` to the renderer. Requests to the configured endpoint can carry the stored key as a bearer token.
 
+Settings can export a single saved task to a new workspace Markdown file and import a reviewed copy under a fresh ID. `src/shared/llm/task-markdown.ts` handles frontmatter and the prompt body. Files have no authority to change connections or run tasks.
+
 ## Safety & Limits
 
 - Endpoints are restricted to `http:` and `https:`.

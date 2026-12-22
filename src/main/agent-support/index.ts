@@ -1,3 +1,5 @@
+import { buildBundle } from '../context-bundler';
+import type { BundleScope } from '../../contracts/context-bundler';
 import type { ZodType } from 'zod';
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
@@ -25,6 +27,8 @@ import { tools, type ToolName } from './tools';
 interface Options {
   info: WorkspaceInfo;
   root: string;
+  caseInsensitive: boolean;
+  startBackground(): void;
   profile: string;
   bridge: string;
   scanner: Pick<Scanner, 'list' | 'listed'>;
@@ -220,6 +224,61 @@ export function createAgentSupport(options: Options) {
         if (offset && !revision) throw new ToolError('Provide the revision from the first chunk.');
         const c = await load(path, revision);
         return { path, revision: c.contentHash, ...await outline(c.path, c.text, offset, PAGE_SIZE) };
+      }
+      case 'build_context_bundle': {
+        const { scope, exclude, includeNeighbours } = parse(actions[name], input);
+        options.startBackground();
+        const entries = scanner.list();
+        const files = entries.filter(entry => entry.kind === 'file');
+        const docs = new Map(files.filter(entry => agentDocument(entry.path)).map(entry => [entry.path, entry]));
+        const document = (path: string) => {
+          const entry = docs.get(path as WsPath);
+          if (!entry) throw new ToolError('Choose a document from list_documents.');
+          return entry.path;
+        };
+        let selected: BundleScope;
+        if (scope.kind === 'folder') {
+          if (scope.path && (!agentPath(scope.path) || !entries.some(e => e.kind === 'dir' && e.path === scope.path))) {
+            throw new ToolError('Choose a folder from list_documents.');
+          }
+          selected = { kind: 'folder', path: toWsPath(scope.path) };
+        } else if (scope.kind === 'board') {
+          selected = { ...scope, path: document(scope.path) };
+          if (!/\.(page|canvas)$/i.test(selected.path) || exclude?.includes(scope.path)) throw new ToolError('Select an included Page or Canvas.');
+        } else selected = { kind: 'files', paths: scope.paths.map(document) };
+
+        // The clipboard preview may exceed its budget. MCP must fit a bounded
+        // reply and must never ask the renderer for unsaved text.
+        const narrow = () => new ToolError('Bundle too large. Select fewer files or set includeNeighbours to false.');
+        let remaining = 8 * 1024 * 1024;
+        let reads = 0;
+        const bundle = await buildBundle({
+          scope: selected, unsaved: {},
+          ...(exclude ? { exclude: exclude.map(document) } : {}),
+          ...(includeNeighbours !== undefined ? { includeNeighbours } : {}),
+        }, {
+          files: () => files.map(entry => entry.path),
+          allowPath: path => docs.has(path),
+          workspaceLabel: info.label, caseInsensitive: options.caseInsensitive,
+          maxBytes: behavior('bundleMaxBytes'),
+          incoming: path => options.refs.incoming(path),
+          outgoing: path => options.refs.outgoing(path),
+          read: async path => {
+            if (closed || generation !== started) throw new ToolError('Sharing ended.');
+            const entry = docs.get(path);
+            if (!entry || entry.size > behavior('textSizeLimitBytes')) return null;
+            if (++reads > 512 || entry.size > remaining) throw narrow();
+            await checkLocation(path);
+            const result = await writePath.readText(path);
+            if (!result.ok || result.content.readOnly || !result.content.contentHash) return null;
+            remaining -= Buffer.byteLength(result.content.text);
+            if (remaining < 0) throw narrow();
+            return result.content.text;
+          },
+        });
+        if (closed || generation !== started) throw new ToolError('Sharing ended.');
+        if (bundle.overBudget || JSON.stringify({ result: bundle }).length > 1024 * 1024) throw narrow();
+        return bundle;
       }
       case 'read_document': {
         const { path, offset = 0, endOffset, revision } = parse(actions[name], input);

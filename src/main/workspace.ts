@@ -278,7 +278,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
     });
     const agents = hostOptions.agents ? createAgentSupport({
       ...hostOptions.agents, root, info, scanner, writePath, text,
-      refs, ops,
+      refs, ops, caseInsensitive, startBackground,
       check: (id, paths) => emit('agents:check', info.sessionId, id, paths),
       saved: (path, created) => emit('agents:saved', info.sessionId, path, created),
       changed: (status) => emit('agents:changed', info.sessionId, status),
@@ -414,7 +414,7 @@ export function createWorkspaceHost(access: Access, caseInsensitive: boolean, ho
       await shell.trashItem(path);
     });
   });
-  handle('fs:createFile', (path, text) => current().writePath.createFile(path, text));
+  handle('fs:createFile', (path, text, sessionId) => current(sessionId).writePath.createFile(path, text));
   handle('fs:createFolder', (path) => current().writePath.createFolder(path));
   handle('fs:copy', (from, to) => current().writePath.copy(from, to));
   handle('fs:move', (request) => {

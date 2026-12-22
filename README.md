@@ -71,6 +71,26 @@ A local HTML page loads assets from its own folder. A page at the workspace root
 
 **Settings → AI** configures an Ollama or OpenAI-compatible endpoint, a default model and reusable tasks. The right-click menus offer tasks with a default or per-task model. Selection replacements require selected text. Running a task sends its input to the configured endpoint.
 
+### Portable AI tasks
+
+In **Settings → AI → Reusable AI Tasks**, choose **Export Markdown** beside a saved task. Enter a workspace path such as `Research/Summarize.md` in an existing folder. Export creates a new file and leaves existing files alone. Share the file or edit it like any note.
+
+Use **Import Markdown** to open a file as a draft. Review the prompt, output action and optional model override, then choose **Save task** to add a separate copy to app settings. Later edits to the file require another import. Importing never runs a task. Connection settings and keys stay local. The prompt itself is visible in the file.
+
+```markdown
+---
+type: task
+name: Summarize evidence
+kind: insert-markdown
+---
+
+Summarize the evidence in {{title}}. List any unsupported claims.
+
+{{text}}
+```
+
+Supported kinds are `insert-markdown`, `replace-selection`, `svg-icon`, `svg-cycle` and `frontmatter`. For `frontmatter`, add a property such as `field: summary`. Any kind can specify `model`. Files are limited to 64 KB and prompts to 8,000 characters.
+
 ## Sync a workspace
 
 Sync is manual. Set it up in **Settings → Sync**. After the first copy, use the sync button beside the workspace name or the controls in Settings to transfer saved changes. Opening or editing a note never starts a sync. Resolve outstanding drafts first.
@@ -112,6 +132,14 @@ The guide works with the app closed. MCP sharing starts off and ends on folder s
 ### How discovery works
 
 The client initially sees only `notes_discover`, `notes_read` and `notes_write`. Call `notes_discover({})` for the catalog, `notes_discover({"topic":"wiki"})` for the workflow or `notes_discover({"action":"preview_wiki"})` for one schema, required permission and current availability. A client can go straight to a known action.
+
+Use `build_context_bundle` with read access to collect saved notes, Pages, canvases and Kanban boards. The result includes Markdown text, file roles, omissions and an estimated token count. Unsaved changes stay private. Exclusions omit files from reads and generated lists, but literal mentions in other documents remain. Use exact listed paths and card IDs from `outline`. Narrow oversized requests by selecting fewer files or turning off neighbours.
+
+```text
+notes_read({"action":"build_context_bundle","input":{"scope":{"kind":"files","paths":["Plan.md"]},"includeNeighbours":false}})
+notes_read({"action":"build_context_bundle","input":{"scope":{"kind":"folder","path":"Research"},"exclude":["Research/Archive.md"]}})
+notes_read({"action":"build_context_bundle","input":{"scope":{"kind":"board","path":"Roadmap.canvas","nodeIds":["milestone"]}}})
+```
 
 For example, after finding `Plan.md`, preview and save an index with the same input.
 

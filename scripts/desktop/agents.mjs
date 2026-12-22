@@ -25,6 +25,10 @@ try {
   await writeFile(join(workspace, 'CLAUDE.md'), 'Keep these rules.');
   await writeFile(join(workspace, '.secret.md'), 'Unicorns');
   await writeFile(join(workspace, 'code.js'), 'Unicorns');
+  await mkdir(join(workspace, 'Reading'));
+  await writeFile(join(workspace, 'Reading', 'Start.md'), '[Next](Next.md) [Code](../code.js)');
+  await writeFile(join(workspace, 'Reading', 'Next.md'), 'The next note');
+  await writeFile(join(workspace, 'Reading', 'Large.md'), 'x'.repeat(410000));
   await writeFile(join(other, 'Plan.md'), 'Private');
   // Drive the full Workspace interface, not a new Calm install (isolated.cjs does the same in development).
   if (bundle) await writeFile(join(profile, 'settings.json'), JSON.stringify({ interfacePreset: 'power' }));
@@ -121,6 +125,21 @@ try {
   await invoke('notes_read', { action: 'edit_note', input: {} }, true);
   assert.ok(!(await call('list_documents')).entries.some((e) => ['code.js', '.secret.md'].includes(e.path)));
   assert.deepEqual((await call('search_workspace', { query: 'unicorn' })).hits.map((h) => h.path), ['Plan.md']);
+  const bundleRead = (scope, options = {}, error = false) => call('build_context_bundle', { scope, ...options }, error);
+  const files = (...paths) => ({ kind: 'files', paths });
+  const start = files('Reading/Start.md');
+  const linkedBundle = await bundleRead(start);
+  assert.deepEqual(linkedBundle.files.map(f => f.path), ['Reading/Start.md', 'Reading/Next.md']);
+  assert.ok(linkedBundle.text.includes('The next note') && !linkedBundle.text.includes('Unicorns'));
+  assert.equal(linkedBundle.bytes, Buffer.byteLength(linkedBundle.text));
+  assert.equal((await bundleRead(start, { includeNeighbours: false })).files.length, 1);
+  assert.equal((await bundleRead(start, { exclude: ['Reading/Next.md'] })).relationships, 0);
+  const folder = await bundleRead({ kind: 'folder', path: 'Reading' }, { exclude: ['Reading/Large.md'] });
+  assert.equal(folder.files.length, 2);
+  for (const path of ['../Other/Plan.md', '.secret.md', 'code.js']) await bundleRead(files(path), {}, true);
+  await bundleRead(start, { unsaved: { 'Plan.md': 'injected' } }, true);
+  await bundleRead({ kind: 'folder', path: '..' }, {}, true);
+  assert.match(await bundleRead(files('Reading/Large.md'), {}, true), /too large/);
   const create = { path: 'Ideas/New.page', text: 'A new idea' };
   await call('create_page', create, true);
   for (const path of ['.secret.md', 'code.js', '../Other/Plan.md']) await call('read_document', { path }, true);
@@ -134,6 +153,10 @@ try {
   await call('create_page', create);
   await call('create_page', { ...create, text: 'overwrite' }, true);
   assert.equal(JSON.parse(await disk(create.path)).nodes[0].text, create.text);
+  const cardId = JSON.parse(await disk(create.path)).nodes[0].id;
+  const cards = await bundleRead({ kind: 'board', path: create.path, nodeIds: [cardId] });
+  assert.equal(cards.cards, 1);
+  assert.ok(cards.text.includes(create.text));
   assert.equal(JSON.parse((await call('read_document', { path: create.path })).text).nodes[0].text, create.text);
   assert.ok((await page.evaluate(() => window.notesApi.invoke('history:list', 'Ideas/New.page'))).length);
   await enable.click();
@@ -251,6 +274,10 @@ try {
   assert.equal((await call('get_workspace')).activeDocument, 'Plan.md');
   const saved = await read('Plan.md');
   assert.equal(saved.text, 'Unicorns');
+  const diskBundle = await bundleRead(files('Plan.md'), { includeNeighbours: false });
+  assert.equal(diskBundle.files[0].unsaved, false);
+  assert.ok(diskBundle.text.includes('Unicorns') && !diskBundle.text.includes(' draft'));
+  console.log('OK  MCP bundles saved documents, neighbours, folders and cards within read access');
   assert.match(await call('edit_note', { path: 'Plan.md', revision: saved.revision, text: 'Bad' }, true), /pending edits/);
   assert.equal(await disk('Plan.md'), 'Unicorns');
   await app.evaluate(({ dialog }, path) => {

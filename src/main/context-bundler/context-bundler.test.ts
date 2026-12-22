@@ -242,3 +242,19 @@ describe('context snapshots and selections', () => {
     expect(b.text).toContain('α'.repeat(100));
   });
 });
+
+it('filters disallowed neighbours, incoming links and board cards before reading or naming them', async () => {
+  const data = { 'board.canvas': BOARD, 'spec.md': 'Allowed', 'plan.md': 'Secret', 'outside.md': 'Hidden' };
+  const d = deps(data, [['outside.md', 'spec.md'], ['spec.md', 'plan.md']], {
+    allowPath: path => path === 'board.canvas' || path === 'spec.md',
+    read: async path => {
+      if (path !== 'board.canvas' && path !== 'spec.md') throw new Error('Read outside scope');
+      return path === 'board.canvas' ? BOARD : 'Allowed';
+    },
+  });
+  const board = await buildBundle({ scope: { kind: 'board', path: p('board.canvas'), nodeIds: ['a', 'b'] }, unsaved: {} }, d);
+  expect(board.files.map(f => f.path)).toEqual(['spec.md']);
+  expect(board.text).not.toMatch(/plan\.md|outside\.md|Secret|Hidden/);
+  expect(board.relationships).toBe(1);
+  expect(board.text).toContain('card "Open question" → `spec.md`');
+});
