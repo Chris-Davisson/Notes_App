@@ -21,12 +21,12 @@ describe('article frontmatter', () => {
   it('reads scalars, inline lists, block lists and wikilinks, skipping nested maps', () => {
     const fm = readFrontmatter(NOTE);
     expect(fm.properties).toEqual([
-      { key: 'layout', value: 'article' },
-      { key: 'title', value: 'Tidal Bore' },
-      { key: 'aliases', value: ['Bore wave', 'Mascaret'] },
-      { key: 'tags', value: ['oceanography', '#rivers'] },
-      { key: 'first-observed', value: '1880' },
-      { key: 'related', value: '[[Estuaries]]' },
+      { key: 'layout', value: 'article', line: 2 },
+      { key: 'title', value: 'Tidal Bore', line: 3 },
+      { key: 'aliases', value: ['Bore wave', 'Mascaret'], line: 4 },
+      { key: 'tags', value: ['oceanography', '#rivers'], line: 5 },
+      { key: 'first-observed', value: '1880', line: 8 },
+      { key: 'related', value: '[[Estuaries]]', line: 9 },
     ]);
     expect(NOTE.slice(fm.end)).toBe('\n# Tidal Bore\n');
   });
@@ -47,7 +47,7 @@ describe('article frontmatter', () => {
 
   it('has no properties without a closed leading fence', () => {
     expect(readFrontmatter('# Title\n---\na: 1\n---')).toEqual({ properties: [], end: 0 });
-    expect(readFrontmatter('﻿---\na: 1\n---').properties).toEqual([{ key: 'a', value: '1' }]);
+    expect(readFrontmatter('﻿---\na: 1\n---').properties).toEqual([{ key: 'a', value: '1', line: 2 }]);
   });
 
   it('labels keys and starts new articles as articles', () => {

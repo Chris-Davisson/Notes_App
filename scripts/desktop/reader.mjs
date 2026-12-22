@@ -12,7 +12,7 @@ summary: Following a mountain river from its source to the sea.
 ---
 # Where the water goes
 
-In September the river runs low enough to walk across. By then you can see the shape of the bed, a gentle staircase of gravel bars and narrow pools.[^one]
+In September the river runs low enough to walk across. By then you can see the shape of the bed, a gentle staircase of gravel bars and narrow pools.[^one] The water is clear.
 
 At the bend we stopped to study the [[Field guide]].[^two]
 
@@ -108,6 +108,7 @@ try {
   await by('markdown-view').waitFor();
   await openNote('River.md');
   await by('article-view').waitFor();
+  await by('article-view').locator('figcaption').filter({ hasText: 'The river winds through the upper valley at first light.' }).waitFor();
   await fileDefault.uncheck();
   await openNote('Field guide.md');
   await openNote('River.md');
@@ -183,6 +184,16 @@ try {
   assert.ok(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth));
   await resize(1500);
   const para = reader.locator('[data-prose="0"] p');
+  await para.evaluate(el => {
+    const range = document.createRange();
+    range.setStart(el.firstChild, el.firstChild.length - 6);
+    range.setEnd(el.lastChild, 10);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  });
+  assert.equal(await reader.locator('.reader-draft q').textContent(), 'pools. The water');
+  await reader.locator('.reader-draft').getByText('Cancel').click();
   const selection = await para.evaluate(el => {
     const range = document.createRange();
     range.setStart(el.firstChild, 3);
@@ -203,7 +214,8 @@ try {
   await page.waitForFunction(() => document.querySelector('.reader-scroll').scrollTop > 1000);
   const top = await scroll.evaluate(el => el.scrollTop);
   await reader.locator('h2').filter({ hasText: /^Mile 7$/ }).dblclick();
-  await reader.locator('.reader-page .inline-passage .cm-content').waitFor();
+  await by('reading-editor').locator('.cm-content').waitFor();
+  assert.equal(await reader.locator('[contenteditable=true]').count(), 0);
   await page.waitForFunction(() => window.getSelection()?.anchorNode?.parentElement?.closest('.cm-line')?.textContent.includes('Mile 7'));
   await reader.waitFor();
   await page.keyboard.press('Escape');
@@ -220,62 +232,75 @@ try {
   const url = await cover.getAttribute('src');
   const editor = by('reading-tools');
   const done = editor.getByRole('button', { name: 'Done', exact: true });
-  const atLine = async text => page.waitForFunction(t => window.getSelection()?.anchorNode?.parentElement?.closest('.cm-line')?.textContent.includes(t), text);
+  const atLine = async text => page.waitForFunction(t => {
+    const node = window.getSelection()?.anchorNode;
+    return (node instanceof Element ? node : node?.parentElement)?.closest('.cm-line')?.textContent.includes(t);
+  }, text);
   await article.getByText('At the crest.').dblclick();
   await atLine('At the crest.');
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   await page.keyboard.insertText(' Near the sun.');
-  const inline = by('inline-passage');
   const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+';
-  await article.locator('.article__body .inline-passage').getByText('At the crest. Near the sun.').waitFor();
-  assert.equal(await by('markdown-view').count(), 0);
+  await article.getByText('At the crest. Near the sun.').waitFor();
+  assert.equal(await article.locator('[contenteditable=true]').count(), 0);
   await page.keyboard.press(mod + 'z');
-  await inline.getByText('At the crest.', { exact: true }).waitFor();
+  await article.getByText('At the crest.', { exact: true }).waitFor();
   await page.keyboard.press(mod + 'Shift+z');
-  await inline.getByText('At the crest. Near the sun.', { exact: true }).waitFor();
-  if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'wiki-inline.png') });
+  await article.getByText('At the crest. Near the sun.', { exact: true }).waitFor();
   await done.click();
   await article.getByRole('button', { name: 'Edit', exact: true }).click();
   await editor.waitFor();
-  await article.getByText('Boulder', { exact: true }).click();
+  await article.getByText('Boulder', { exact: true }).dblclick();
   await atLine('Boulder');
-  await page.keyboard.press(mod + 'a');
-  await page.keyboard.insertText('Summit');
-  await article.getByText('Near the falls.', { exact: true }).click();
-  await atLine('Near the falls.');
   await done.click();
   await view('reader');
   const hero = reader.locator('.reader-cover img');
   await hero.waitFor();
   assert.equal(await hero.getAttribute('src'), url);
   assert.ok((await hero.boundingBox()).x > column.x + column.width);
+  const plus = reader.getByRole('button', { name: 'Add to margin' }).first();
+  const picker = reader.getByRole('dialog', { name: 'Add to margin' });
+  await reader.locator('.reader-add-zone').first().hover();
+  assert.equal(await plus.evaluate(el => getComputedStyle(el).opacity), '1');
+  await plus.click();
+  await picker.getByLabel('Side note').fill('Check the bridge.');
+  await picker.getByRole('button', { name: 'Add', exact: true }).click();
+  await foot.getByText('Check the bridge.').hover();
+  await reader.getByLabel('Remove side note').click();
+  await foot.waitFor({ state: 'detached' });
+  assert.ok(await scroll.evaluate(el => el === document.activeElement));
+  await page.keyboard.press(mod + 'z');
+  await foot.getByText('Check the bridge.').waitFor();
+  await page.keyboard.press(mod + 'Shift+z');
+  await foot.waitFor({ state: 'detached' });
+  await plus.click();
+  await picker.getByRole('button', { name: 'Image', exact: true }).click();
+  await picker.getByLabel('Workspace image').selectOption('Valley.svg');
+  await picker.getByLabel('Image caption').fill('View from the ridge');
+  await picker.getByRole('button', { name: 'Add', exact: true }).click();
+  await reader.getByText('View from the ridge', { exact: true }).hover();
+  await reader.getByLabel('Remove image', { exact: true }).click();
+  await reader.getByText('View from the ridge', { exact: true }).waitFor({ state: 'detached' });
+  await hero.waitFor();
   await reader.getByRole('button', { name: 'Edit', exact: true }).click();
   await atLine('Near the falls.');
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
   await page.keyboard.insertText(' New trail.');
-  await reader.locator('[data-prose] .inline-passage').getByText('Near the falls. New trail.').waitFor();
-  if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'reader-inline.png') });
+  await reader.getByText('Near the falls. New trail.').waitFor();
+  if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'reader-editor.png') });
   await editor.getByText('Footnote', { exact: true }).click();
   await editor.getByLabel('Footnote text').fill('Bring water.');
   await editor.getByText('Add', { exact: true }).click();
   await foot.getByText('Bring water.').waitFor();
   if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'edit.png') });
-  await editor.waitFor({ state: 'detached' });
-  await reader.getByText('A short hike', { exact: true }).dblclick();
-  await atLine('A short hike');
-  await page.keyboard.press(mod + 'a');
-  await page.keyboard.insertText('Route: East #1');
   await done.click();
-  await reader.locator('.reader-summary').filter({ hasText: 'Route: East #1' }).waitFor();
   await resize(400);
-  await reader.locator('h2').filter({ hasText: /^Summit$/ }).dblclick();
-  await atLine('Summit');
+  await reader.locator('h2').filter({ hasText: /^Boulder$/ }).dblclick();
+  await atLine('Boulder');
   assert.ok(await editor.evaluate(el => el.scrollWidth <= el.clientWidth));
-  await page.keyboard.press(mod + 'a');
-  await page.keyboard.insertText('Mountain pass');
   await page.keyboard.press('Escape');
-  await reader.locator('h2').filter({ hasText: 'Mountain pass' }).waitFor();
+  await by('reading-editor').waitFor({ state: 'detached' });
   await resize(1500);
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
   await view('article');
@@ -286,7 +311,7 @@ try {
   await view('markdown');
   await by('markdown-view').waitFor();
   const saved = await readFile(join(workspace, 'Hills.md'), 'utf8');
-  assert.ok(saved.includes('summary: "Route: East #1"') && saved.includes('## Mountain pass') && saved.includes('cover: Valley.svg'), saved);
+  assert.ok(saved.includes('summary: A short hike') && saved.includes('## Boulder') && saved.includes('cover: Valley.svg'), saved);
   assert.ok(saved.includes('Near the falls. New trail.[^1]') && saved.includes('[^1]: Bring water.') && saved.includes('At the crest. Near the sun.'), saved);
   await app.close();
   app = await launch();

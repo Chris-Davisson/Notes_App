@@ -80,3 +80,9 @@ it('keeps an image on its own line beside the correct text even with single line
   expect(book.blocks.map(b => [b.line, b.illustrated])).toEqual([[1, false], [2, true], [3, false]]);
   expect(book.blocks[2]?.refs).toEqual(['1']);
 });
+
+it('uses nearby prose when a repeated quote moves and declines ambiguous matches', () => {
+  const mark = { offset: 4, quote: 'one', before: 'red ', after: '.', note: '', id: 'm' };
+  expect(locate('new one. red one.', mark)).toBe(13);
+  expect(locate('new red one. red one.', mark)).toBe(-1);
+});

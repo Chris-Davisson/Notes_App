@@ -309,7 +309,7 @@
   list-style: none;
 }
 
-.article__backlinks button {
+.article__backlinks ul button {
   display: flex;
   gap: var(--ui-gap);
   align-items: center;
@@ -326,12 +326,12 @@
   cursor: pointer;
 }
 
-.article__backlinks button:hover {
+.article__backlinks ul button:hover {
   color: var(--color-text);
   background-color: var(--color-surface-hover);
 }
 
-.article__backlinks button > span:first-of-type {
+.article__backlinks ul button > span:first-of-type {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -446,3 +446,28 @@
 .article__references li { scroll-margin-block: var(--space-4); }
 .article__references li:focus { outline: var(--size-hairline) solid var(--color-accent); }
 .article__references p { margin: var(--space-2) 0; }
+.article__references li > p:last-of-type { display: inline; }
+.article__return {
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--color-accent);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+/* A wide table scrolls by itself instead of moving the page. */
+.article__wide { overflow-x: auto; }
+.article__infobox-image figure { margin: 0; }
+.article__infobox-image figcaption { text-align: center; }
+
+.article__figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+  margin-block: 1em;
+}
+.article__figures figure { margin: 0; min-width: 0; text-align: center; }
+.article__figures img { max-width: 100%; height: auto; }
+.article__caption { margin-top: var(--space-1); color: var(--color-text-muted); font-size: var(--font-size-sm); overflow-wrap: anywhere; }
+.article__figures figure:has(.is-missing) figcaption { display: none; }

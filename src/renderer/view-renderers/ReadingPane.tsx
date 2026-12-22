@@ -1,96 +1,130 @@
-import { lazy, Suspense, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import type { BufferStore } from '../../contracts/buffer-store';
+import type { WsPath } from '../../contracts/paths';
 import type { ViewRendererProps } from '../../contracts/view-renderers';
-import { passageAt, type Passage } from './passage';
-import { useBufferUndoRedo } from './undo-redo';
+import { behavior } from '../../shared/config';
+import { joinNoteHistory, ReadingHistory } from '../markdown-view/note-history';
+import { registerUndoRedo, undoKeys } from './undo-redo';
 
-const InlineEditor = lazy(() => import('../markdown-view/InlineEditor').then(m => ({ default: m.InlineEditor })));
-const selectable = '[data-end-line], [data-field]';
+const MarkdownView = lazy(() => import('../markdown-view/MarkdownView').then(m => ({ default: m.MarkdownView })));
 
 export interface ReadingProps {
   source: string;
   editing: boolean;
   onEdit(): void;
+  commit(text: string): void;
 }
 
-export interface ActivePassage extends Passage {
-  source: string;
-  target: HTMLElement;
-  point?: { x: number; y: number };
-  id: number;
+/** Margin changes and the Markdown editors on this file share one undo history.
+ * `viewKey` is absent while the lower editor answers this tab's Undo. */
+function useNoteHistory(path: WsPath, buffers: BufferStore, viewKey: string | undefined) {
+  const readOnly = useSyncExternalStore(cb => buffers.subscribe(path, cb), () => buffers.get(path)?.state === 'readOnly');
+  const peer = useRef<ReadingHistory | null>(null);
+  const [listeners] = useState(() => new Set<() => void>());
+  const [controller] = useState(() => ({
+    canUndo: () => peer.current?.canUndo() ?? false,
+    canRedo: () => peer.current?.canRedo() ?? false,
+    undo: () => peer.current?.undo() ?? false,
+    redo: () => peer.current?.redo() ?? false,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  }));
+  useEffect(() => {
+    const buffer = buffers.get(path);
+    if (readOnly || !buffer) return;
+    const notify = () => listeners.forEach(fn => fn());
+    const joined = joinNoteHistory(buffers, path, seed =>
+      new ReadingHistory(buffer.text, buffer.eol, seed, text => buffers.edit(path, text, 'user'), notify));
+    peer.current = joined.peer;
+    notify();
+    return () => {
+      peer.current = null;
+      joined.leave();
+      notify();
+    };
+  }, [buffers, path, readOnly, listeners]);
+  useEffect(() => registerUndoRedo(viewKey, controller), [viewKey, controller]);
+  return { commit: (text: string) => peer.current?.commit(text), ...controller };
 }
 
-/** The editor owns its block until Done. Keep the rest of the page stable even
- * while typing incomplete Markdown. Every keystroke goes to the file buffer. */
+/** The text the page shows. Typing below it, or in another pane, comes first.
+ * A page that takes longer than a frame to rebuild waits for a pause. */
+function usePageText(path: WsPath, buffers: BufferStore) {
+  const read = () => buffers.get(path)?.text ?? '';
+  const [text, setText] = useState(read);
+  const shown = useRef(text);
+  const cost = useRef(Infinity);
+  const show = useCallback(() => {
+    const next = read();
+    if (next === shown.current) return;
+    shown.current = next;
+    const start = performance.now();
+    flushSync(() => setText(next));
+    cost.current = performance.now() - start;
+  }, [buffers, path]);
+  useEffect(() => {
+    let timer = 0;
+    const changed = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(show, cost.current > behavior('readingPageFrameMs') ? behavior('readingPagePauseMs') : 0);
+    };
+    changed();
+    const stop = buffers.subscribe(path, changed);
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
+  }, [buffers, path, show]);
+  return [text, show] as const;
+}
+
+/** Reading surfaces stay formatted. The optional lower pane edits the complete note. */
 export function ReadingPane({ path, services, viewKey, children }: ViewRendererProps & { children(props: ReadingProps): ReactNode }) {
   const { buffers } = services;
-  const live = useSyncExternalStore(cb => buffers.subscribe(path, cb), () => buffers.get(path)?.text ?? '');
+  const [source, show] = usePageText(path, buffers);
   const root = useRef<HTMLDivElement>(null);
-  const serial = useRef(0);
-  const [active, setActive] = useState<ActivePassage | null>(null);
-  const history = useBufferUndoRedo(path, buffers, viewKey);
+  const [request, setRequest] = useState<{ line: number } | null>(null);
+  const history = useNoteHistory(path, buffers, request ? undefined : viewKey);
   const done = () => {
-    setActive(null);
+    setRequest(null);
     root.current?.querySelector<HTMLElement>('.reader-scroll, .article')?.focus({ preventScroll: true });
   };
-
-  const begin = (target: HTMLElement, point?: { x: number; y: number }) => {
-    const file = buffers.get(path);
-    if (!file || file.state === 'readOnly') return;
-    if (active) {
-      // A previous passage may have gained or lost lines. Reacquire this
-      // element by its new source location after the page has been rebuilt.
-      const { sourceLine, field } = target.dataset;
-      const line = Number(sourceLine);
-      const previous = active.before.split('\n').length;
-      const delta = file.text.split('\n').length - active.source.split('\n').length;
-      flushSync(() => setActive(null));
-      const updated = field
-        ? root.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(field)}"]`)
-        : root.current?.querySelector<HTMLElement>(`[data-end-line][data-source-line="${line > previous ? line + delta : line}"]`);
-      if (!updated) return;
-      target = updated;
-    }
-    const range = passageAt(file.text, target.dataset, target.textContent ?? '');
-    if (!range) return;
-    history.separateUndoGroup();
-    setActive({ ...range, target, source: file.text, id: ++serial.current, ...(point ? { point } : {}) });
+  const open = (target?: HTMLElement) => {
+    if (buffers.get(path)?.state === 'readOnly') return;
+    const line = Number(target?.dataset.sourceLine ?? target?.dataset.fieldLine ?? 1);
+    setRequest({ line });
+    if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest' }));
   };
   const onEdit = () => {
     const pane = root.current!;
     const top = pane.querySelector('.reader-scroll, .article')!.getBoundingClientRect().top;
-    const blocks = [...pane.querySelectorAll<HTMLElement>('[data-prose] [data-end-line], .article__body [data-end-line], [data-field="empty"]')];
-    const first = blocks.find(el => el.getBoundingClientRect().bottom > top) ?? blocks[0] ?? pane.querySelector<HTMLElement>('[data-field="title"]');
-    if (first) begin(first);
+    const blocks = [...pane.querySelectorAll<HTMLElement>('[data-prose] [data-source-line], .article__body [data-source-line]')];
+    open(blocks.find(el => el.getBoundingClientRect().bottom > top) ?? blocks[0]);
   };
-  const pick = (e: MouseEvent) => {
-    const el = e.target as Element;
-    if (el.closest('button, a, [role=link], input, textarea, .inline-passage, .reading-tools, img, .reader-preview')) return;
-    const block = el.closest<HTMLElement>(selectable);
-    if (!block || !root.current?.contains(block)) return;
-    const bounds = block.getBoundingClientRect();
-    begin(block, { x: e.clientX - bounds.left, y: e.clientY - bounds.top });
+  /** Bring a waiting page up to date before a click or key acts on it. */
+  const catchUp = (e: { target: EventTarget }) => {
+    if (!(e.target as Element).closest('.reading-editor')) show();
   };
   return (
-    <div className="reading-pane" ref={root}
-      onDoubleClick={active ? undefined : pick}
-      onClick={active ? pick : undefined}
-      onKeyDownCapture={e => {
-        if ((e.target as Element).closest('input, textarea') || e.nativeEvent.isComposing) return;
-        if (active && e.key === 'Escape' && !root.current?.querySelector('.cm-tooltip-autocomplete, dialog[open]')) {
-          e.preventDefault();
-          e.stopPropagation();
-          done();
-        } else if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'z' || (e.ctrlKey && e.key.toLowerCase() === 'y'))) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.shiftKey || e.key.toLowerCase() === 'y') history.redo(); else history.undo();
-        }
+    <div className="reading-pane" ref={root} onPointerDownCapture={catchUp} onKeyDownCapture={catchUp}
+      onKeyDown={request ? undefined : e => undoKeys(e, history.undo, history.redo)}
+      onDoubleClick={e => {
+        const el = e.target as Element;
+        if (el.closest('button, a, [role=link], input, textarea, .reading-editor, .reader img, .reader-preview')) return;
+        const block = el.closest<HTMLElement>('[data-source-line], [data-field]');
+        if (block && root.current?.contains(block)) open(block);
       }}>
-      {active && <Suspense fallback={null}>
-        <InlineEditor key={active.id} passage={active} path={path} services={services} commit={history.commitEdit} done={done} />
-      </Suspense>}
-      {children({ source: active?.source ?? live, editing: Boolean(active), onEdit })}
+      {children({ source, editing: Boolean(request), commit: text => { history.commit(text); show(); }, onEdit })}
+      {request && (
+        <section className="reading-editor" aria-label="Edit note" data-testid="reading-editor">
+          <Suspense fallback={null}>
+            <MarkdownView path={path} services={services} viewKey={viewKey} autoFocus reading={request} onDone={done} />
+          </Suspense>
+        </section>
+      )}
     </div>
   );
 }

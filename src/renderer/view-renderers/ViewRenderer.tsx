@@ -2,7 +2,6 @@ import { lazy, Suspense, useCallback } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewMode, ViewRendererProps } from '../../contracts/view-renderers';
 import { LiveWebView } from '../web-view/LiveWebView';
-import { ReadingPane } from './ReadingPane';
 import { MediaView } from './MediaView';
 import './view-renderers.css';
 
@@ -18,6 +17,7 @@ const loaders = {
   kanban: () => import('./KanbanView'),
   reader: () => import('../reader-view/ReaderView'),
   article: () => import('../article-view/ArticleView'),
+  reading: () => import('./ReadingPane'),
   monaco: () => import('../code-view/monaco'),
 };
 /** Board code cards colour through Monaco, loaded with the first one (Phase 5 decision 32). */
@@ -28,6 +28,7 @@ const RichNoteView = lazy(() => loaders.rich().then((m) => ({ default: m.RichNot
 const WhiteboardView = lazy(() => loaders.board().then((m) => ({ default: m.WhiteboardView })));
 const NotebookPageView = lazy(() => loaders.page().then((m) => ({ default: m.NotebookPageView })));
 const KanbanView = lazy(() => loaders.kanban().then((m) => ({ default: m.KanbanView })));
+const ReadingPane = lazy(() => loaders.reading().then((m) => ({ default: m.ReadingPane })));
 const ReaderView = lazy(() => loaders.reader().then((m) => ({ default: m.ReaderView })));
 const ArticleView = lazy(() => loaders.article().then((m) => ({ default: m.ArticleView })));
 const ArticleCard = lazy(() => import('../article-view/ArticleCard').then((m) => ({ default: m.ArticleCard })));
@@ -38,8 +39,8 @@ export function preloadView(view: ViewMode): Promise<unknown> {
   if (view === 'markdown') return loaders.markdown();
   if (view === 'page') return loaders.page();
   if (view === 'kanban') return loaders.kanban();
-  if (view === 'reader') return loaders.reader();
-  if (view === 'article') return loaders.article();
+  if (view === 'reader') return Promise.all([loaders.reader(), loaders.reading()]);
+  if (view === 'article') return Promise.all([loaders.article(), loaders.reading()]);
   return view === 'board' ? loaders.board() : view === 'code' ? loaders.code() : Promise.resolve();
 }
 

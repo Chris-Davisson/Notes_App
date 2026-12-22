@@ -32,7 +32,6 @@ const rendered = new Map<string, ReactNode>();
 const CACHE_ENTRIES = 2000;
 
 interface TreeContext extends CardMarkdownContext {
-  sourceLine?: number;
   footnote?(id: string): ReactNode;
 }
 
@@ -73,7 +72,7 @@ export function withMarkdownTree<T>(root: Root, context: TreeContext | undefined
   definitions = new Map();
   try {
     const visit = (node: Nodes) => {
-      if (node.type === 'definition') definitions.set(node.identifier, node.url);
+      if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
       if ('children' in node) node.children.forEach(visit);
     };
     visit(root);
@@ -133,7 +132,7 @@ function wikiStatus(target: string): string | null {
 function linkAttrs(attr: 'data-href' | 'data-wiki', target: string | undefined, label: string | undefined) {
   if (!target || !(ctx?.preserveLineBreaks || ctx?.links)) return {};
   const title = label === undefined ? undefined : ctx.links ? `Open ${label}` : `Ctrl/Cmd+Click to open ${label}`;
-  return { [attr]: target, title, ...(ctx?.footnote ? { tabIndex: 0, role: 'link' } : {}) };
+  return { [attr]: target, title, ...(ctx?.footnote && ctx.links ? { tabIndex: 0, role: 'link' } : {}) };
 }
 
 function children(nodes: readonly RootContent[] | readonly Nodes[]): ReactNode {
@@ -146,13 +145,12 @@ function taskLabel(node: Nodes): string {
   return node.type === 'image' ? node.alt ?? '' : '';
 }
 
+/** Reading views open the editor at the line a block came from. */
+const sourceLine = (node: Nodes, below = 0) =>
+  ctx?.footnote && ctx.links && node.position ? { 'data-source-line': node.position.start.line + below } : {};
+
 function render(node: Nodes): ReactNode {
-  const line = ctx?.sourceLine ? ctx.sourceLine + (node.position?.start.line ?? 1) - 1
-    : ctx?.footnote ? node.position?.start.line : undefined;
-  const passage = line && node.position ? {
-    'data-source-line': line, 'data-end-line': line + node.position.end.line - node.position.start.line,
-    'data-column': node.position.start.column, 'data-end-column': node.position.end.column,
-  } : {};
+  const passage = sourceLine(node);
   switch (node.type) {
     case 'root':
       return children(node.children);
@@ -268,7 +266,7 @@ function render(node: Nodes): ReactNode {
         </table>
       );
     case 'html':
-      return <code className="rich-raw-inline">{node.value}</code>;
+      return <code {...passage} className="rich-raw-inline">{node.value}</code>;
     default:
       // Frontmatter, definitions, footnotes: nothing to show on a card.
       return null;
@@ -289,9 +287,9 @@ function callout(node: Blockquote): ReactNode | null {
   const title: PhrasingContent[] = nl < 0 ? [{ type: 'text', value: titleText }, ...rest] : [{ type: 'text', value: titleText }];
   const type = m[1]!;
   return (
-    <div className={`rich-callout rich-callout--${type.toLowerCase()}`} data-callout={type}>
+    <div {...sourceLine(node)} className={`rich-callout rich-callout--${type.toLowerCase()}`} data-callout={type}>
       <div className="rich-callout__title">{titleText || nl >= 0 || rest.length ? children(title) : type}</div>
-      {nl >= 0 && <p>{children(rest)}</p>}
+      {nl >= 0 && <p {...sourceLine(first, 1)}>{children(rest)}</p>}
       {children(node.children.slice(1))}
     </div>
   );

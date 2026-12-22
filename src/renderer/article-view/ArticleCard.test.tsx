@@ -23,3 +23,13 @@ it('shows a note card as an article: header, info box, lead and plain-text Conte
   expect(html).not.toContain('article__edit');
   expect(html).toContain('<li><span>Formation</span></li>'.replace('<li>', '<li style="--level:0">'));
 });
+
+it('shows figure captions and references on cards without interactive reading controls', () => {
+  const html = renderToStaticMarkup(
+    <ArticleCard path={'Note.md' as WsPath} workspaceId="w" files={files}
+      text={'[Lake](Map.md)[^a]\n\n![Bird](lake.png "Dawn")\n\n[^a]: Survey'} />,
+  );
+  expect(html).toContain('Dawn</figcaption>');
+  expect(html).toContain('Survey');
+  expect(html).not.toMatch(/<button|role="link"|tabindex=|data-source-line=/i);
+});

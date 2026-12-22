@@ -60,7 +60,7 @@ const keep = (e: ReactMouseEvent) => e.preventDefault();
 
 const MOD = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 
-export function FormatToolbar({ adapter, inlineOnly = false }: { adapter: FormatAdapter; inlineOnly?: boolean }) {
+export function FormatToolbar({ adapter }: { adapter: FormatAdapter }) {
   const { ref: barRef, compact } = useCompactBar();
   const moreId = useId();
   const state = useSyncExternalStore(adapter.subscribe, adapter.state);
@@ -94,7 +94,7 @@ export function FormatToolbar({ adapter, inlineOnly = false }: { adapter: Format
     adapter.focus();
   };
 
-  const styleMenu = !inlineOnly && (
+  const styleMenu = (
     <select
       className="format-bar__style"
       data-testid="format-style"
@@ -145,35 +145,31 @@ export function FormatToolbar({ adapter, inlineOnly = false }: { adapter: Format
   return (
     <div ref={barRef} className="format-bar" role="toolbar" aria-label="Formatting" data-testid="format-bar" onMouseDown={(e) => e.target === e.currentTarget && keep(e)}>
       {!compact && styleMenu}
-      {!inlineOnly && sep('s1')}
+      {sep('s1')}
       {button('bold', `Bold (${MOD}B)`, state.marks.bold, () => adapter.toggleMark('bold'))}
       {button('italic', `Italic (${MOD}I)`, state.marks.italic, () => adapter.toggleMark('italic'))}
       {!compact && secondary}
-      {(!inlineOnly || compact) && <>
-        <button type="button" className="format-bar__button format-more" popoverTarget={moreId} title="More formatting" aria-label="More formatting" onMouseDown={keep}>
-          <Icon name="more" />
-        </button>
-        <div ref={extra} className="format-extra" id={moreId} popover="auto" onClick={(e) => {
-          const action = (e.target as Element).closest('button');
-          if (action && action.dataset.testid !== 'format-link' && e.currentTarget.matches(':popover-open')) {
-            e.currentTarget.hidePopover();
-            adapter.focus();
-          }
-        }}>
-          {compact && styleMenu}
-          {compact && secondary}
-          {!inlineOnly && <>
-            {sep('s2')}
-            {button('bullet', 'Bulleted list', state.list === 'bullet', () => adapter.toggleList('bullet'))}
-            {button('ordered', 'Numbered list', state.list === 'ordered', () => adapter.toggleList('ordered'))}
-            {button('check', 'Checklist', state.list === 'check', () => adapter.toggleList('check'))}
-            {sep('s3')}
-            {button('quote', 'Quote', state.quote, () => adapter.toggleQuote())}
-            {button('rule', 'Horizontal line', false, () => adapter.insertRule())}
-            {button('table', 'Insert table', false, () => adapter.insertTable())}
-          </>}
-        </div>
-      </>}
+      <button type="button" className="format-bar__button format-more" popoverTarget={moreId} title="More formatting" aria-label="More formatting" onMouseDown={keep}>
+        <Icon name="more" />
+      </button>
+      <div ref={extra} className="format-extra" id={moreId} popover="auto" onClick={(e) => {
+        const action = (e.target as Element).closest('button');
+        if (action && action.dataset.testid !== 'format-link' && e.currentTarget.matches(':popover-open')) {
+          e.currentTarget.hidePopover();
+          adapter.focus();
+        }
+      }}>
+        {compact && styleMenu}
+        {compact && secondary}
+        {sep('s2')}
+        {button('bullet', 'Bulleted list', state.list === 'bullet', () => adapter.toggleList('bullet'))}
+        {button('ordered', 'Numbered list', state.list === 'ordered', () => adapter.toggleList('ordered'))}
+        {button('check', 'Checklist', state.list === 'check', () => adapter.toggleList('check'))}
+        {sep('s3')}
+        {button('quote', 'Quote', state.quote, () => adapter.toggleQuote())}
+        {button('rule', 'Horizontal line', false, () => adapter.insertRule())}
+        {button('table', 'Insert table', false, () => adapter.insertTable())}
+      </div>
     </div>
   );
 }

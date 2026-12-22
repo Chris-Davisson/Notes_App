@@ -82,10 +82,12 @@ The [configuration loader](../src/shared/config/) validates [behavior settings](
 | `minPaneSizePx` | 160 px | Smallest a pane can be dragged to in a split |
 | `sidebarWidthRange` | 180–640 px | Narrowest and widest the sidebar can be dragged; the main area keeps `minPaneSizePx` |
 | `readingPlacePollMs` | 1500 ms | Interval between page checks for the PDF reading position |
+| `readingPageFrameMs` | 16 ms | A Reader or Wiki page that takes longer than this to rebuild waits for a pause in typing |
+| `readingPagePauseMs` | 150 ms | Length of that pause |
 | `svgFrameMs` | 500 ms | Default interval between numbered SVG frames in articles and Preview |
 | `treeDoubleClickMs` | 600 ms | A tree double-click within this of its first click puts back the tab that click replaced; also type-ahead timeout in the tree |
 | `fontScaleRange` | 0.75–1.5 | Range of the Settings font-size scale |
-| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+T new tab, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+\` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Shift+E focus tree | Default hotkey per command id |
+| `keymap` | Mod+P open file, Mod+Shift+P commands, Mod+S save file, Mod+Alt+S save all, Mod+\ / Mod+Shift+\ split right / down, Mod+T new tab, Mod+W close tab, Ctrl+Tab / Ctrl+Shift+Tab next / previous tab, Mod+1–4 focus pane, Mod+E toggle view, Mod+Alt+Z Zen, Mod+Alt+T theme, Mod+, settings, Ctrl+\` new terminal, Mod+Shift+F search, Mod+Alt+N capture, Mod+Alt+K make task, Mod+Alt+M add to the Reader margin, Mod+Shift+E focus tree | Default hotkey per command id |
 | `terminalShell` | empty | Shell override. The default is PowerShell on Windows and the login shell elsewhere |
 | `terminalMaxSessions` | 8 | Most terminal shells running at once |
 | `terminalScrollback` | 5000 lines | Lines a terminal keeps above the screen |

@@ -12,6 +12,7 @@ import { FileIcon } from '../styles/Icon';
 import type { ReadingProps } from '../view-renderers/ReadingPane';
 import { renderMarkdown } from '../whiteboard-view/markdown';
 import { buildArticle } from './build';
+import { jumpTo, noteTrail } from './navigate';
 import { articleBody, ArticleHeader, Contents, Infobox } from './parts';
 import '../rich-editor/rich-doc.css';
 import './article-view.css';
@@ -146,6 +147,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [trail] = useState(noteTrail);
 
   // Wikilinks and images resolve against the file list; re-render when it changes.
   useEffect(() => files.subscribe(() => setFilesVersion((v) => v + 1)), [files]);
@@ -220,7 +222,7 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
     // Once per mount: the pane waits for the first paint only.
   }, []);
 
-  const headings = useCallback(() => [...(bodyRef.current?.querySelectorAll<HTMLElement>('h1, h2, h3') ?? [])].filter((h) => !h.closest('.article__infobox')), []);
+  const headings = useCallback(() => [...(bodyRef.current?.querySelectorAll<HTMLElement>(':scope > :is(h1, h2, h3)') ?? [])], []);
 
   const onScroll = () => {
     if (menu) setMenu(null);
@@ -229,22 +231,31 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
     scrollByTab.set(viewKey, root.scrollTop);
     const top = root.getBoundingClientRect().top + root.clientHeight * 0.2;
     let at = 0;
-    headings().forEach((h, i) => {
+    const all = headings();
+    all.forEach((h, i) => {
       if (h.getBoundingClientRect().top <= top) at = i;
     });
+    // A short last section never reaches the line above.
+    if (root.scrollTop > 0 && root.scrollHeight - root.clientHeight - root.scrollTop < 1) at = Math.max(0, all.length - 1);
     setCurrent(at);
   };
 
   const jump = (index: number) => {
-    headings()[index]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    const heading = headings()[index];
+    if (heading) jumpTo(heading, true);
   };
 
   const onClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
-    if (target.closest('.inline-passage')) return;
-    const number = target.closest<HTMLElement>('[data-footnote]')?.dataset.footnote;
-    if (number) {
-      rootRef.current?.querySelector<HTMLElement>(`[data-note="${number}"]`)?.focus();
+    const cited = target.closest<HTMLElement>('[data-footnote]');
+    if (cited) {
+      const note = rootRef.current?.querySelector<HTMLElement>(`[data-note="${cited.dataset.footnote}"]`);
+      if (note) trail.open(note, cited);
+      return;
+    }
+    if (target.closest('.article__return')) {
+      const number = target.closest<HTMLElement>('[data-note]')?.dataset.note;
+      (trail.back() ?? rootRef.current?.querySelector<HTMLElement>(`[data-footnote="${number}"]`))?.focus();
       return;
     }
     const wiki = target.closest<HTMLElement>('.rich-wikilink[data-wiki]');
@@ -262,7 +273,6 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
   };
 
   const onContextMenu = (e: MouseEvent) => {
-    if ((e.target as Element).closest('.inline-passage')) return;
     const selection = window.getSelection()?.toString().trim() ?? '';
     // Nothing to offer here (no model, or only selection tasks and no selection): keep the native menu (Copy).
     if (!services.runLlmTask || !tasksWithModel(llmConfig).some((task) => offered(task, selection))) return;
@@ -315,21 +325,22 @@ export function ArticleView({ path, services, viewKey, autoFocus, onReady, onEdi
       ref={rootRef}
       className="article"
       data-testid="article-view"
-      tabIndex={-1}
+      tabIndex={0}
       onScroll={onScroll}
       onClick={onClick}
       onKeyDown={e => {
         if (e.key === 'Enter' && (e.target as Element).matches('[role=link]')) (e.target as HTMLElement).click();
+        if (e.key === 'Escape') trail.back()?.focus();
       }}
       onContextMenu={onContextMenu}
     >
       <div className="article__layout">
         {contents && <aside className="article__rail">{contents}</aside>}
         <article className="article__page">
-          <ArticleHeader article={article} {...(writable && !editing ? { onEdit } : {})} />
+          <ArticleHeader editable={writable} article={article} {...(writable && !editing ? { onEdit } : {})} />
 
           <div ref={bodyRef} className="article__body rich-doc">
-            <Infobox article={article} ctx={ctx} md={md} animate />
+            <Infobox editable={writable} article={article} ctx={ctx} md={md} animate />
             {body.lead.length ? body.lead : !body.rest.length && <p className="article__empty" data-field="empty">This article is empty. Choose Edit to start writing.</p>}
             {contents && <div className="article__inline-contents">{contents}</div>}
             {body.rest}

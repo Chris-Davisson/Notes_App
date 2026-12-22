@@ -1,3 +1,4 @@
+import { footnoteInsertion } from '../../shared/article/footnotes';
 import { syntaxTree } from '@codemirror/language';
 import { EditorSelection, type EditorState, type StateCommand, type TransactionSpec } from '@codemirror/state';
 
@@ -18,13 +19,8 @@ const run = (fn: (state: EditorState) => TransactionSpec | null): StateCommand =
 /** Keep a selection intact and add the reference and definition in one undo step. */
 export function insertFootnote(note: string): StateCommand {
   return run(({ doc, selection, lineBreak }) => {
-    const used = new Set(doc.toString().match(/\[\^\d+\]/g));
-    let number = 1;
-    while (used.has(`[^${number}]`)) number++;
-    const marker = `[^${number}]`;
     const from = selection.main.to;
-    const gap = doc.line(doc.lines).length || from === doc.length ? lineBreak.repeat(2) : lineBreak;
-    const definition = gap + marker + ': ' + note + lineBreak;
+    const { marker, definition } = footnoteInsertion(doc.toString(), from, note, lineBreak);
     return {
       changes: [{ from, insert: marker }, { from: doc.length, insert: definition }],
       selection: EditorSelection.cursor(from + marker.length),

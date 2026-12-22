@@ -12,6 +12,8 @@ export interface ArticleProperty {
   key: string;
   /** A scalar, or the items of a list. Quotes are removed. */
   value: string | string[];
+  /** Its 1-based line in the file. */
+  line: number;
 }
 
 export interface Frontmatter {
@@ -43,7 +45,7 @@ export function readFrontmatter(text: string): Frontmatter {
 
   const properties: ArticleProperty[] = [];
   let open: ArticleProperty | null = null;
-  for (const line of lines) {
+  for (const [i, line] of lines.entries()) {
     if (/^\s*(#|$)/.test(line)) continue;
     const item = /^\s*-\s+(.*)$/.exec(line);
     if (item && open) {
@@ -60,16 +62,39 @@ export function readFrontmatter(text: string): Frontmatter {
     const value = raw.startsWith('[') && raw.endsWith(']') && !raw.startsWith('[[')
       ? splitInline(raw.slice(1, -1)).filter(Boolean)
       : unquote(raw);
-    const prop = { key: pair[1]!, value };
+    const prop = { key: pair[1]!, value, line: i + 2 };
     properties.push(prop);
     if (!raw) open = prop;
   }
   return { properties: properties.filter((p) => p.value.length > 0), end };
 }
 
-export function property(fm: Frontmatter, ...keys: string[]): string | string[] | undefined {
+/** Presentation-only support for simple top-level TOML properties. Keep
+ * YAML-only editing and workspace view routing on readFrontmatter. */
+export function readNoteProperties(text: string): Frontmatter {
+  if (!/^\uFEFF?\+\+\+/.test(text)) return readFrontmatter(text);
+  const fence = /^\uFEFF?\+\+\+[ \t]*\r?\n([\s\S]*?)^\+\+\+[ \t]*(?:\r?\n|$)/m.exec(text);
+  if (!fence || fence.index !== 0) return readFrontmatter(text);
+  const properties: ArticleProperty[] = [];
+  for (const [i, line] of fence[1]!.split(/\r?\n/).entries()) {
+    if (/^\s*\[/.test(line)) break;
+    const pair = /^\s*([\w-]+)\s*=\s*(.*)$/.exec(line);
+    if (!pair) continue;
+    const raw = withoutComment(pair[2]!);
+    if (!raw || raw.startsWith('{') || (raw.startsWith('[') && !raw.endsWith(']'))) continue;
+    const value = raw.startsWith('[') ? splitInline(raw.slice(1, -1)).filter(Boolean) : unquote(raw);
+    if (value.length) properties.push({ key: pair[1]!, value, line: i + 2 });
+  }
+  return { properties, end: fence[0].length };
+}
+
+const find = (fm: Frontmatter, keys: string[]) => {
   const wanted = keys.map((k) => k.toLowerCase());
-  return fm.properties.find((p) => wanted.includes(p.key.toLowerCase()))?.value;
+  return fm.properties.find((p) => wanted.includes(p.key.toLowerCase()));
+};
+
+export function property(fm: Frontmatter, ...keys: string[]): string | string[] | undefined {
+  return find(fm, keys)?.value;
 }
 
 const asList = (v: string | string[] | undefined): string[] => (v === undefined ? [] : Array.isArray(v) ? v : v.split(/\s*,\s*/).filter(Boolean));
@@ -89,6 +114,8 @@ export interface ArticleHead {
   aliases: string[];
   tags: string[];
   image?: string;
+  /** Source lines of the properties shown outside the info box. */
+  lines: { title?: number; summary?: number; image?: number };
   /** Everything else, in file order, for the info box. */
   facts: ArticleProperty[];
 }
@@ -100,6 +127,11 @@ export function articleHead(fm: Frontmatter): ArticleHead {
     aliases: asList(property(fm, 'aliases', 'alias')),
     tags: asList(property(fm, 'tags', 'tag')).map((t) => t.replace(/^#/, '')),
     image: asText(property(fm, 'image', 'cover')),
+    lines: {
+      title: find(fm, ['title'])?.line,
+      summary: find(fm, ['summary', 'description'])?.line,
+      image: find(fm, ['image', 'cover'])?.line,
+    },
     facts: fm.properties.filter((p) => !HEADER_KEYS.has(p.key.toLowerCase())),
   };
 }

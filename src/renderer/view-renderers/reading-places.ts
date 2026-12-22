@@ -33,6 +33,8 @@ export interface Annotation {
   id: string;
   offset: number;
   quote: string;
+  before?: string;
+  after?: string;
   note: string;
 }
 
@@ -191,6 +193,7 @@ export function readPlaces(value: unknown): Record<string, ReadingPlace> {
       .map((b) => ({ ...readSpot(b), id: b.id as string, label: b.label as string, created: num(b.created, 0, Number.MAX_SAFE_INTEGER) ?? 0 }));
     const annotations = (Array.isArray(r.annotations) ? r.annotations : []).filter((a): a is Annotation =>
       a && typeof a.id === 'string' && typeof a.note === 'string' && typeof a.quote === 'string' &&
+      (a.before === undefined || typeof a.before === 'string') && (a.after === undefined || typeof a.after === 'string') &&
       a.quote.length > 0 && Number.isSafeInteger(a.offset) && a.offset >= 0);
     const defaultView = typeof r.defaultView === 'string' && fileKindOf(path) === 'note'
       ? viewRuleFor(path).allowed.find(view => view === r.defaultView) : undefined;

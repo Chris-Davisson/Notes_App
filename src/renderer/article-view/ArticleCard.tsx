@@ -4,7 +4,7 @@ import type { WhiteboardFiles } from '../../contracts/views';
 import type { RichContext } from '../rich-editor/context';
 import { renderMarkdown } from '../whiteboard-view/markdown';
 import { buildArticle } from './build';
-import { ArticleHeader, Contents, Infobox } from './parts';
+import { articleBody, ArticleHeader, Contents, Infobox } from './parts';
 import '../rich-editor/rich-doc.css';
 import './article-view.css';
 
@@ -28,6 +28,7 @@ export function ArticleCard({ path, text, workspaceId, files }: ArticleCardProps
     [path, workspaceId, files],
   );
   const md = (source: string) => renderMarkdown(source, { boardPath: path, workspaceId, files });
+  const body = useMemo(() => articleBody(article, { boardPath: path, workspaceId, files }, true), [article, path, workspaceId, files]);
   const contents = article.sections.length > 1 && <Contents sections={article.sections} />;
   return (
     <div className="article article--card" data-testid="card-article">
@@ -35,9 +36,10 @@ export function ArticleCard({ path, text, workspaceId, files }: ArticleCardProps
         <ArticleHeader article={article} />
         <div className="article__body rich-doc">
           <Infobox article={article} ctx={ctx} md={md} />
-          {article.lead.trim() ? md(article.lead) : !article.rest.trim() && <p className="article__empty">This article is empty.</p>}
+          {body.lead.length ? body.lead : !body.rest.length && <p className="article__empty">This article is empty.</p>}
           {contents && <div className="article__inline-contents">{contents}</div>}
-          {md(article.rest)}
+          {body.rest}
+          {body.references.length > 0 && <ol className="article__references">{body.references}</ol>}
         </div>
       </article>
     </div>

@@ -67,6 +67,8 @@ export const behaviorSchema = z
     treeDoubleClickMs: ms,
     svgFrameMs: count.min(100).max(60000),
     readingPlacePollMs: ms,
+    readingPageFrameMs: ms,
+    readingPagePauseMs: ms,
     /** Narrowest and widest the sidebar can be dragged; main's area keeps `minPaneSizePx` too. */
     sidebarWidthRange: z.tuple([z.number().positive(), z.number().positive()]),
     fontScaleRange: z.tuple([z.number().positive(), z.number().positive()]),

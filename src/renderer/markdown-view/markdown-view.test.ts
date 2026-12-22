@@ -385,3 +385,8 @@ it('adds a footnote at the selection end, retaining the text, unique IDs and lin
   const end = EditorState.create({ doc: 'End', selection: { anchor: 3 }, extensions: [EditorState.lineSeparator.of('\r\n')] });
   expect(exec(end, insertFootnote('Here')).sliceDoc()).toBe('End[^1]\r\n\r\n[^1]: Here\r\n');
 });
+
+it('indents continuation lines and preserves the existing blank separator', () => {
+  const state = EditorState.create({ doc: 'A\r\n\r\n', selection: { anchor: 1 }, extensions: [EditorState.lineSeparator.of('\r\n')] });
+  expect(exec(state, insertFootnote('first\nsecond')).sliceDoc()).toBe('A[^1]\r\n\r\n[^1]: first\r\n    second\r\n');
+});

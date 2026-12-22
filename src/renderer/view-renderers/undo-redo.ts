@@ -106,6 +106,17 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
 }
 
+/** Undo and redo shortcuts for a view without its own text editor. Fields keep theirs. */
+export function undoKeys(e: ReactKeyboardEvent, undo: () => boolean, redo: () => boolean): void {
+  if (isEditableElement(e.target) || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+  const key = e.key.toLowerCase();
+  const run = key === 'z' ? (e.shiftKey ? redo : undo) : key === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey ? redo : undefined;
+  if (run?.()) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+}
+
 /**
  * Session undo/redo stack for structured buffer studios (Spreadsheet, JSON/GeoJSON,
  * Jupyter Notebook). Coalesces rapid bursts within `autosaveDebounceMs` and
@@ -222,30 +233,10 @@ export function useBufferUndoRedo(path: WsPath, buffers: BufferStore, viewKey?: 
     });
   }, [viewKey, buffers, path, undo, redo]);
 
-  const onKeyDown = useCallback(
-    (e: ReactKeyboardEvent) => {
-      if (isEditableElement(e.target)) return;
-      const mod = e.metaKey || e.ctrlKey;
-      if (!mod || e.altKey) return;
-      const lower = e.key.toLowerCase();
-      if (lower === 'z' && !e.shiftKey) {
-        if (undo()) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      } else if ((lower === 'z' && e.shiftKey) || (e.ctrlKey && !e.metaKey && !e.shiftKey && lower === 'y')) {
-        if (redo()) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
-      }
-    },
-    [undo, redo],
-  );
+  const onKeyDown = useCallback((e: ReactKeyboardEvent) => undoKeys(e, undo, redo), [undo, redo]);
 
   return {
     commitEdit,
-    separateUndoGroup: () => { stackRef.current.lastEditAt = -Infinity; },
     undo,
     redo,
     canUndo: stackRef.current.past.length > 0,

@@ -18,6 +18,7 @@ import type { RichContext } from '../rich-editor/context';
 import { imageUrl, isImagePath, linkTarget, openLink, resolveWiki } from '../rich-editor/context';
 import { changeListDepth, setHeading, toggleChecked, toggleQuote, toggleWrap } from './commands';
 import { livePreview, refreshLinks } from './live-preview';
+import type { HistoryPeer } from './note-history';
 import type { PreviewLinks } from './preview';
 import { textDiff } from './reload';
 import { frontmatterEnd, markdownSyntax } from './syntax';
@@ -37,11 +38,9 @@ export interface MarkdownSurfaceOptions {
   text: string;
   eol: LineEnding;
   kind: 'md' | 'txt';
-  /** Inline edits use the reading pane's whole-file undo stack. */
-  externalHistory?: boolean;
   previousHistory?: unknown;
   /** Size of `previousHistory` when the caller knows it (a peer pane's estimate); measured otherwise. */
-  previousHistoryBytes?: number;
+  previousHistoryBytes?: number | undefined;
   reportHistory(bytes: number): void;
   engine?: ThemeEngine | null;
   writing?: ThemeEngine | null;
@@ -78,7 +77,7 @@ function guardLineEnd(view: EditorView): boolean {
   return true;
 }
 
-export class MarkdownSurface {
+export class MarkdownSurface implements HistoryPeer {
   readonly view: EditorView;
   destroyed = false;
   private readonly sharedHistory = new Compartment();
@@ -205,9 +204,6 @@ export class MarkdownSurface {
         imageDrag,
         wikiCompletion({ basePath: ctx.basePath, files: () => ctx.files.files() }),
       );
-    }
-    if (opts.externalHistory) {
-      extensions.push(EditorState.transactionExtender.of(() => ({ annotations: Transaction.addToHistory.of(false) })));
     }
     extensions.push(keymap.of([...historyKeymap, ...defaultKeymap]));
     const state = EditorState.create({ doc: opts.text, extensions });

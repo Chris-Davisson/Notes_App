@@ -1,10 +1,16 @@
 import type { Annotation } from '../view-renderers/reading-places';
 
 /** A quote can move when the source changes. Avoid guessing among duplicates. */
-export function locate(text: string, { offset, quote }: Annotation) {
-  if (text.startsWith(quote, offset)) return offset;
+export function locate(text: string, { offset, quote, before, after }: Annotation) {
+  if (!quote) return -1;
+  if (before === undefined && after === undefined && text.startsWith(quote, offset)) return offset;
   const first = text.indexOf(quote);
-  return first === text.lastIndexOf(quote) ? first : -1;
+  if (first === text.lastIndexOf(quote)) return first;
+  const context = (before ?? '') + quote + (after ?? '');
+  const original = offset - (before?.length ?? 0);
+  if (original >= 0 && text.startsWith(context, original)) return offset;
+  const match = text.indexOf(context);
+  return match >= 0 && match === text.lastIndexOf(context) ? match + (before?.length ?? 0) : -1;
 }
 
 /** Only index prose, so inserting a margin note never shifts saved offsets. */
@@ -15,6 +21,7 @@ function indexProse(page: HTMLElement) {
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
     let current: Node | null;
     while ((current = walker.nextNode())) {
+      if (current.parentElement?.closest('button, [data-ref], input, textarea, select, [aria-hidden="true"]')) continue;
       const node = current as Text;
       const start = text.length;
       text += node.data;
@@ -32,7 +39,11 @@ export function capture(page: HTMLElement, range: Range): Annotation | undefined
   if (!first || !last) return;
   const offset = first.start + range.startOffset;
   const quote = text.slice(offset, last.start + range.endOffset);
-  if (quote.trim()) return { offset, quote, id: crypto.randomUUID(), note: '' };
+  if (quote.trim()) return {
+    offset, quote, id: crypto.randomUUID(), note: '',
+    before: text.slice(Math.max(0, offset - 32), offset),
+    after: text.slice(offset + quote.length, offset + quote.length + 32),
+  };
 }
 
 export function markPassages(page: HTMLElement, annotations: readonly Annotation[]) {

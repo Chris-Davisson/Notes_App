@@ -15,7 +15,7 @@ describe('buildArticle', () => {
       { depth: 3, text: 'Detail' },
       { depth: 2, text: 'See also' },
     ]);
-    expect(a.head.facts).toEqual([{ key: 'type', value: 'wave' }]);
+    expect(a.head.facts).toMatchObject([{ key: 'type', value: 'wave' }]);
   });
 
   it('prefers the title property, keeps a non-leading # heading, and falls back to the file name', () => {

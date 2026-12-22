@@ -160,6 +160,7 @@
   font: var(--print)/var(--leading) var(--face);
 }
 .reader-rail, .reader-pinned { display: none; }
+.reader nav ol { margin: 0; padding: 0; list-style: none; }
 .reader nav button {
   display: block;
   width: 100%;
@@ -235,6 +236,7 @@
 .reader-page .reader-annotation { border-left: var(--space-1) solid var(--reader-highlight); white-space: pre-wrap; }
 .reader-footnote[data-expanded="false"] { display: none; }
 .reader-footnote > p:first-of-type { display: inline; }
+.reader-footnote:focus { outline: var(--size-hairline) solid var(--link); outline-offset: var(--space-1); }
 .reader-footnote b, .reader-preview strong { color: var(--ink); }
 .reader-preview div { margin: 0.35em 0; }
 .reader-page ::highlight(reader-mark) { background-color: color-mix(in srgb, var(--reader-highlight) 38%, transparent); }
@@ -349,3 +351,64 @@
 }
 .reader-viewer-frame[data-zoom="true"] img { max-width: none; max-height: none; min-width: 150%; cursor: zoom-out; }
 .reader-caption { max-height: 20vh; overflow: auto; }
+
+.reader-page :is(figure, .reader-footnote, .reader-mark-entry) { position: relative; }
+.reader-margin > .reader-mark-entry { padding: 0; background: none; }
+.reader-mark-entry .reader-annotation { margin-bottom: 0; }
+.reader .reader-remove, .reader .reader-add-zone button {
+  display: grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  font: var(--font-size-lg)/1 var(--font-ui);
+  color: var(--muted);
+  background: var(--paper);
+  border: var(--rule);
+  border-radius: 50%;
+  opacity: 0;
+}
+.reader .reader-remove { position: absolute; top: -0.45rem; right: -0.45rem; z-index: 1; }
+.reader .reader-remove:hover, .reader .reader-add-zone button:hover { text-decoration: none; border-color: var(--link); }
+.reader[data-change="false"] figure .reader-remove { display: none; }
+.reader :is(figure,.reader-footnote,.reader-mark-entry):is(:hover,:focus-within) > .reader-remove,
+.reader .reader-add-zone:is(:hover,:focus-within) button { opacity: 1; }
+/* Narrow pages have no margin to hover. The + appears there only from the keyboard. */
+.reader-anchor { position: relative; }
+.reader-add-zone { position: absolute; top: 0; right: 0; pointer-events: none; }
+.reader-add-zone:focus-within { pointer-events: auto; }
+.reader-add-zone:focus-within + [data-prose] > * {
+  background: var(--tint);
+  box-shadow: 0 0 0 var(--space-2) var(--tint);
+}
+@container reader (width >= 60rem) {
+  .reader-add-zone {
+    display: flex;
+    justify-content: flex-start;
+    inset-block: 0;
+    right: auto;
+    left: 100%;
+    pointer-events: auto;
+    width: calc(var(--rail) + var(--gap));
+    padding-left: calc(var(--gap) / 2 - 0.775rem);
+  }
+  .reader-anchor:hover .reader-add-zone button { opacity: 1; }
+  .reader-margin { z-index: 1; }
+
+}
+.reader-add-dialog {
+  width: min(24rem, 90%);
+  padding: var(--space-5);
+  color: var(--ink);
+  background: var(--paper);
+  border: var(--rule);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+}
+.reader-add-dialog form { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
+.reader-add-dialog form > div { display: flex; gap: var(--space-3); }
+.reader-add-dialog form > div:last-child { justify-content: flex-end; }
+.reader-add-dialog :is(textarea,input,select) { width: 100%; padding: var(--space-2); color: var(--ink); background: var(--tint); border: var(--rule); }
+.reader-add-dialog textarea { min-height: 6em; }
+.reader-add-dialog button { padding: var(--space-1); }
+.reader-add-dialog button[aria-pressed="true"], .reader-add-dialog button[type="submit"] { color: var(--link); font-weight: bold; }
+.reader-add-dialog button:disabled { opacity: 0.5; }

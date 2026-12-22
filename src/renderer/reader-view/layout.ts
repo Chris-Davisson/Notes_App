@@ -57,7 +57,8 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, ready: bool
     let spot: ReadingSpot = store.get(path);
     const measure = () => {
       const max = root.scrollHeight - root.clientHeight;
-      const scroll = max > 0 ? Math.min(1, Math.max(0, root.scrollTop / max)) : 0;
+      // Scaled displays stop a fraction of a pixel short of the end.
+      const scroll = max > 0 ? (max - root.scrollTop < 1 ? 1 : Math.max(0, root.scrollTop / max)) : 0;
       const top = root.scrollTop - paper.offsetTop;
       const threshold = top + root.clientHeight * 0.2;
       const active = headings.findLast(h => h.offsetTop <= threshold);

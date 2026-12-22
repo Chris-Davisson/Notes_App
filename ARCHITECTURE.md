@@ -68,6 +68,10 @@ In Notebook, the pane header shows Code only for extensions that default to Code
 
 ---
 
+### Markdown reading views
+
+Reader, Wiki and article cards share the stateless `prepareNote` in `src/renderer/article-view/prepare.ts`. Each build derives its structure from the current Markdown buffer using the existing mdast parser. Positions are UTF-16 offsets into the complete file. The views render safe React elements and own their layouts. The lower Markdown editor and margin commands write source edits. Appearance and highlight anchors remain in workspace state. See [Phase 1](docs/document-model-phase-1.md).
+
 ## 2. Process boundaries
 
 1. **Renderer settings.** `sandbox: true`, `contextIsolation: true`, `nodeIntegration: false`. IPC handlers answer only the app window's top-level frame (`src/main/ipc.ts`). Packaged builds inject `APP_CSP` (`src/shared/security/csp.ts`): bundle scripts only, no `eval`, no network. The renderer’s single network exception is a YouTube card (`https://www.youtube-nocookie.com/embed/…`).
@@ -154,7 +158,7 @@ Each block has a `BLOCK.md` in `src/<process>/<block>/`. The [inventory](docs/VI
 
 An active editable file tab handles Undo and Redo while its tab label has focus. Markdown and Text views keep separate histories. Split panes using the same view share edit history for the same path and text while keeping separate selections. Selecting an editable file in the file tree keeps arrow navigation in the tree while routing pane buttons, keyboard shortcuts and the native Edit menu to the displayed file. Starting a file operation returns Undo and Redo to the tree.
 
-1. **Per-editor text undo:** CodeMirror (`MarkdownView`), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
+1. **Per-editor text undo:** CodeMirror (`MarkdownView`, shared with `ReadingPane` for Reader and Wiki), Monaco (`CodeView`), ProseMirror (`RichNoteView` / `RichTextEditor`), `KanbanView` (`useBufferUndoRedo`), and `PageColumnEditor`'s local controlled-textarea undo/redo stack (`NotebookPageView`). Pane header `↶`/`↷` buttons bind to the active tab via `src/renderer/view-renderers/undo-redo.ts`.
 2. **Per-document spatial undo (`canvas-document`):** Command-object undo/redo for `.canvas` and `.page` documents; clears automatically on external reload.
 3. **Workspace operation stack** in Recent Operations covers moves and their link rewrites, History restores, reference repairs and linked task creation. Task undo and redo verify board contents and refuse to replace subsequent edits even when forced.
 

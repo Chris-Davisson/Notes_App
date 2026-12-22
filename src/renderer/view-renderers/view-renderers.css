@@ -1018,15 +1018,19 @@
   z-index: var(--z-pane-header);
 }
 
+/* Fixed shares. Flex sizing measures the page at several heights, and Reader's
+ * container units then lay the whole note out again on every keystroke below. */
 .reading-pane {
-  display: flex;
-  flex-direction: column;
+  contain: size;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   min-width: 0;
   flex: 1;
 }
-.reading-pane > :is(.reader, .article) { flex: 1; min-height: 0; }
+.reading-pane:has(> .reading-editor) { grid-template-rows: minmax(0, 57fr) minmax(0, 43fr); }
+.reading-pane > :is(.reader, .article) { height: auto; min-height: 0; }
 .reading-tools, .reading-tools form {
   display: flex;
   align-items: center;
@@ -1034,7 +1038,6 @@
   font-size: var(--font-size-sm);
 }
 .reading-tools {
-  order: -1;
   flex: none;
   justify-content: flex-end;
   min-height: var(--ui-header);
@@ -1054,4 +1057,4 @@
 .reading-tools > button:hover, .reading-tools form button:hover { text-decoration: underline; }
 .reading-tools > button:disabled, .reading-tools form button:disabled { color: var(--color-text-muted); }
 
-.reading-tools ~ .reader .reader-bar { display: none; }
+.reading-editor { min-height: 0; border-top: var(--ui-rule); }

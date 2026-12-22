@@ -33,6 +33,7 @@ import { CommandPalette, type PaletteMode } from '../command-palette/CommandPale
 import { createCommandRegistry } from '../command-palette/registry';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
+import { marginCommand } from '../reader-view/margin-keys';
 import { readingPlaces } from '../view-renderers/reading-places';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { ExternalChanges } from '../history-view/ExternalChanges';
@@ -1276,6 +1277,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       { id: 'switchTheme', title: 'Switch Theme', run: cycleTheme },
       { id: 'openSettings', title: 'Open Settings', run: () => openContent({ type: 'settings' }) },
       { id: 'searchWorkspace', title: 'Search Workspace', run: () => openContent({ type: 'search' }) },
+      marginCommand,
       {
         id: 'makeTask', title: 'Make a Linked Task…',
         enabled: () => canMakeTask(active().tab),

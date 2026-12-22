@@ -1,6 +1,5 @@
 import { history, historyField } from '@codemirror/commands';
-import { type Compartment, EditorState, type Extension, Transaction } from '@codemirror/state';
-import type { EditorView, ViewUpdate } from '@codemirror/view';
+import { type Compartment, EditorState, type Extension, Transaction, type TransactionSpec } from '@codemirror/state';
 
 /**
  * CodeMirror drops steps only past this depth, so in practice the byte budget
@@ -75,13 +74,13 @@ export class CodeMirrorUndoBudget {
     this.report(bytes);
   }
 
-  track(update: ViewUpdate) {
+  track(update: { readonly transactions: readonly Transaction[] }) {
     let added = 0;
     for (const tr of update.transactions) added += addedUndoBytes(tr);
     if (added) this.reset(this.bytes + added);
   }
 
-  enforce(view: EditorView, limit: number) {
+  enforce(view: { readonly state: EditorState; dispatch(spec: TransactionSpec): void }, limit: number) {
     const exact = codeMirrorHistoryBytes(view.state);
     if (exact <= limit) return this.bytes = exact;
     const trimmed = trimmedHistory(view.state, Math.floor(limit * 0.75));
