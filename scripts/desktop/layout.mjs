@@ -207,6 +207,20 @@ try {
   await by('pane-new-tab').click();
   await by('start-pane').waitFor();
   assert.equal(await tabs.count(), 3);
+  // A truncated title must not leave empty space before the new-tab button.
+  await tabs.first().locator('.pane__tab-title').evaluate((title) => {
+    const original = title.textContent;
+    try {
+      title.textContent = 'Designing Data Systems '.repeat(5);
+      const list = title.closest('[role="tablist"]');
+      const last = list.lastElementChild;
+      if (list.getBoundingClientRect().right - last.getBoundingClientRect().right > 1) {
+        throw new Error('New-tab button drifted away from the final tab');
+      }
+    } finally {
+      title.textContent = original;
+    }
+  });
   // A split blank tab shows a start pane on both sides; keyboard focus in one selects its pane.
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('ControlOrMeta+Backslash');

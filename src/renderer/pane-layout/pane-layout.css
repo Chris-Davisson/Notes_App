@@ -69,6 +69,7 @@
 }
 
 .pane__tabs {
+  container-type: inline-size;
   display: flex;
   flex: none;
   align-items: stretch;
@@ -85,6 +86,10 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+}
+
+.pane__tabs:has(> .pane__tab-actions) {
+  --tab-actions-width: calc(var(--ui-control) + 2 * var(--space-1));
 }
 
 .pane__tab-actions {
@@ -120,7 +125,8 @@
   flex: none;
   align-items: center;
   gap: var(--ui-gap);
-  max-width: min(100%, max(var(--size-tab-width), 13em));
+  /* A percentage of the list leaves space for the full, untruncated title. */
+  max-width: min(100cqi - var(--tab-actions-width, 0rem), max(var(--size-tab-width), 13em));
   padding: 0 var(--ui-gap) 0 var(--ui-gutter);
   font-size: var(--font-size-sm);
   color: var(--color-text-muted);
