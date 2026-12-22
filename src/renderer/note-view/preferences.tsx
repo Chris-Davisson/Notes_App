@@ -53,11 +53,11 @@ export function PreferencesPanel({ prefs, update }: ReturnType<typeof usePrefere
     </label>
   );
   return (
-    <div className="reader-options">
-      <div className="reader-paper-heading">Paper
+    <div className="note-options">
+      <div className="note-paper-heading">Paper
         <button aria-pressed={prefs.paper === 'auto'} onClick={() => update({ paper: 'auto' })}>Follow app</button>
       </div>
-      <div className="reader-papers" role="group" aria-label="Paper">
+      <div className="note-papers" role="group" aria-label="Paper">
         {Object.entries(papers).map(([paper, label]) => (
           <button key={paper} aria-pressed={prefs.paper === paper} onClick={() => update({ paper })}>
             <span aria-hidden="true" data-paper={paper}>Aa</span>{label}

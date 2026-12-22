@@ -79,7 +79,7 @@ export function FileCard({ node, entered }: { node: CanvasFileNode; entered: boo
             title={asArticle ? 'Show this note as Markdown' : 'Show this note as a wiki article'}
             onClick={() => board.onCardView(node.id, asArticle ? 'markdown' : 'article')}
           >
-            Article
+            Wiki
           </button>
         )}
         {!missing && (

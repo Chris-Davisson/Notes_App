@@ -1,4 +1,4 @@
-/** Scalar and inline-list syntax shared by Article view and the Properties form. */
+/** Scalar and inline-list syntax shared by note properties and the Properties form. */
 export function unquote(raw: string): string {
   const s = raw.trim();
   if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) {

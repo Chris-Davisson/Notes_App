@@ -1,6 +1,6 @@
 import type { Layout, LayoutCommand, LayoutNode, PaneNode, SplitEdge, SplitNode, Tab, TabContent } from '../../contracts/pane-layout';
 import type { WsPath } from '../../contracts/paths';
-import type { ViewMode } from '../../contracts/view-renderers';
+import { type Look, LOOKS, type ViewMode } from '../../contracts/view-renderers';
 
 /**
  * The pane-layout model: plain data and pure commands, so every layout change
@@ -273,7 +273,7 @@ export function applyLayout(layout: Layout, command: LayoutCommand, newId: NewId
 
 /* --------------------------------------------------------- session restore */
 
-const VIEWS = new Set<ViewMode>(['markdown', 'rich', 'web', 'code', 'media', 'board', 'page', 'kanban', 'article', 'reader']);
+const VIEWS = new Set<ViewMode>(['markdown', 'rich', 'web', 'code', 'media', 'board', 'page', 'kanban', ...(Object.keys(LOOKS) as Look[])]);
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 function validContent(v: unknown): TabContent | null {

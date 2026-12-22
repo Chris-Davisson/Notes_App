@@ -81,8 +81,8 @@ try {
   await page.locator('.file-tree__row[data-path="River.md"]').click();
   await view('reader');
   const reader = by('reader-view');
-  const scroll = reader.locator('.reader-scroll');
-  const foot = reader.locator('.reader-footnote');
+  const scroll = reader.locator('.note-scroll');
+  const foot = reader.locator('.note-footnote');
   await foot.first().waitFor();
   const first = await foot.first().boundingBox();
   assert.ok((await foot.last().boundingBox()).y >= first.y + first.height);
@@ -116,8 +116,8 @@ try {
   await view('reader');
   await reader.waitFor();
   await fileDefault.check();
-  await reader.getByRole('button', { name: 'Reader appearance' }).click();
-  const papers = reader.locator('.reader-papers span');
+  await reader.getByRole('button', { name: 'Appearance' }).click();
+  const papers = reader.locator('.note-papers span');
   const colors = await papers.evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor));
   assert.equal(new Set(colors).size, 8);
   for (const [i, color] of colors.entries()) {
@@ -133,10 +133,10 @@ try {
   await screenshot('day');
   const photo = reader.locator('figure img').first();
   await photo.scrollIntoViewIfNeeded();
-  await page.waitForFunction(() => document.querySelector('.reader-page figure img')?.naturalWidth === 1400);
+  await page.waitForFunction(() => document.querySelector('.note-page figure img')?.naturalWidth === 1400);
   await reader.locator('h2').first().evaluate(el => el.scrollIntoView());
   await screenshot('photo');
-  await reader.locator('.reader-enlarge').first().click();
+  await reader.locator('.note-enlarge').first().click();
   const viewer = reader.getByRole('dialog', { name: 'Image preview' });
   const enlarged = viewer.locator('img');
   const fitted = await enlarged.boundingBox();
@@ -145,13 +145,13 @@ try {
   await viewer.getByText('Fit image').click();
   await page.keyboard.press('Escape');
   await viewer.waitFor({ state: 'detached' });
-  const pair = reader.locator('.reader-figures').last().locator('figure');
+  const pair = reader.locator('.note-figures').last().locator('figure');
   assert.equal(await pair.count(), 2);
-  const column = await reader.locator('.reader-page').boundingBox();
+  const column = await reader.locator('.note-page').boundingBox();
   assert.ok((await photo.boundingBox()).x > column.x + column.width);
   assert.ok((await pair.last().boundingBox()).y > (await pair.first().boundingBox()).y);
   const images = async placement => {
-    await reader.getByRole('button', { name: 'Reader appearance' }).click();
+    await reader.getByRole('button', { name: 'Appearance' }).click();
     await reader.getByLabel('Images', { exact: true }).selectOption(placement);
     await page.keyboard.press('Escape');
   };
@@ -159,18 +159,18 @@ try {
   assert.ok((await photo.boundingBox()).x < column.x + column.width);
   assert.ok((await pair.last().boundingBox()).x > (await pair.first().boundingBox()).x);
   await images('side');
-  await page.waitForFunction(() => document.querySelector('.reader-margin .reader-figures')?.getBoundingClientRect().left > document.querySelector('.reader-page').getBoundingClientRect().right);
+  await page.waitForFunction(() => document.querySelector('.note-margin .note-figures')?.getBoundingClientRect().left > document.querySelector('.note-page').getBoundingClientRect().right);
   await scroll.evaluate(el => { el.scrollTop = 0; });
   const wiki = reader.locator('[data-wiki]');
-  await page.waitForFunction(() => document.querySelector('.reader-scroll').scrollTop === 0);
+  await page.waitForFunction(() => document.querySelector('.note-scroll').scrollTop === 0);
   await wiki.hover();
   await reader.getByText('Birds of the Pacific Northwest.').waitFor();
   await wiki.click();
-  await reader.locator('.reader-pinned').waitFor();
-  await reader.locator('.reader-pinned').getByText('Close').click();
+  await reader.locator('.note-pinned').waitFor();
+  await reader.locator('.note-pinned').getByText('Close').click();
   await resize(400);
   await foot.first().waitFor({ state: 'hidden' });
-  await reader.getByLabel('Footnote 1', { exact: true }).click();
+  await reader.getByLabel('Side note 1', { exact: true }).click();
   await foot.first().waitFor();
   await screenshot('narrow');
   await photo.scrollIntoViewIfNeeded();
@@ -179,8 +179,8 @@ try {
   assert.ok(await photo.evaluate(el => el.clientWidth <= el.closest('article').clientWidth));
   await scroll.evaluate(el => { el.scrollTop = 0; });
   await wiki.click();
-  await reader.locator('.reader-inline-pin').getByText('Birds of the Pacific Northwest.').waitFor();
-  await reader.locator('.reader-inline-pin').getByText('Close').click();
+  await reader.locator('.note-inline-pin').getByText('Birds of the Pacific Northwest.').waitFor();
+  await reader.locator('.note-inline-pin').getByText('Close').click();
   assert.ok(await scroll.evaluate(el => el.scrollWidth <= el.clientWidth));
   await resize(1500);
   const para = reader.locator('[data-prose="0"] p');
@@ -192,8 +192,8 @@ try {
     window.getSelection().addRange(range);
     el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   });
-  assert.equal(await reader.locator('.reader-draft q').textContent(), 'pools. The water');
-  await reader.locator('.reader-draft').getByText('Cancel').click();
+  assert.equal(await reader.locator('.note-draft q').textContent(), 'pools. The water');
+  await reader.locator('.note-draft').getByText('Cancel').click();
   const selection = await para.evaluate(el => {
     const range = document.createRange();
     range.setStart(el.firstChild, 3);
@@ -208,10 +208,10 @@ try {
   await reader.getByLabel('Margin note').fill('Check this date');
   await reader.getByRole('button', { name: 'Highlight', exact: true }).click();
   await reader.getByText('Check this date').waitFor();
-  await page.waitForFunction(() => CSS.highlights.get('reader-mark')?.size);
+  await page.waitForFunction(() => CSS.highlights.get('note-mark')?.size);
   await screenshot('highlight');
   await reader.locator('.reader-rail').getByText('Mile 7', { exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('.reader-scroll').scrollTop > 1000);
+  await page.waitForFunction(() => document.querySelector('.note-scroll').scrollTop > 1000);
   const top = await scroll.evaluate(el => el.scrollTop);
   await reader.locator('h2').filter({ hasText: /^Mile 7$/ }).dblclick();
   await by('reading-editor').locator('.cm-content').waitFor();
@@ -221,13 +221,13 @@ try {
   await page.keyboard.press('Escape');
   await by('reading-tools').waitFor({ state: 'detached' });
   await reader.waitFor();
-  await page.waitForFunction(t => Math.abs(document.querySelector('.reader-scroll').scrollTop - t) < 3, top);
+  await page.waitForFunction(t => Math.abs(document.querySelector('.note-scroll').scrollTop - t) < 3, top);
   assert.equal(await reader.getAttribute('data-paper'), 'sepia');
-  assert.equal(await reader.locator('.reader-time').count(), 0);
+  assert.equal(await reader.locator('.note-time').count(), 0);
   await openNote('Hills.md');
   await view('article');
   const article = by('article-view');
-  const cover = article.locator('.article__infobox img');
+  const cover = article.locator('.note-facts img');
   await cover.waitFor();
   const url = await cover.getAttribute('src');
   const editor = by('reading-tools');
@@ -254,13 +254,13 @@ try {
   await atLine('Boulder');
   await done.click();
   await view('reader');
-  const hero = reader.locator('.reader-cover img');
+  const hero = reader.locator('.note-cover img');
   await hero.waitFor();
   assert.equal(await hero.getAttribute('src'), url);
   assert.ok((await hero.boundingBox()).x > column.x + column.width);
   const plus = reader.getByRole('button', { name: 'Add to margin' }).first();
   const picker = reader.getByRole('dialog', { name: 'Add to margin' });
-  await reader.locator('.reader-add-zone').first().hover();
+  await reader.locator('.note-add-zone').first().hover();
   assert.equal(await plus.evaluate(el => getComputedStyle(el).opacity), '1');
   await plus.click();
   await picker.getByLabel('Side note').fill('Check the bridge.');
@@ -289,8 +289,8 @@ try {
   await page.keyboard.insertText(' New trail.');
   await reader.getByText('Near the falls. New trail.').waitFor();
   if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'reader-editor.png') });
-  await editor.getByText('Footnote', { exact: true }).click();
-  await editor.getByLabel('Footnote text').fill('Bring water.');
+  await editor.getByText('Side note', { exact: true }).click();
+  await editor.getByLabel('Side note').fill('Bring water.');
   await editor.getByText('Add', { exact: true }).click();
   await foot.getByText('Bring water.').waitFor();
   if (process.env.READER_SHOTS) await page.locator('.reading-pane').screenshot({ path: join(process.env.READER_SHOTS, 'edit.png') });
@@ -304,7 +304,7 @@ try {
   await resize(1500);
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s');
   await view('article');
-  await article.locator('.article__ref').click();
+  await article.locator('.note-cite button').click();
   await article.locator('[data-note="1"]:focus').getByText('Bring water.').waitFor();
   await openNote('River.md');
   await reader.waitFor();
@@ -322,7 +322,7 @@ try {
   const reopened = restored.getByTestId('reader-view');
   await reopened.waitFor();
   assert.equal(await restored.getByTestId('file-default-view').isChecked(), true);
-  await restored.waitForFunction(t => Math.abs(document.querySelector('.reader-scroll').scrollTop - t) < 3, top);
+  await restored.waitForFunction(t => Math.abs(document.querySelector('.note-scroll').scrollTop - t) < 3, top);
   assert.equal(await reopened.getAttribute('data-paper'), 'sepia');
   const spacing = await reopened.locator('[data-prose="0"] p').evaluate(el => {
     const css = getComputedStyle(el);
@@ -331,7 +331,7 @@ try {
   assert.ok(spacing.every(value => value > 0));
   await reopened.getByText('Check this date').click();
   await reopened.getByText('Remove', { exact: true }).click();
-  await restored.waitForFunction(() => !CSS.highlights.get('reader-mark')?.size);
+  await restored.waitForFunction(() => !CSS.highlights.get('note-mark')?.size);
   assert.equal(await readFile(join(workspace, 'River.md'), 'utf8'), source);
   assert.deepEqual(errors, []);
   console.log('OK  Reader layout, wiki preview, preferences, highlights, editing and position');

@@ -28,29 +28,54 @@ export function removeImage(source: string, start: number, end: number) {
   return before + after;
 }
 
-/** Remove references in this block only. A definition may still serve other passages. */
+interface Definition extends Anchor { id: string; within: Definition | undefined }
+
+/**
+ * Remove references in this block only, then the note if nothing else cites it.
+ * Notes cited only by a removed note go too. A note nothing cited before stays.
+ */
 export function removeNote(source: string, id: string, anchor: Anchor) {
   const cuts: Anchor[] = [];
-  let shared = false;
-  let definition: Anchor | undefined;
-  const visit = (node: Nodes) => {
+  const definitions: Definition[] = [];
+  const citations: { id: string; within: Definition | undefined }[] = [];
+  const visit = (node: Nodes, within?: Definition) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
-      if (node.type === 'footnoteReference' && node.identifier === id) {
-        if (start >= anchor.start && end <= anchor.end) cuts.push({ start, end });
-        else shared = true;
+      if (node.type === 'footnoteReference') {
+        if (node.identifier === id && start >= anchor.start && end <= anchor.end) cuts.push({ start, end });
+        else citations.push({ id: node.identifier, within });
       }
-      if (node.type === 'footnoteDefinition' && node.identifier === id) definition ??= { start, end };
+      if (node.type === 'footnoteDefinition') definitions.push(within = { id: node.identifier, start, end, within });
     }
-    if ('children' in node) node.children.forEach(visit);
+    if ('children' in node) node.children.forEach(child => visit(child, within));
   };
   visit(parseMarkdown(source));
   if (!cuts.length) return source;
-  if (!shared && definition) {
-    const trailing = /^(?:\r?\n){1,2}/.exec(source.slice(definition.end));
-    definition.end += trailing?.[0].length ?? 0;
-    cuts.push(definition);
+
+  // Everything the note leads to. The first definition of an ID is the one shown.
+  const unused = new Set<Definition>();
+  const follow = (next: string) => {
+    const found = definitions.find(d => d.id === next);
+    if (!found || unused.has(found)) return;
+    unused.add(found);
+    citations.filter(c => c.within === found).forEach(c => follow(c.id));
+  };
+  follow(id);
+  // Keep what the rest of the file cites, and any definition written around a kept one.
+  const kept = (d: Definition) =>
+    citations.some(c => c.id === d.id && !(c.within && unused.has(c.within))) ||
+    definitions.some(inner => inner.within === d && !unused.has(inner));
+  for (let found; (found = [...unused].find(kept));) unused.delete(found);
+
+  for (const { start, end, within } of unused) {
+    if (within && unused.has(within)) continue;
+    // Take the whole line and its blank separator. After a quote or list marker,
+    // take only the note, or the next line would move up into the quote or list.
+    const line = source.lastIndexOf('\n', start - 1) + 1;
+    const alone = !source.slice(line, start).trim();
+    const trailing = alone ? /^(?:\r?\n){1,2}/.exec(source.slice(end))?.[0].length ?? 0 : 0;
+    cuts.push({ start: alone ? line : start, end: end + trailing });
   }
   return cuts.sort((a, b) => b.start - a.start).reduce((s, r) => s.slice(0, r.start) + s.slice(r.end), source);
 }

@@ -1,0 +1,139 @@
+/*
+ * The Reader look: a bounded column of book type, with contents on its left
+ * and notes, pictures and highlights on its right when there is room.
+ */
+.reader-layout {
+  --rail: clamp(9rem, 16cqw, 15rem);
+  --gap: 4cqw;
+  display: grid;
+  grid-template-columns: minmax(0, var(--measure));
+  justify-content: center;
+  padding: clamp(2em, 6cqw, 4.4em) 5% 16cqh;
+  font: var(--print)/var(--leading) var(--face);
+}
+.reader-rail { display: none; }
+.look-reader .note-contents button { padding-block: 0.48em; color: var(--muted); }
+.look-reader .note-contents button[data-depth="3"] { padding-left: 1em; }
+.look-reader .note-contents button[aria-current] { color: var(--ink); font-weight: var(--font-weight-bold); }
+.look-reader .note-page.rich-doc { font: inherit; color: inherit; }
+.look-reader .note-page [data-block], .look-reader .note-page [data-prose] { display: flow-root; }
+.look-reader .note-page :is([data-prose],header) { letter-spacing: var(--letters); word-spacing: var(--words); }
+.look-reader .note-page :is(pre,code,button) { letter-spacing: normal; word-spacing: normal; }
+.look-reader .note-page header { margin-bottom: 2.05em; }
+.look-reader .note-page header h1 { font: bold clamp(1.9em, 4.4cqw, 2.65em)/1.09 var(--face); margin: 0; letter-spacing: calc(var(--letters) - 0.035em); }
+.look-reader .note-summary { margin-top: 0.6em; font-size: 1.16em; line-height: 1.4; color: var(--muted); }
+.look-reader .note-page [data-prose] :is(h1,h2,h3,h4,h5,h6) {
+  margin: 1.65em 0 0.75em;
+  font-family: var(--font-ui);
+  letter-spacing: calc(var(--letters) - 0.02em);
+  color: var(--ink);
+}
+.look-reader .note-page [data-prose] h1 { font-size: 1.45em; }
+.look-reader .note-page [data-prose] h2 { font-size: 1.24em; }
+.look-reader .note-page [data-prose] h3 { font-size: 1.08em; }
+.look-reader .note-page [data-prose] > p { margin: 0 0 1em; }
+.look-reader .note-page li + li { margin-top: 0.35em; }
+.look-reader .note-page blockquote {
+  font-size: 1.25em;
+  font-style: italic;
+  line-height: 1.4;
+  margin: 0.8em 0 1.6em;
+  padding: 0;
+  border: none;
+  color: var(--ink);
+}
+.look-reader .note-page :is(.rich-link,.rich-wikilink)[role=link], .look-reader .note-page sup button {
+  color: var(--link);
+  cursor: pointer;
+  text-decoration-color: currentColor;
+}
+.look-reader .note-page sup { line-height: 0; font: bold 0.65em/0 var(--font-ui); }
+.look-reader .note-page sup button { padding: 0.2em; line-height: 1; }
+.look-reader .note-page :is(code,pre,.rich-callout) { background: var(--tint); border-color: transparent; }
+.look-reader .note-page pre { font-size: 0.76em; padding: 1.25em; }
+.look-reader .note-page pre code { background: transparent; }
+.look-reader .note-wide { overflow-x: auto; margin-bottom: 0.8em; }
+.look-reader .note-wide table { width: 100%; font: 0.75em/1.45 var(--font-ui); }
+.look-reader .note-wide :is(th,td) { border: none; border-bottom: var(--rule); text-align: left; padding: 0.8em 0.65em; background: transparent; }
+.look-reader .note-wide th { color: var(--muted); border-bottom-color: currentColor; }
+.look-reader .note-wide :is(th,td):first-child { padding-left: 0; font-weight: var(--font-weight-bold); }
+.look-reader .note-margin, .look-reader .note-page footer, .look-reader .note-pinned, .reader-rail {
+  font: var(--font-size-sm)/1.48 var(--font-ui);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.look-reader .note-margin { user-select: none; }
+.look-reader .note-margin > *, .look-reader .note-page .note-annotation {
+  display: block;
+  width: 100%;
+  padding: 0.85em 1em;
+  margin: 0 0 1em;
+  background: var(--tint);
+  border-radius: var(--radius-md);
+}
+.look-reader .note-page .note-annotation { border-left: var(--space-1) solid var(--reader-highlight); white-space: pre-wrap; }
+.look-reader .note-footnote[data-expanded="false"] { display: none; }
+.look-reader .note-footnote > p:first-of-type { display: inline; }
+.look-reader .note-footnote b, .look-reader .note-preview strong { color: var(--ink); }
+.look-reader .note-preview div { margin: 0.35em 0; }
+
+@container note (width < 31rem) {
+  .reader-layout { font-size: calc(var(--print) * 0.85); line-height: calc(var(--leading) * 0.95); }
+  .look-reader .note-wide table { font-size: 0.69em; }
+  .look-reader .note-bar { padding-inline: var(--space-1); }
+}
+
+@container note (width >= 60rem) {
+  .reader-layout {
+    grid-template-columns: var(--rail) minmax(0, var(--measure)) var(--rail);
+    gap: var(--gap);
+    padding-inline: 3%;
+  }
+  .look-reader .note-page { grid-column: 2; grid-row: 1; align-self: start; }
+  .reader-rail {
+    display: flex;
+    flex-direction: column;
+    position: sticky;
+    align-self: start;
+    top: var(--space-6);
+    max-height: calc(100cqh - 2 * var(--size-header-height));
+    overflow: auto;
+    grid-row: 1;
+  }
+  .reader-rail { grid-column: 1; }
+  .look-reader .note-pinned { display: block; flex: none; max-height: 55cqh; margin-bottom: 1.25em; }
+  .reader-rail nav { overflow-y: auto; }
+  .look-reader .note-margin { position: absolute; width: var(--rail); left: calc(100% + var(--gap)); }
+  .look-reader .note-margin > :is(.note-footnote,.note-preview) { display: block; padding: 0; margin: 0 0 1.5em; background: transparent; }
+  .look-reader .note-margin .note-inline-pin, .look-reader .note-bar > button:first-child { display: none; }
+  .look-reader .note-place { padding-left: var(--space-2); }
+  .look-reader .note-wide { margin-right: calc(-1 * var(--rail) - var(--gap)); }
+  .look-reader .note-wide[data-occupied] { margin-right: calc(-0.65 * var(--gap)); }
+}
+
+/* The page has margins beside it, so previews can open there on hover. */
+@container note (width >= 60rem) {
+  .look-reader .note-page { --beside: 1; }
+  .look-reader .note-margin > .note-figures { grid-template-columns: 100%; margin: 0 0 1.6em; }
+  .look-reader .note-margin figcaption { font-size: var(--font-size-md); line-height: 1.35; margin-top: 0.5em; }
+}
+.look-reader .note-figures { padding: 0.4em var(--space-2) 0.8em; }
+.look-reader .note-margin > .note-figures { background: transparent; padding: 0; }
+.look-reader .note-cover { padding: 0; margin-top: 1.35em; }
+.look-reader .note-cover img { max-height: max(10rem, 42cqh); }
+.look-reader .note-page header:has(> .note-cover) { margin-bottom: 1.4em; }
+.look-reader .rich-image img {
+  max-height: max(14rem, 68cqh);
+  margin: 0.65em auto;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 var(--space-1) var(--space-3) color-mix(in srgb, var(--reader-black) 12%, transparent);
+}
+.look-reader .note-picture img { margin: 0; }
+.look-reader .note-enlarge { border: var(--size-hairline) solid color-mix(in srgb, var(--ink) 10%, transparent); }
+.look-reader figcaption {
+  margin: 0.8em auto 0;
+  max-width: 62ch;
+  font: italic var(--font-size-lg)/1.45 var(--face);
+  letter-spacing: normal;
+  word-spacing: normal;
+}

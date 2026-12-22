@@ -33,7 +33,7 @@ import { CommandPalette, type PaletteMode } from '../command-palette/CommandPale
 import { createCommandRegistry } from '../command-palette/registry';
 import { createConflictFatigue } from '../conflict-bar/fatigue';
 import { createFileTree, type FileTreeHandle } from '../file-tree';
-import { marginCommand } from '../reader-view/margin-keys';
+import { marginCommand } from '../note-view/margin-keys';
 import { readingPlaces } from '../view-renderers/reading-places';
 import { FileTreeView } from '../file-tree/FileTreeView';
 import { ExternalChanges } from '../history-view/ExternalChanges';
@@ -47,7 +47,7 @@ import { createThemeEngine } from '../theme-engine';
 import { ThemeContext } from '../theme-engine/context';
 import { setSettingsPage } from '../theme-engine/settings-page';
 import { shellModeOf, shows } from '../../contracts/theme-engine';
-import { buildArticle } from '../article-view/build';
+import { readNote } from '../../shared/note-html/note';
 import { dispatchActiveFormat } from '../view-renderers/active-format';
 import { llmSource } from '../view-renderers/llm-source';
 import { requestReveal, requestTitleFocus } from '../view-renderers/reveal';
@@ -777,7 +777,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
       const task = llmConfigRef.current?.tasks.find((t) => t.id === taskId);
       if (!task) return;
       const text = buf.text;
-      const title = buildArticle(text, path).title;
+      const title = readNote(text, path).title;
       const snap = llmSource(tab.id, path);
       if (snap) {
         const target = snap.sectionHeading

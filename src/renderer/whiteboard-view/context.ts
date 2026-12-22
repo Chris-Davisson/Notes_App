@@ -20,7 +20,7 @@ export interface BoardServices {
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor an entered text card mounts (Phase 4 decision 12). */
   renderTextEditor(props: RichTextEditorProps): ReactNode;
-  /** A note card as a wiki article (article-view through view-renderers); absent when the host offers none. */
+  /** A note card as a wiki article (note-view through view-renderers); absent when the host offers none. */
   renderArticle?(path: WsPath, text: string): ReactNode;
   /** Shows a note card as an article or as Markdown, saved on the card as `x-view`. Ignored on read-only boards. */
   onCardView(nodeId: string, view: CardView): void;

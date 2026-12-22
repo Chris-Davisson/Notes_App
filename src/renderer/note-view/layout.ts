@@ -5,7 +5,7 @@ import type { ReadingPlaces, ReadingSpot } from '../view-renderers/reading-place
 /** Align a group with its paragraph, pushing subsequent groups down as needed.
  * CSS returns them to normal flow when a pane loses its outer margins. */
 function arrange(page: HTMLElement) {
-  const margins = [...page.querySelectorAll<HTMLElement>('.reader-margin')];
+  const margins = [...page.querySelectorAll<HTMLElement>('.note-margin')];
   const wide = margins.length && getComputedStyle(margins[0]!).position === 'absolute';
   let bottom = 0;
   if (wide) {
@@ -15,7 +15,7 @@ function arrange(page: HTMLElement) {
       return top;
     });
     // A table may borrow the right margin unless an earlier note extends into it.
-    const wideBlocks = [...page.querySelectorAll<HTMLElement>('.reader-wide')];
+    const wideBlocks = [...page.querySelectorAll<HTMLElement>('.note-wide')];
     const ends = margins.map((el, i) => positions[i]! + el.offsetHeight);
     const occupied = wideBlocks.map(block => {
       const top = block.parentElement!.offsetTop;
@@ -43,7 +43,11 @@ function spotAt(blocks: HTMLElement[], top: number, scroll: number): ReadingSpot
   return { block: i + Math.min(0.9999, Math.max(0, top - el.offsetTop) / Math.max(1, height)), scroll };
 }
 
-export function useReadingLayout(store: ReadingPlaces, path: WsPath, ready: boolean, words: number, content: unknown) {
+/** Each tab keeps its own place, through edits and changes of look. The saved place is for the next time the file opens. */
+const places = new Map<string, ReadingSpot>();
+
+export function useReadingLayout(store: ReadingPlaces, path: WsPath, viewKey: string, ready: boolean, words: number, content: unknown) {
+  const key = viewKey + '\0' + path;
   const viewport = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLElement>(null);
   const [current, setCurrent] = useState(-1);
@@ -54,7 +58,7 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, ready: bool
     const paper = page.current!;
     const blocks = [...paper.querySelectorAll<HTMLElement>('[data-block]')];
     const headings = blocks.filter(el => el.hasAttribute('data-section'));
-    let spot: ReadingSpot = store.get(path);
+    let spot: ReadingSpot = places.get(key) ?? store.get(path);
     const measure = () => {
       const max = root.scrollHeight - root.clientHeight;
       // Scaled displays stop a fraction of a pixel short of the end.
@@ -79,6 +83,7 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, ready: bool
     };
     const save = () => {
       spot = measure();
+      places.set(key, spot);
       store.setSpot(path, spot);
     };
     restore();
@@ -94,13 +99,13 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, ready: bool
       window.removeEventListener('pagehide', flush);
       flush();
     };
-  }, [store, path, ready, words, content]);
+  }, [store, path, key, ready, words, content]);
   useLayoutEffect(() => {
     const paper = page.current!;
     const sizes = new ResizeObserver(() => arrange(paper));
     const observe = () => {
       sizes.disconnect();
-      paper.querySelectorAll('.reader-margin').forEach(el => sizes.observe(el));
+      paper.querySelectorAll('.note-margin').forEach(el => sizes.observe(el));
       arrange(paper);
     };
     const changes = new MutationObserver(observe);

@@ -1030,7 +1030,7 @@
   flex: 1;
 }
 .reading-pane:has(> .reading-editor) { grid-template-rows: minmax(0, 57fr) minmax(0, 43fr); }
-.reading-pane > :is(.reader, .article) { height: auto; min-height: 0; }
+.reading-pane > .note { height: auto; min-height: 0; }
 .reading-tools, .reading-tools form {
   display: flex;
   align-items: center;

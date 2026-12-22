@@ -63,7 +63,7 @@ try {
     await page.waitForFunction(w => Math.abs(innerWidth - w) < 2, width);
   };
   const focused = selector => page.waitForFunction(s => document.activeElement?.matches(s), selector);
-  for (const [name, scroller, note] of [['reader', '.reader-scroll', '.reader-footnote'], ['article', '.article', '.article__references li']]) {
+  for (const [name, scroller, note] of [['reader', '.note-scroll', '.note-footnote'], ['article', '.note-scroll', '.note-ends li']]) {
     await resize(1700);
     await page.locator('.file-tree__row[data-path="Note.md"]').click();
     const more = page.getByRole('button', { name: 'More pane actions' });
@@ -91,11 +91,11 @@ try {
       // A citation moves to its note, through a nested one, and back again.
       await resize(width);
       await scroll.evaluate(el => { el.scrollTop = 0; });
-      const outer = view.getByRole('button', { name: 'Footnote 1', exact: true }).first();
+      const outer = view.getByRole('button', { name: 'Side note 1', exact: true }).first();
       await outer.press('Enter');
       await focused(note);
       assert.match(await page.evaluate(() => document.activeElement.textContent), /Note alpha/);
-      await page.locator(note + ':focus').getByRole('button', { name: /^Footnote \d$/ }).press('Enter');
+      await page.locator(note + ':focus').getByRole('button', { name: /^Side note \d$/ }).press('Enter');
       await page.waitForFunction(() => document.activeElement.textContent.includes('Inner note'));
       await page.keyboard.press('Escape');
       await page.waitForFunction(n => document.activeElement.matches('sup button') && document.activeElement.closest(n)?.textContent.includes('Note alpha'), note);
@@ -103,12 +103,12 @@ try {
       await page.waitForFunction(n => document.activeElement.matches('sup button') && !document.activeElement.closest(n), note);
       if (name === 'article') {
         await outer.press('Enter');
-        await view.getByRole('button', { name: 'Back from footnote 1' }).click();
+        await view.getByRole('button', { name: 'Back from side note 1' }).click();
         await focused('p sup button');
       }
     }
     if (name === 'article') {
-      const [cite, item] = await view.locator('.article__references li').first().evaluate(li => [li.querySelector('sup'), li].map(el => el.getBoundingClientRect().height));
+      const [cite, item] = await view.locator('.note-ends li').first().evaluate(li => [li.querySelector('sup'), li].map(el => el.getBoundingClientRect().height));
       assert.ok(item < 2.5 * cite, 'A nested citation stays in its line');
     }
     for (const width of [1100, 760, 420]) {
@@ -119,10 +119,10 @@ try {
     if (name === 'reader') {
       // One shortcut reaches the paragraph being read. Arrows move, Escape returns.
       const press = () => page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+m' : 'Control+Alt+m');
-      const plus = '.reader-add-zone button';
+      const plus = '.note-add-zone button';
       const beside = text => page.waitForFunction(([s, t]) => document.activeElement?.matches(s) &&
         getComputedStyle(document.activeElement).opacity === '1' &&
-        document.activeElement.closest('.reader-anchor').textContent.includes(t), [plus, text]);
+        document.activeElement.closest('.note-anchor').textContent.includes(t), [plus, text]);
       assert.deepEqual(await view.locator(plus).evaluateAll(all => [...new Set(all.map(el => el.tabIndex))]), [-1]);
       for (const width of [1700, 420]) {
         await resize(width);
@@ -135,8 +135,8 @@ try {
         await page.keyboard.press('ArrowUp');
         await beside('Opening words');
         await page.keyboard.press('Escape');
-        await focused('.reader-scroll');
-        const cite = view.getByRole('button', { name: 'Footnote 2', exact: true }).first();
+        await focused('.note-scroll');
+        const cite = view.getByRole('button', { name: 'Side note 2', exact: true }).first();
         await cite.focus();
         await press();
         await beside('Second');
@@ -153,7 +153,7 @@ try {
         await view.getByLabel('Side note', { exact: true }).fill('From the keyboard');
         await view.getByRole('button', { name: 'Add', exact: true }).press('Enter');
         // The citation it started from is off screen, so the page stays here.
-        await focused('.reader-scroll');
+        await focused('.note-scroll');
         assert.equal(await view.getByText('From the keyboard').count(), 1);
         assert.equal(await scroll.evaluate(el => el.scrollWidth - el.clientWidth), 0);
         const undo = () => page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
@@ -164,8 +164,8 @@ try {
         const back = () => page.waitForFunction(() => {
           const el = document.activeElement;
           const box = el.getBoundingClientRect();
-          const around = el.closest('.reader-scroll').getBoundingClientRect();
-          return el.getAttribute('aria-label') === 'Footnote 2' && box.top >= around.top && box.bottom <= around.bottom;
+          const around = el.closest('.note-scroll').getBoundingClientRect();
+          return el.getAttribute('aria-label') === 'Side note 2' && box.top >= around.top && box.bottom <= around.bottom;
         });
         await cite.focus();
         await press();
@@ -192,7 +192,7 @@ try {
         await view.getByLabel('Image caption').fill('Late picture');
         await view.getByRole('button', { name: 'Add', exact: true }).press('Enter');
         await view.locator('figcaption', { hasText: 'Late picture' }).waitFor();
-        assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('.reader-scroll'))), 'Focus stays in the note');
+        assert.ok(await page.evaluate(() => Boolean(document.activeElement.closest('.note-scroll'))), 'Focus stays in the note');
         await undo();
         await view.locator('figcaption', { hasText: 'Late picture' }).waitFor({ state: 'detached' });
       }
@@ -214,7 +214,7 @@ try {
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+w' : 'Control+w');
       await scroll.focus();
       await press();
-      await focused('.reader-scroll');
+      await focused('.note-scroll');
       await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Alt+j' : 'Control+Alt+j');
       await focused(plus);
       await page.keyboard.press('Escape');

@@ -1,0 +1,106 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { WsPath } from '../../contracts/paths';
+import { type Look, LOOKS } from '../../contracts/view-renderers';
+import { excerpt, readNote } from '../../shared/note-html/note';
+import { locate } from './annotations';
+import { drawNote, fill, noteSlots } from './content';
+import { NoteCard } from './NoteCard';
+import { templates } from './templates';
+
+const files = {
+  files: () => ['Notes/a.png' as WsPath, 'Notes/Map.md' as WsPath], subscribe: () => () => {},
+  stat: (path: WsPath) => path === 'Notes/a.png' ? { path, kind: 'file' as const, size: 10, mtimeMs: 1 } : undefined,
+};
+const looks = Object.keys(LOOKS) as Look[];
+function show(look: Look, source: string, path = 'Notes/Field.md' as WsPath) {
+  const note = readNote(source, path);
+  const drawn = drawNote(note, { basePath: path, workspaceId: 'test', files, links: 'click', lines: true });
+  return renderToStaticMarkup(<>{fill(templates[look].layout, noteSlots(note, drawn, true))}</>);
+}
+/** The line a double-click on `text` opens. */
+const lineOf = (page: string, text: string) => Number(/.*data-(?:source|field)-line="(\d+)"/s.exec(page.slice(0, page.indexOf(text)))?.[1]);
+
+describe.each(looks)('the %s look', look => {
+  const { layout, slots } = templates[look];
+
+  it('has one page in one scrolling area, with the title and text', () => {
+    const page = renderToStaticMarkup(<>{fill(layout, { title: () => 'Title', body: () => 'Text' })}</>);
+    expect(page.match(/class="note-scroll/g)).toHaveLength(1);
+    expect(page.match(/<article/g)).toHaveLength(1);
+    expect(page).toMatch(/Title.*Text/s);
+    const shown = ['title', 'summary', 'cover', 'tags', 'facts', 'contents', 'body', 'notes', 'bar', 'pinned', 'edit', 'backlinks'];
+    expect([...slots].filter(slot => !shown.includes(slot))).toEqual([]);
+  });
+
+  it('shows every block once, in order', () => {
+    const page = show(look, '# T\n\nLead.\n\n## One\n\nFirst.\n\n## Two\n\nSecond.');
+    expect([...page.matchAll(/data-prose="(\d+)"/g)].map(m => Number(m[1]))).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('opens the exact source line of a figure, callout, table, property or heading', () => {
+    const page = show(look, '+++\nsummary = "Trip"\n+++\n![One](a.png)\n![Two](a.png)\n\n> [!tip] Heads up\n> Bring water.\n\n<b>raw</b>\n\n| Stop |\n| - |\n| Falls |');
+    expect(['Trip', 'One</figcaption>', 'Two</figcaption>', 'Heads up', 'Bring water.', '&lt;b&gt;', 'Falls'].map(text => lineOf(page, text))).toEqual([2, 4, 5, 7, 8, 10, 12]);
+  });
+
+  it('keeps missing pictures inert, never runs HTML and names citations', () => {
+    const page = show(look, '![Missing](absent.png) text\n\n<script>bad()</script>\n\nA[^x]\n\n[^x]: Note');
+    expect(page).not.toMatch(/<script|absent\.png"/);
+    expect(page).toContain('Missing');
+    expect(page).toContain('aria-label="Side note 1"');
+  });
+
+  it('shows an HTML file with the same parts, without anything that runs', () => {
+    const page = show(look, '<title>Site</title><h1>River</h1><p onclick="x()">Go <a href="Map.md">on</a></p><script>bad()</script><figure><img src="a.png"><figcaption>Dawn</figcaption></figure>', 'Notes/Field.html' as WsPath);
+    expect(page).toMatch(/<h1 class="note-title">River<\/h1>/);
+    expect(page).toContain('data-href="Map.md"');
+    expect(page).toContain('Dawn</figcaption>');
+    expect(page).not.toMatch(/bad\(|onclick|note-remove|data-field=/);
+  });
+});
+
+it('fills the info box with the picture and properties, each with its line', () => {
+  const page = show('article', '---\ncover: a.png\nfirst-seen: "[[Map]]"\nseen: [June, July]\ntags: [ocean]\naliases: Bore\n---\nText');
+  expect(page).toMatch(/note-facts-cover.*Notes\/a\.png/);
+  expect(page).toMatch(/<th scope="row">First seen<\/th><td data-field="first-seen" data-field-line="3"><p><span class="rich-wikilink is-resolved"/);
+  expect(page).toContain('<div><p>June</p></div><div><p>July</p></div>');
+  expect(page).toMatch(/Also known as Bore.*ocean/s);
+  expect(show('article', 'Text')).not.toMatch(/note-facts|<nav|note-ends|note-tags/);
+});
+
+it('takes the cover from a path, a rooted path or a wiki link, and leaves out others', () => {
+  const cover = (value: string) => show('reader', `---\ncover: ${value}\n---\nText`).match(/note-cover.*?<\/figure>/s)?.[0];
+  expect(cover('a.png')).toContain('Notes/a.png');
+  expect(cover('/Notes/a.png')).toEqual(cover('a.png'));
+  expect(cover('"![[a.png|From the trail]]"')).toContain('<figcaption>From the trail</figcaption>');
+  expect(cover('"[[a.png|320]]"')).not.toContain('figcaption');
+  expect([cover('"[[absent.png]]"'), cover('https://example.com/a.png')]).toEqual([undefined, undefined]);
+});
+
+it('keeps linked pictures linked and pictures in a sentence in the text', () => {
+  const page = show('reader', 'See ![Bend](a.png) here.\n\n[![View](a.png)](Map.md)');
+  expect(page).not.toContain('<figure');
+  expect(page).toMatch(/data-href="Map\.md"[^>]*><span class="rich-image"/);
+});
+
+it('shows a board card as an inert wiki page', () => {
+  const card = (text: string) => renderToStaticMarkup(<NoteCard path={'Notes/Field.md' as WsPath} workspaceId="w" files={files} text={text} />);
+  const page = card('---\nsummary: A wave\ntype: Wave\n---\n# Bore\n\nA **bore**[^a] at [Map](Map.md).\n\n![Bird](a.png "Dawn")\n\n## One\n\n## Two\n\n[^a]: Survey');
+  expect(page).toContain('data-testid="card-article"');
+  for (const part of ['Bore</h1>', 'A wave', 'Wave', '<strong>bore</strong>', 'Dawn</figcaption>', 'Survey', '<span>One</span>']) expect(page).toContain(part);
+  expect(page).not.toMatch(/<button|tabindex|role="link"|data-(source|field)-line|data-block="\d/i);
+  expect(card('')).toContain('This note is empty.');
+});
+
+it('previews a linked note by its summary, then its first paragraph', () => {
+  const path = 'A.md' as WsPath;
+  expect(excerpt('---\nsummary: Short\n---\n# Title\n\nText', path)).toBe('Short');
+  expect(excerpt('# Title\n\nFirst *paragraph*.\n\nSecond.', path)).toBe('First paragraph.');
+});
+
+it('reattaches a highlight after edits only when its place is clear', () => {
+  const mark = { id: 'a', offset: 4, quote: 'one', note: '' };
+  expect(['one one', 'zero and one', 'two', 'one or one'].map(text => locate(text, mark))).toEqual([4, 9, -1, -1]);
+  const near = { ...mark, before: 'red ', after: '.' };
+  expect(['new one. red one.', 'new red one. red one.'].map(text => locate(text, near))).toEqual([13, -1]);
+});

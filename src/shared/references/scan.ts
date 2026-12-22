@@ -31,7 +31,8 @@ export function isRelativeTarget(url: string): boolean {
   return url !== '' && !SCHEME.test(url) && !url.startsWith('//') && !url.startsWith('#');
 }
 
-const DEFINITION = /^ {0,3}\[(?:[^\]\\\n]|\\.)+\]:[ \t]*(?:<([^>\n]*)>|(\S+))/;
+/** `[^1]: text` is a side note, not a link target. */
+const DEFINITION = /^ {0,3}\[(?!\^[^\]\s]+\]:)(?:[^\]\\\n]|\\.)+\]:[ \t]*(?:<([^>\n]*)>|(\S+))/;
 const WIKI = /!?\[\[([^\]\n]+?)\]\]/g;
 
 /**

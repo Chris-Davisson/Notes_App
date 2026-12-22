@@ -29,7 +29,7 @@ The view takes `ViewRendererProps` ([`src/contracts/view-renderers.ts`](../../co
 - Performance marks: `markdown:mounted`; `app-shell` marks `markdown:loaded` when a restored session's chunk is ready.
 - **Formatting bar & native right-click menu**: above non-card Markdown notes, renders `FormatToolbar` over `format.ts`'s adapter (text edits in `commands.ts`: `toggleWrap`, `setHeading`, `toggleList`, `toggleCodeBlock`, `setLink`, `toggleQuote`, `insertRule`, `insertTable`). Registers its container with `active-format.ts` (including on embedded `.md` board cards) so main's native right-click **Format** submenu targets only the focused editor.
 
-Footnote insertion uses `shared/article/footnotes.ts` with Reader. The editor applies the marker and definition in one transaction, using CodeMirror offsets and the document line separator.
+Side note insertion (a Markdown footnote) uses `shared/article/footnotes.ts` with Reader. The editor applies the marker and definition in one transaction, using CodeMirror offsets and the document line separator.
 
 ## Dependencies
 

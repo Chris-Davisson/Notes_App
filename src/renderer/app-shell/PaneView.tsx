@@ -4,7 +4,7 @@ import type { CommandRegistry } from '../../contracts/command-palette';
 import type { DeletedFile, HistoryEntry } from '../../contracts/history';
 import type { LayoutCommand, PaneNode, Tab } from '../../contracts/pane-layout';
 import type { FileStat, WsPath } from '../../contracts/paths';
-import type { ViewMode, ViewServices } from '../../contracts/view-renderers';
+import { isLook, type ViewMode, type ViewServices } from '../../contracts/view-renderers';
 import { fileKindOf } from '../../shared/file-kind';
 import { isArticleMarkdown } from '../../shared/article';
 import { isObsidianKanbanMarkdown } from '../../shared/kanban-format';
@@ -76,7 +76,7 @@ export interface PaneViewProps {
   notebookMode?: boolean;
 }
 
-/** Paths whose next opening stays in Markdown even when the note asks for Article view (a just-created article). */
+/** Paths whose next opening stays in Markdown even when the note asks for the Wiki look (a just-created article). */
 const editOnOpen = new Set<WsPath>();
 
 export function openForEditing(path: WsPath) {
@@ -117,7 +117,7 @@ export function PaneView(props: PaneViewProps) {
     pane.focus({ preventScroll: true });
     const focus = getUndoRedo(tab?.id)?.focus;
     if (focus) focus();
-    else pane.querySelector<HTMLElement>('.whiteboard, .nb-page, .kb-root, .article, .studio, iframe, audio, video')?.focus({ preventScroll: true });
+    else pane.querySelector<HTMLElement>('.whiteboard, .nb-page, .kb-root, .note-scroll, .studio, iframe, audio, video')?.focus({ preventScroll: true });
   }, [tab?.id]);
   useImperativeHandle(props.focusEditor, () => focusEditor, [focusEditor]);
   const [conflict, setConflict] = useState<{ disk: FileStat | null } | null>(null);
@@ -152,7 +152,7 @@ export function PaneView(props: PaneViewProps) {
   const switchView = useCallback((view: ViewMode) => tab && dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view }), [tab, pane.id, dispatch]);
 
   // Auto-open Obsidian-format Kanban `.md` files (`kanban-plugin:` frontmatter) in Kanban view, and articles
-  // (`layout: article`) in Article view, once per tab+path, while still letting the user switch that tab back.
+  // (`layout: article`) in the Wiki look, once per tab+path, while still letting the user switch that tab back.
   const engine = useContext(ThemeContext);
   const checkedKanbanRef = useRef(new Set<string>());
   useEffect(() => {
@@ -161,7 +161,7 @@ export function PaneView(props: PaneViewProps) {
     const key = `${tab.id}:${content.path}`;
     if (checkedKanbanRef.current.has(key)) return;
     checkedKanbanRef.current.add(key);
-    if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && content.view !== 'article' && content.view !== 'reader')) return;
+    if (editOnOpen.delete(content.path) || (content.view !== 'markdown' && !isLook(content.view))) return;
     if (isObsidianKanbanMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'kanban' });
     else if (content.view === 'markdown' && !defaultView && !engine?.settings()?.defaultViews?.[extensionOf(content.path) ?? ''] && isArticleMarkdown(buffer.text)) dispatch({ type: 'setView', pane: pane.id, tab: tab.id, view: 'article' });
   }, [tab, content, buffer, pane.id, dispatch, defaultView]);
@@ -171,7 +171,7 @@ export function PaneView(props: PaneViewProps) {
     conflict && <ConflictBar path={path} disk={conflict.disk} collapsed={isCollapsed} onResolve={(choice) => void buffers.resolveConflict(path, choice)} onExpand={() => fatigue.expand(path)} />;
 
   const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
-  const noteViews = allowedViews.includes('reader');
+  const noteViews = path !== null && fileKindOf(path) === 'note' && allowedViews.some(isLook);
   const visibleViews = notebookMode && !noteViews && path && viewRuleFor(path).default !== 'code' ? allowedViews.filter((v) => v !== 'code') : allowedViews;
   const view = content?.type === 'file' ? content.view : undefined;
   const alternate = visibleViews.find((v) => v !== view);
@@ -308,8 +308,8 @@ export function PaneView(props: PaneViewProps) {
           }}>
           {compact && actions}
           {content?.type === 'file' && visibleViews.length > 1 && (
-            <span className="app-shell__views" role="group" aria-label="View">
-              {visibleViews.map((v) => (
+            [visibleViews.filter((v) => !isLook(v)), visibleViews.filter(isLook)].map((group, i) => group.length > 0 && <span key={i} className="app-shell__views" role="group" aria-label={i ? 'Look' : 'View'}>
+              {group.map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -321,7 +321,7 @@ export function PaneView(props: PaneViewProps) {
                   {viewLabelFor(content.path, v)}
                 </button>
               ))}
-            </span>
+            </span>)
           )}
           {noteViews && content?.type === 'file' && (
             <label className="pane-default-view" title={defaultView === content.view

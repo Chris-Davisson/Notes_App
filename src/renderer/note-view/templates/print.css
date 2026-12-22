@@ -1,0 +1,40 @@
+/*
+ * The Print look: one white sheet, black serif type, notes at the end. It adds
+ * no app code, so it is also the example to copy for a new look.
+ */
+.look-print {
+  --paper: var(--reader-white);
+  --ink: var(--reader-black);
+  --link: var(--reader-link);
+  color-scheme: light;
+}
+.look-print .note-scroll { background: var(--tint); }
+.look-print .note-page {
+  width: min(100% - 2 * var(--space-3), 50rem);
+  margin: var(--space-6) auto;
+  padding: clamp(var(--space-6), 9cqw, 6rem);
+  font: var(--font-size-lg)/1.5 var(--reader-book);
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: var(--shadow-md);
+}
+.look-print header { margin-bottom: 2.5em; text-align: center; }
+.look-print .note-title { margin: 0; font-size: 2em; line-height: 1.15; }
+.look-print .note-summary { max-width: 36em; margin: 1em auto 0; font-style: italic; color: var(--muted); }
+.look-print [data-prose] > p { margin: 0 0 0.8em; hyphens: auto; }
+.look-print [data-prose] :is(h1, h2, h3, h4) { margin: 1.6em 0 0.5em; font-size: 1.15em; }
+.look-print [data-prose] h1 { font-size: 1.4em; }
+.look-print [data-prose] :is(h3, h4) { font-size: 1em; font-style: italic; }
+.look-print :is(code, pre, .rich-callout, th) { background: var(--tint); }
+.look-print pre { border-color: transparent; }
+.look-print blockquote { color: var(--ink); border-color: var(--muted); }
+.look-print [role=link] { color: var(--link); }
+.look-print table { width: 100%; font-size: 0.9em; }
+.look-print :is(th, td) { text-align: left; background: none; border: none; border-bottom: var(--rule); }
+.look-print th { border-bottom-color: var(--ink); }
+.look-print .note-cover, .look-print .note-figures { margin-block: 1.5em; }
+.look-print .rich-image img { max-height: 36rem; margin-inline: auto; border-radius: 0; }
+.look-print figcaption { margin-top: 0.6em; font-size: 0.85em; font-style: italic; }
+.look-print .note-cite { font-size: 0.7em; line-height: 0; }
+.look-print .note-ends { margin-top: 3em; padding-top: 1em; font-size: 0.85em; border-top: var(--rule); }
+.look-print .note-ends h2 { margin-top: 0; font-size: 1em; }

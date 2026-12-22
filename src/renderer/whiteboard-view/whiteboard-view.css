@@ -180,7 +180,7 @@
   cursor: pointer;
 }
 
-/* Note cards: the Article switch shows the note as a wiki page (article-view's ArticleCard). */
+/* Note cards: the Wiki switch shows the note as a wiki page (note-view's NoteCard). */
 .wb-file__view {
   color: var(--color-text-muted);
   border-radius: var(--radius-sm);

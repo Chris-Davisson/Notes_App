@@ -170,7 +170,7 @@ try {
   assert.match(savedMd, /## Propulsion\n\n!\[Propulsion\]\(\.\.\/assets\/svg\/solar-sail\/propulsion-icon\.svg\)\n\nPhotons/);
 
   // 4. Right-click the Article header to generate an Infobox icon, then Undo it.
-  await by('article-view').locator('.article__header').click({ button: 'right' });
+  await by('article-view').locator('.note-page > header').click({ button: 'right' });
   await by('article-context-menu').waitFor();
   await by('article-menu-task-generate-icon').click();
   await by('llm-done').waitFor();

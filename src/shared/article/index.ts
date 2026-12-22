@@ -217,7 +217,7 @@ const linkLine = (l: ArticleLink) => `- [${escapeLinkLabel(l.label)}](${l.href})
 /**
  * A complete article note: `layout: article` and the header properties, one
  * property per info box fact, `# Title`, the lead, the sections, then
- * See also and Sources as link lists. Opens in Article view.
+ * See also and Sources as link lists. Opens in the Wiki look.
  */
 export function articleMarkdown(spec: ArticleSpec): string {
   const fm = ['---', 'layout: article'];

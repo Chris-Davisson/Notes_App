@@ -10,7 +10,7 @@ The working tree includes the rollback to the lower Markdown editor and new Read
 
 ## What shipped
 
-Reader, Wiki and Wiki cards use [prepareNote](../src/renderer/article-view/prepare.ts) because both builders repeated the same parsing, header handling, block selection and definition lookup. Each build derives its data from the current Markdown text. Nothing persists a second document, and no files need conversion. Each view still chooses its own layout and renders safe React elements. Wiki keeps source excerpts for article tasks.
+Reader, Wiki and Wiki cards use a shared `prepareNote` (now [readNote](../src/shared/note-html/note.ts)) because both builders repeated the same parsing, header handling, block selection and definition lookup. Each build derives its data from the current Markdown text. Nothing persists a second document, and no files need conversion. Each view still chooses its own layout and renders safe React elements. Wiki keeps source excerpts for article tasks.
 
 - A title property wins. Otherwise the first visible block can supply an H1, followed by a filename fallback. A distinct leading H1 stays in the body. Comparison uses plain heading text, NFC, whitespace and case normalization. Only top-level H1 through H3 enter navigation.
 - Standalone figures prefer explicit image titles, then descriptive alt text or wiki aliases. Filenames, generic labels and numeric sizes are suppressed as fallback captions. The existing resolver handles images. Reader chooses side or inline placement. Wiki keeps inline figures and the info box. Cards have no reading controls.

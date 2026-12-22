@@ -4,6 +4,7 @@ import type { BufferStore } from '../../contracts/buffer-store';
 import type { WsPath } from '../../contracts/paths';
 import type { ViewRendererProps } from '../../contracts/view-renderers';
 import { behavior } from '../../shared/config';
+import { fileKindOf } from '../../shared/file-kind';
 import { joinNoteHistory, ReadingHistory } from '../markdown-view/note-history';
 import { registerUndoRedo, undoKeys } from './undo-redo';
 
@@ -34,7 +35,7 @@ function useNoteHistory(path: WsPath, buffers: BufferStore, viewKey: string | un
   }));
   useEffect(() => {
     const buffer = buffers.get(path);
-    if (readOnly || !buffer) return;
+    if (readOnly || !buffer || fileKindOf(path) !== 'note') return;
     const notify = () => listeners.forEach(fn => fn());
     const joined = joinNoteHistory(buffers, path, seed =>
       new ReadingHistory(buffer.text, buffer.eol, seed, text => buffers.edit(path, text, 'user'), notify));
@@ -81,8 +82,8 @@ function usePageText(path: WsPath, buffers: BufferStore) {
   return [text, show] as const;
 }
 
-/** Reading surfaces stay formatted. The optional lower pane edits the complete note. */
-export function ReadingPane({ path, services, viewKey, children }: ViewRendererProps & { children(props: ReadingProps): ReactNode }) {
+/** Reading surfaces stay formatted. The optional lower pane edits the complete note. An HTML file is edited as Code instead. */
+export function ReadingPane({ path, services, viewKey, onSwitchView, children }: ViewRendererProps & { children(props: ReadingProps): ReactNode }) {
   const { buffers } = services;
   const [source, show] = usePageText(path, buffers);
   const root = useRef<HTMLDivElement>(null);
@@ -90,18 +91,19 @@ export function ReadingPane({ path, services, viewKey, children }: ViewRendererP
   const history = useNoteHistory(path, buffers, request ? undefined : viewKey);
   const done = () => {
     setRequest(null);
-    root.current?.querySelector<HTMLElement>('.reader-scroll, .article')?.focus({ preventScroll: true });
+    root.current?.querySelector<HTMLElement>('.note-scroll')?.focus({ preventScroll: true });
   };
   const open = (target?: HTMLElement) => {
-    if (buffers.get(path)?.state === 'readOnly') return;
+    if (buffers.get(path)?.state === 'readOnly' || fileKindOf(path) !== 'note') return;
     const line = Number(target?.dataset.sourceLine ?? target?.dataset.fieldLine ?? 1);
     setRequest({ line });
     if (target) requestAnimationFrame(() => target.scrollIntoView({ block: 'nearest' }));
   };
   const onEdit = () => {
+    if (fileKindOf(path) !== 'note') return onSwitchView('code');
     const pane = root.current!;
-    const top = pane.querySelector('.reader-scroll, .article')!.getBoundingClientRect().top;
-    const blocks = [...pane.querySelectorAll<HTMLElement>('[data-prose] [data-source-line], .article__body [data-source-line]')];
+    const top = pane.querySelector('.note-scroll')!.getBoundingClientRect().top;
+    const blocks = [...pane.querySelectorAll<HTMLElement>('[data-prose] [data-source-line]')];
     open(blocks.find(el => el.getBoundingClientRect().bottom > top) ?? blocks[0]);
   };
   /** Bring a waiting page up to date before a click or key acts on it. */
@@ -113,7 +115,7 @@ export function ReadingPane({ path, services, viewKey, children }: ViewRendererP
       onKeyDown={request ? undefined : e => undoKeys(e, history.undo, history.redo)}
       onDoubleClick={e => {
         const el = e.target as Element;
-        if (el.closest('button, a, [role=link], input, textarea, .reading-editor, .reader img, .reader-preview')) return;
+        if (el.closest('button, a, [role=link], input, textarea, .reading-editor, .note img, .note-preview')) return;
         const block = el.closest<HTMLElement>('[data-source-line], [data-field]');
         if (block && root.current?.contains(block)) open(block);
       }}>

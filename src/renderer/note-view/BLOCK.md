@@ -1,0 +1,59 @@
+# note-view
+
+> **Process:** renderer.
+
+## Purpose
+
+Show a Markdown or HTML file as formatted HTML in one of several looks. Reader, Wiki and Print are templates over the same HTML tree and share one view.
+
+## Contract
+
+`NoteView` accepts `ViewRendererProps` for the modes in `LOOKS` ([`src/contracts/view-renderers.ts`](../../contracts/view-renderers.ts)). `ReadingPane` holds the lower Markdown editor and passes the source, undo history and Edit. `NoteCard` shows a note as an inert wiki card on a Page or Canvas. `draw` turns HTML nodes into React for every formatted view, including board text.
+
+## Adding a look
+
+1. Add its name to `LOOKS`. The key is saved with tabs and default views, so keep it once released.
+2. Add `<name>.html` and `<name>.css` to `templates/`, and import the stylesheet in `templates/index.ts`. Start its selectors with `.look-<name>`.
+
+Print is the smallest example. `looks.test.tsx` checks each look automatically.
+
+The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the page. A `<header>` in the article marks where reading starts. Other elements keep their tag and class. A wrapper whose slots are all empty is left out.
+
+| Slot | Shows | Attributes |
+| --- | --- | --- |
+| `<note-title>`, `<note-summary>`, `<note-tags>` | The title, summary, and aliases with tags | |
+| `<note-cover>` | The `image` or `cover` property | |
+| `<note-facts>` | An info box of the other properties | `cover` includes the picture |
+| `<note-contents>` | Headings through level three | `title` lists the title first, `heading` names the list, `smooth` animates jumps |
+| `<note-body>` | The text | `part="lead"` stops at the first heading, `part="rest"` starts there |
+| `<note-notes>` | Side notes in a list | `heading` |
+| `<note-backlinks>` | Notes that link here | `heading` |
+| `<note-edit>` | The Edit button | |
+| `<note-bar>` | A toolbar | `show` picks from `contents place time edit appearance` |
+| `<note-pinned>` | A pinned preview | |
+
+`data-tools` on `<article>` turns on `margin` (side notes and pictures, with + and ×), `highlights`, `previews` and `tasks` (local AI tasks on right-click). A stylesheet with margins beside the page sets `--beside: 1` on `.note-page` at that width, which lets previews open on hover.
+
+## Behavior
+
+- The HTML comes from [`src/shared/note-html`](../../shared/note-html/note.ts), built from the file in memory and never saved. Markdown and HTML share its rules for titles, figures, sections and note numbers. HTML goes through an allowlist. Scripts, styles, forms, frames, `nav` and event handlers are dropped.
+- Elements carry their source line. A double-click opens the lower Markdown editor there. HTML files are read-only in a look, and Edit opens their code.
+- Citations open the note beside the block when the look has margins, otherwise the note in the list. Escape and ↩ go back. Contents moves the focus with the page.
+- `layout.ts` keeps the place by block. Each tab keeps its own place through edits and changes of look, and the last one is saved for the next opening. It also stacks margin groups and estimates remaining time at 230 words per minute.
+- `margin.ts` changes the Markdown. × removes the direct citations of a note in that block. Once nothing cites a note, its definition goes, along with notes that only it cited. A note nothing cited beforehand stays.
+- `margin-keys.ts` holds the `addToMargin` command (Mod+Alt+M), which app-shell registers. Up and Down move between paragraphs and Escape goes back. The + buttons are not Tab stops.
+- `annotations.ts` anchors highlights to a quote, offset and up to 32 characters of context on each side. Unmatched highlights stay at the end of the page.
+- `preferences.tsx` offers paper colors and type settings where the toolbar has `appearance`. They are stored in `reader.preferences`, and places and highlights in `reading.places`.
+- `task-menu.tsx` finds the section, paragraph, lead or info box under a right-click. Without an applicable task, the native menu opens.
+
+## Dependencies
+
+buffer-store, reference-index (through IPC), view-renderers, markdown-view, rich-editor (link resolution, `rich-doc.css`), md-bridge
+
+## Budget rows owned
+
+none
+
+## Tests
+
+`src/shared/note-html/note-html.test.ts` covers both sources, positions, numbering and hostile or broken HTML. `looks.test.tsx` runs the same checks on every template and covers cards, covers, previews and highlight relocation. `margin.test.ts` covers side note and image edits. In `scripts/desktop/`, `looks.mjs` covers Print, HTML files and changing looks, `reader.mjs` covers Reader and restarts, `reading-navigation.mjs` covers contents, citations, source jumps and narrow panes, and `reading-undo.mjs` covers undo across the page and the editor.

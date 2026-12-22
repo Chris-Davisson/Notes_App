@@ -2,7 +2,7 @@
 
 Notes App runs as a single-window Electron application. This page maps the window, workspace services, file formats and build outputs. The [block inventory](docs/VISION.md#block-inventory) links to each component’s contracts and tests.
 
-Implemented: `access`, `sync`, `workspace-scanner`, `watcher`, `write-path`, `rich-docs`, `history`, `operation-stack`, `reference-index`, `media-protocol`, `buffer-store`, `file-tree`, `code-view`, `conflict-bar`, `history-view`, `broken-references`, `canvas-document`, `whiteboard-view`, `view-renderers`, `pane-layout`, `command-palette`, `theme-engine`, `app-shell`, `md-bridge`, `rich-editor`, `markdown-view`, `web-sandbox`, `web-view`, `terminal-host`, `terminal-view`, `text-index`, `agent-support`, `llm`, `context-bundler`, `search-view`, `links-panel`, `article-view`, and `reader-view`.
+Implemented: `access`, `sync`, `workspace-scanner`, `watcher`, `write-path`, `rich-docs`, `history`, `operation-stack`, `reference-index`, `media-protocol`, `buffer-store`, `file-tree`, `code-view`, `conflict-bar`, `history-view`, `broken-references`, `canvas-document`, `whiteboard-view`, `view-renderers`, `pane-layout`, `command-palette`, `theme-engine`, `app-shell`, `md-bridge`, `rich-editor`, `markdown-view`, `web-sandbox`, `web-view`, `terminal-host`, `terminal-view`, `text-index`, `agent-support`, `llm`, `context-bundler`, `search-view`, `links-panel`, and `note-view`.
 
 ---
 
@@ -51,14 +51,14 @@ Views that need text share one `FileBuffer` per open path.
 
 | Extension / Kind | Default View | Switchable Views | Notes |
 | :--- | :--- | :--- | :--- |
-| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `reader` (Reader), `article` (Article), `code` (Text) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, a read-only wiki page (`ArticleView`, `src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
+| `.md`, `.markdown`, `.mdx` | `markdown` (Markdown) | `code` (Text), and the looks `reader` (Reader), `article` (Wiki), `print` (Print) | CodeMirror live preview over raw file text; no Rich view. Notes with `layout: article` frontmatter auto-open in `article`, the Wiki look (`src/shared/article`). Obsidian `kanban-plugin:` YAML frontmatter takes precedence. These notes auto-open in `kanban` and offer `Kanban` alongside `Markdown` / `Text` |
 | `.txt` | `code` (Text) | — | Plain text in Monaco with a CodeMirror fallback |
 | `.docx` | `rich` (Rich) | `markdown`, `media` | Read/written as Markdown via `src/main/rich-docs`; `media` shows Office preview |
 | `.rtf` | `rich` (Rich) | `markdown` | Read/written as Markdown via `src/main/rich-docs` |
 | `.page` | `page` (Page) | `board`, `code` | Scrollable paper sheet over JSON Canvas 1.0 (`NotebookPageView`) |
 | `.canvas` | `board` (Board) | `page`, `code` | Infinite zoomable whiteboard over JSON Canvas 1.0 (`WhiteboardView`) |
 | `.kanban` | `kanban` (Kanban) | `markdown`, `code` | Obsidian-compatible plain-Markdown Kanban board (`KanbanView`, `src/shared/kanban-format`) |
-| `.html`, `.htm` | `web` (Web) | `code` | Sandboxed `workspace-web://` frame with live reload and optional grants |
+| `.html`, `.htm` | `web` (Web) | `code`, and the looks | Sandboxed `workspace-web://` frame with live reload and optional grants |
 | `.csv`, `.tsv`, `.psv`, `.jsonl`, `.ndjson`, `.ipynb`, `.mermaid`, `.mmd`, `.excalidraw`, `.svg`, `.obj`, `.ply`, `.geojson`, `.ics`, `.vcf`, `.eml` | `media` (Preview) | `code` | Interactive Data/Media studios over buffer (spreadsheet, notebook, diagram, 3D, etc.) |
 | `.json`, `.har`, `.webmanifest` | `code` (Code) | `media` | Monaco source with switchable interactive tree/GeoJSON explorer |
 | Images, video, audio, PDF, fonts, `.stl`, archives (`.zip`/`.tar`/`.gz`), Office/EPUB, `.sqlite`/`.db`, `.wasm`, binary | `media` (Preview) | — | Streamed via `canvas-file://` or inspected via read-only `write-path` IPCs. PDFs and EPUBs reopen where you left off and keep bookmarks (`reading-places.ts`) |
@@ -68,9 +68,9 @@ In Notebook, the pane header shows Code only for extensions that default to Code
 
 ---
 
-### Markdown reading views
+### Looks
 
-Reader, Wiki and article cards share the stateless `prepareNote` in `src/renderer/article-view/prepare.ts`. Each build derives its structure from the current Markdown buffer using the existing mdast parser. Positions are UTF-16 offsets into the complete file. The views render safe React elements and own their layouts. The lower Markdown editor and margin commands write source edits. Appearance and highlight anchors remain in workspace state. See [Phase 1](docs/document-model-phase-1.md).
+A Markdown or HTML file becomes one semantic HTML tree in memory (`src/shared/note-html`), and a template places its parts (`src/renderer/note-view/templates`). Reader, Wiki, Print and wiki cards differ only in their template. The tree is rebuilt from the current buffer and never saved. Positions are UTF-16 offsets into the complete file. The tree is drawn as React elements, and board text uses the same drawing. The lower Markdown editor and margin commands write source edits. Appearance and highlight anchors remain in workspace state. See [Notes as HTML templates](docs/note-templates.md).
 
 ## 2. Process boundaries
 
@@ -176,7 +176,7 @@ An active editable file tab handles Undo and Redo while its tab label has focus.
 - **`NotebookPageView` (`.page`, also switchable on `.canvas`):** 100%-scale native-scroll paper sheet with click-to-rename title, click-anywhere borderless auto-height text columns (`pageColumnWidthPx`) edited as raw plain text and rendered as Markdown only on blur (preserving single Enter line breaks and extra blank lines via `preserveLineBreaks`), auto-deletion of empty columns on blur/embed-click/drag-other/unmount, hover drag bar with snap guides, east width resize grip, live in-place embeds, interactive rendered task checkboxes (`toggleMarkdownTask`), `Ctrl/Cmd+Click` wikilinks & links, local `Mod+Z`/`Mod+Shift+Z`/`Ctrl+Y` undo/redo, VS Code-style text shortcuts (`Mod+Enter`/`Mod+Shift+Enter`, `Alt+Up/Down`, `Alt+Shift+Up/Down`, `Mod+Shift+K`, `Mod+L`, `Tab`/`Shift+Tab`), and section layout shortcuts (`Ctrl+Up/Down`, `Ctrl+Alt+Left/Right`, `Mod+Shift+L`/`Alt+Shift+F`, `Delete`).
 - **`KanbanView` (`.kanban`, and `.md` with `kanban-plugin:` frontmatter):** Obsidian-compatible plain-Markdown Kanban board (`src/shared/kanban-format`) over a live `FileBuffer`, with Board/List layouts, drag-and-drop cards & lanes, `**Complete**` auto-checking lanes, WIP limits, due dates (`@{YYYY-MM-DD}`), `#tag` filters, clickable links, *New note from card*, Archive drawer, and `%% kanban:settings` JSON persistence.
 
-- **Note cards as articles:** on both `.canvas` and `.page`, a Markdown file card shows its note as a wiki article (article-view's `ArticleCard`, passed in as `renderArticle`) when the note has `layout: article` or the card's **Article** switch is on (`x-view` on the node). Entering the card edits the note in Markdown.
+- **Note cards as articles:** on both `.canvas` and `.page`, a Markdown file card shows its note as a wiki article (note-view's `NoteCard`, passed in as `renderArticle`) when the note has `layout: article` or the card's **Wiki** switch is on (`x-view` on the node). Entering the card edits the note in Markdown.
 
 ### Linked tasks and context previews
 

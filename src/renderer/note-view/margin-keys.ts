@@ -1,14 +1,14 @@
 import type { Command } from '../../contracts/command-palette';
 
 /**
- * Block: reader-view. Keyboard access to the + beside each paragraph. One
+ * Block: note-view. Keyboard access to the + beside each paragraph. One
  * command goes to the paragraph being read, so none of them is a Tab stop.
  */
 const readers = new Map<HTMLElement, () => void>();
 
 /** The Reader in the active pane, while its margin can change. */
 const target = () => [...readers].find(([el]) =>
-  el.dataset.change === 'true' && el.closest('.pane.is-active') && el.querySelector('.reader-add-zone'))?.[1];
+  el.dataset.change === 'true' && el.closest('.pane.is-active') && el.querySelector('.note-add-zone'))?.[1];
 
 /** App-shell registers this, so Settings lists the shortcut without a Reader open. */
 export const marginCommand: Command = {
@@ -20,7 +20,7 @@ export function holdMargin(reader: HTMLElement, start: () => void) {
   return () => { readers.delete(reader); };
 }
 
-const buttons = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('.reader-add-zone button')];
+const buttons = (page: HTMLElement) => [...page.querySelectorAll<HTMLElement>('.note-add-zone button')];
 
 export function onScreen(el: Element, viewport: HTMLElement) {
   const box = el.getBoundingClientRect();
@@ -36,7 +36,7 @@ export function focusMargin(page: HTMLElement, viewport: HTMLElement) {
   const here = focused && onScreen(focused, viewport)
     ? all.find(b => focused.contains(b) || focused.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
     // Skip a paragraph with only its last line still showing.
-    : all.find(b => b.closest('.reader-anchor')!.getBoundingClientRect().bottom > top + b.offsetHeight);
+    : all.find(b => b.closest('.note-anchor')!.getBoundingClientRect().bottom > top + b.offsetHeight);
   (here ?? all.at(-1))?.focus();
 }
 

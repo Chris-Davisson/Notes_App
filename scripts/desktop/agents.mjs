@@ -198,8 +198,8 @@ try {
   if (!ideasOpen) await ideas.click();
   await page.locator('.file-tree__row[data-path="Ideas/Launch plan.md"]').click();
   await page.getByTestId('article-infobox').filter({ hasText: 'Target date' }).waitFor();
-  await page.locator('.article__infobox img').waitFor();
-  await page.locator('.article__contents').first().waitFor({ state: 'attached' });
+  await page.locator('.note-facts img').waitFor();
+  await page.locator('.note-contents').first().waitFor({ state: 'attached' });
   console.log('OK  Wiki article created over MCP and opened in Article view');
   if (!ideasOpen) await ideas.click();
   await settings();

@@ -1,0 +1,228 @@
+/*
+ * The Wiki look, in the app's own colours. The column is the Markdown editor's
+ * writing width, so switching views keeps the text in place. Titles and
+ * section headings are serif, with a rule under each section heading.
+ */
+.look-article {
+  --paper: var(--color-surface);
+  --ink: var(--color-text);
+  --link: var(--color-accent);
+  --muted: var(--color-text-muted);
+  color-scheme: inherit;
+  background: none;
+  font: var(--font-size-md)/var(--font-line-height) var(--font-ui);
+}
+.wiki-layout {
+  display: grid;
+  grid-template-columns: minmax(0, var(--size-writing-width));
+  justify-content: center;
+  column-gap: var(--space-8);
+  padding: var(--space-6) clamp(var(--ui-gutter), 5%, var(--space-8)) var(--size-page-trail);
+}
+.wiki-rail { display: none; }
+/* The page always takes the writing column, never the rail's. */
+.look-article .note-page { grid-column: -2; }
+
+@container note (width >= 78em) {
+  /* A note without contents stays centered. */
+  .wiki-layout:has(> .wiki-rail) { grid-template-columns: var(--size-article-rail) minmax(0, var(--size-writing-width)); }
+  .wiki-rail {
+    position: sticky;
+    top: var(--space-6);
+    display: block;
+    align-self: start;
+    max-height: calc(100cqh - 2 * var(--size-header-height));
+    overflow-y: auto;
+  }
+}
+
+.look-article .note-page > header {
+  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-3);
+  border-bottom: var(--ui-rule);
+}
+.wiki-title-row { display: flex; gap: var(--space-4); align-items: baseline; justify-content: space-between; }
+.look-article .note-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: calc(var(--font-size-2xl) * 1.3);
+  font-weight: var(--font-weight-normal);
+  line-height: 1.15;
+}
+.look-article .note-edit {
+  flex: none;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  border: var(--ui-rule);
+  border-radius: var(--radius-md);
+}
+.look-article button:is(.note-edit, .note-contents *, .note-backlinks *):hover {
+  color: var(--color-text);
+  text-decoration: none;
+  background-color: var(--color-surface-hover);
+}
+.look-article .note-summary { margin: var(--space-2) 0 0; color: var(--color-text-muted); }
+.note-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-xs);
+  color: var(--color-text-faint);
+}
+.note-aliases { margin-right: var(--space-2); font-style: italic; }
+.note-tag {
+  padding: 0 var(--space-2);
+  color: var(--color-accent-strong);
+  background-color: var(--ui-active);
+  border-radius: var(--radius-pill);
+}
+
+.wiki-body { display: flow-root; }
+.wiki-body [data-prose] :is(h1, h2, h3), .is-card .wiki-body :is(h1, h2, h3) { scroll-margin-top: var(--space-6); }
+.wiki-body :is(h1, h2) {
+  /* Its own formatting context, so the rule stops at the info box. */
+  display: flow-root;
+  padding-bottom: 0.2em;
+  font-family: var(--font-serif);
+  font-size: 1.55em;
+  font-weight: var(--font-weight-normal);
+  border-bottom: var(--ui-rule);
+}
+.wiki-body h2 { margin-top: 1.6em; }
+.look-article [role=link]:hover { text-decoration-color: currentColor; }
+.look-article .note-empty { font-style: italic; color: var(--color-text-faint); }
+.look-article .note-figures { margin-block: 1em; }
+.look-article figcaption { margin-top: var(--space-1); font-size: var(--font-size-sm); }
+.look-article .note-cite > *::before { content: '['; }
+.look-article .note-cite > *::after { content: ']'; }
+
+/* Info box: the picture and the other properties, beside the lead. */
+.wiki-body .note-facts {
+  float: right;
+  clear: right;
+  width: var(--size-infobox-width);
+  max-width: 45%;
+  margin: 0 0 var(--space-4) var(--space-6);
+  font-size: var(--font-size-sm);
+  background-color: var(--color-surface);
+  border: var(--ui-rule);
+  border-radius: var(--radius-lg);
+  border-collapse: separate;
+  border-spacing: 0;
+  overflow: hidden;
+}
+.wiki-body .note-facts :is(th, td) {
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  text-align: left;
+  background: none;
+  border: none;
+  border-top: var(--ui-rule);
+}
+.wiki-body .note-facts th[scope="row"] { width: 40%; font-weight: var(--font-weight-medium); color: var(--color-text-muted); }
+.wiki-body .note-facts thead th {
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-serif);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-bold);
+  text-align: center;
+  background-color: var(--ui-active);
+  border-top: none;
+}
+.wiki-body .note-facts p { margin: 0; }
+.wiki-body .note-facts .note-facts-cover { padding: var(--space-2); }
+.note-facts-cover img { margin: 0 auto; border-radius: var(--radius-md); }
+.note-facts-cover .svg-sequence { display: block; }
+
+@container note (width < 40em) {
+  .wiki-body .note-facts { float: none; width: 100%; max-width: none; margin: 0 0 var(--space-4); }
+}
+
+/* Contents: in the side rail on wide panes, as a box after the lead otherwise. */
+.wiki-contents {
+  display: inline-block;
+  min-width: min(100%, var(--size-infobox-width));
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3);
+  background-color: var(--color-surface);
+  border: var(--ui-rule);
+  border-radius: var(--radius-lg);
+}
+@container note (width >= 78em) {
+  .wiki-contents { display: none; }
+}
+.look-article .note-contents { font-size: var(--font-size-sm); }
+.look-article .note-contents-heading {
+  display: flex;
+  gap: var(--ui-gap);
+  align-items: center;
+  margin: 0 0 var(--space-2);
+  padding-inline: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+.look-article .note-contents :is(ol, li) { margin: 0; padding: 0; }
+.look-article .note-contents button {
+  padding: var(--space-1) var(--space-2);
+  padding-left: calc(var(--space-2) + var(--level, 0) * var(--space-3));
+  line-height: 1.35;
+  color: var(--color-text-muted);
+  border-radius: var(--radius-md);
+}
+.wiki-rail .note-contents button[aria-current] { color: var(--color-text); box-shadow: inset var(--size-binder-stripe) 0 0 var(--color-accent); }
+
+/* Side notes, then every note that links here. */
+.look-article :is(.note-ends, .note-backlinks) {
+  clear: both;
+  margin-top: var(--space-8);
+  padding-top: var(--space-4);
+  border-top: var(--ui-rule);
+}
+.look-article :is(.note-ends, .note-backlinks) h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-bold);
+  color: var(--color-text-muted);
+}
+.look-article .note-backlinks ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16em), 1fr));
+  gap: var(--space-1);
+  /* Icons line up with the body text; the hover fill reaches into the margin. */
+  margin: 0 calc(-1 * var(--ui-gap));
+  padding: 0;
+  list-style: none;
+}
+.look-article .note-backlinks button {
+  display: flex;
+  gap: var(--ui-gap);
+  align-items: center;
+  width: 100%;
+  min-height: var(--ui-control);
+  padding: var(--space-1) var(--ui-gap);
+  font-size: var(--font-size-sm);
+  color: var(--color-text-muted);
+  border-radius: var(--radius-md);
+}
+.note-backlinks button > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-backlink-folder { margin-left: auto; font-size: var(--font-size-xs); color: var(--color-text-faint); white-space: nowrap; }
+
+/* A note card on a Page or Canvas (NoteCard): the same page at card size, clipped like other card previews. */
+.look-article.is-card {
+  --rich-size: var(--font-size-sm);
+  display: block;
+  height: auto;
+  max-height: 100%;
+  overflow: hidden;
+  container-type: inline-size;
+  font-size: var(--font-size-sm);
+}
+.is-card .note-scroll { overflow: visible; }
+.is-card .wiki-layout { display: block; padding: 0; }
+.is-card .wiki-rail { display: none; }
+.is-card .wiki-contents { display: inline-block; }
+.look-article.is-card .note-page > header { margin-bottom: var(--space-3); padding-bottom: var(--space-2); }
+.is-card .note-title { font-size: var(--font-size-2xl); }

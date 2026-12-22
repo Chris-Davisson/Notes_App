@@ -34,6 +34,11 @@ describe('reference scanners', () => {
     for (const r of refs) expect(text.slice(r.range.start, r.range.end)).toBe(r.raw);
   });
 
+  it('read a side note as text, with only the links inside it', () => {
+    const text = 'A[^1] B[^long-name]\n\n[^1]: Survey of 1987.\n[^long-name]: See [map](Map.md) and [[Lake]].\n[^not a note]: ./c.md';
+    expect(scanMarkdown(text).map((r) => [r.kind, r.raw])).toEqual([['wikiLink', 'Lake'], ['mdLink', 'Map.md'], ['mdDefinition', './c.md']]);
+  });
+
   it('find relative href and src in HTML, skipping comments, fragments and schemes', () => {
     const html = `<link href="./style.css"><!-- <img src="old.png"> --><a href='#top'>x</a><img src=pic.png><a href="https://x">y</a><img src="data:a">`;
     const refs = scanHtml(html);

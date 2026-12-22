@@ -1,5 +1,5 @@
 /**
- * Block: article-view. Keyboard movement shared by Reader and Wiki. The
+ * Block: note-view. Keyboard movement shared by Reader and Wiki. The
  * page and the focus move together, so Tab continues from what you chose.
  */
 export function jumpTo(el: HTMLElement, smooth = false) {

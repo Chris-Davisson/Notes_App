@@ -51,7 +51,7 @@ export function MarginDialog({ files, path, source, anchor, apply, close }: Prop
     } finally { setBusy(false); }
   };
   return (
-    <dialog ref={dialog} className="reader-add-dialog" aria-label="Add to margin" onCancel={close} onKeyDown={e => e.stopPropagation()}>
+    <dialog ref={dialog} className="note-add-dialog" aria-label="Add to margin" onCancel={close} onKeyDown={e => e.stopPropagation()}>
       <form onSubmit={e => { e.preventDefault(); void submit(); }}>
         <strong>Add to margin</strong>
         <div>

@@ -49,8 +49,8 @@ export function capture(page: HTMLElement, range: Range): Annotation | undefined
 export function markPassages(page: HTMLElement, annotations: readonly Annotation[]) {
   const positions = new Map<string, number>();
   const ranges: Range[] = [];
-  const highlights = CSS.highlights.get('reader-mark') ?? new Highlight();
-  CSS.highlights.set('reader-mark', highlights);
+  const highlights = CSS.highlights.get('note-mark') ?? new Highlight();
+  CSS.highlights.set('note-mark', highlights);
   const { nodes, text } = indexProse(page);
   for (const mark of annotations) {
     const start = locate(text, mark);

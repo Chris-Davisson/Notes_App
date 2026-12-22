@@ -11,6 +11,7 @@ const profile = join(root, 'Profile');
 const source = 'First sentence.[^1]\n\nA middle paragraph.[^2]\n\nLast one.\n\n[^1]: note one\n\n[^2]: note two\n';
 const first = source.replace('First sentence.[^1]', 'First sentence.').replace('[^1]: note one\n\n', '');
 const both = 'First sentence.\n\nA middle paragraph.\n\nLast one.\n\n';
+const nested = 'First sentence.[^1]\n\nLast one.[^3]\n\n[^1]: note one[^2][^3]\n\n[^2]: inner note\n\n[^3]: shared note\n';
 const mod = process.platform === 'darwin' ? 'Meta+' : 'Control+';
 const pairs = [['reader', 'reader'], ['reader', 'article'], ['article', 'reader'], ['article', 'article']];
 let app;
@@ -19,6 +20,7 @@ try {
   await mkdir(profile);
   const notes = ['Single', 'Removed', 'Mixed', ...pairs.map((_, i) => 'Pair' + i)];
   for (const name of notes) await writeFile(join(workspace, name + '.md'), source);
+  await writeFile(join(workspace, 'Nested.md'), nested);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
     env: { ...process.env, NODE_ENV: 'production', NOTES_TEST_PROFILE: profile },
@@ -73,8 +75,8 @@ try {
   };
   const done = i => pane(i).getByTestId('reading-tools').getByRole('button', { name: 'Done', exact: true }).click();
   const remove = async i => {
-    const label = pane(i).getByLabel('Footnote 1', { exact: true }).first();
-    const entry = pane(i).locator('.reader-footnote').first();
+    const label = pane(i).getByLabel('Side note 1', { exact: true }).first();
+    const entry = pane(i).locator('.note-footnote').first();
     if (!await entry.isVisible()) await label.click();
     await entry.hover();
     await entry.getByLabel('Remove side note').click();
@@ -95,6 +97,12 @@ try {
   await view(0, 'markdown');
   await button(0, 'undo').click();
   await saved('Single', source, 'Markdown view undoes a Reader edit');
+
+  await show('Nested', ['reader']);
+  await remove(0);
+  await saved('Nested', 'First sentence.\n\nLast one.[^3]\n\n[^3]: shared note\n', 'A removed note takes the notes only it cited');
+  await page.keyboard.press(mod + 'z');
+  await saved('Nested', nested, 'One undo restores them all');
 
   await show('Removed', ['reader']);
   await remove(0);

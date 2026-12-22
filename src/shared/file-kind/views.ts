@@ -1,5 +1,5 @@
 import type { WsPath } from '../../contracts/paths';
-import type { ViewMode, ViewRule } from '../../contracts/view-renderers';
+import { type Look, LOOKS, type ViewMode, type ViewRule } from '../../contracts/view-renderers';
 import { extensionOf } from '../mime';
 import { fileKindOf, knownExtensions } from '.';
 
@@ -14,11 +14,12 @@ import { fileKindOf, knownExtensions } from '.';
  * PDF → Data/Media (`Preview`); code and `.json` → Code/Raw (with `Preview`
  * switchable on `.json` for the interactive tree/GeoJSON explorer).
  */
-const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'reader', 'article', 'code'] };
+const looks = Object.keys(LOOKS) as Look[];
+const NOTE: ViewRule = { default: 'markdown', allowed: ['markdown', 'code', ...looks] };
 /** Word documents keep the read-only Office preview as a third view. */
 const WORD: ViewRule = { default: 'rich', allowed: ['rich', 'markdown', 'media'] };
 const RTF: ViewRule = { default: 'rich', allowed: ['rich', 'markdown'] };
-const WEB: ViewRule = { default: 'web', allowed: ['web', 'code'] };
+const WEB: ViewRule = { default: 'web', allowed: ['web', 'code', ...looks] };
 const BOARD: ViewRule = { default: 'board', allowed: ['board', 'page', 'code'] };
 const PAGE: ViewRule = { default: 'page', allowed: ['page', 'board', 'code'] };
 const KANBAN: ViewRule = { default: 'kanban', allowed: ['kanban', 'markdown', 'code'] };

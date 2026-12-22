@@ -19,10 +19,14 @@ import type { WhiteboardFiles } from './views';
  * - `board`: Whiteboard (`.canvas`), infinite spatial canvas over JSON Canvas 1.0.
  * - `page`: Notebook Page (`.page`), OneNote-style paper sheet over JSON Canvas 1.0.
  * - `kanban`: Kanban Board (`.kanban`, or Obsidian-format `.md` with `kanban-plugin:` frontmatter).
- * - `reader`: Long-form Markdown with margin notes and personal highlights.
- * - `article`: Article (`.md`; the default for notes with `layout: article` frontmatter), a read-first wiki page over the note's text.
+ * - a `Look`: the file as HTML in one of the templates (`note-view`). `article` is the default for notes with `layout: article` frontmatter.
  */
-export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | 'article' | 'reader';
+export type ViewMode = 'markdown' | 'rich' | 'web' | 'code' | 'media' | 'board' | 'page' | 'kanban' | Look;
+
+/** The templates in `note-view/templates`, with the name each shows. The keys are saved with tabs and default views. */
+export const LOOKS = { reader: 'Reader', article: 'Wiki', print: 'Print' } as const;
+export type Look = keyof typeof LOOKS;
+export const isLook = (view: string | undefined): view is Look => view !== undefined && Object.hasOwn(LOOKS, view);
 
 /** The view a path opens in, and the views it can switch to (the default first). */
 export interface ViewRule {

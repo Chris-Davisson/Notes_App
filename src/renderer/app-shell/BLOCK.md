@@ -12,7 +12,7 @@ Top-level UI shell; composes all renderer contracts and [`src/contracts/app.ts`]
 
 ## Dependencies
 
-file-tree, buffer-store, pane-layout, view-renderers, reader-view, code-view, markdown-view, rich-editor, whiteboard-view, command-palette, theme-engine, conflict-bar, history-view, broken-references, search-view, links-panel, terminal-view, config
+file-tree, buffer-store, pane-layout, view-renderers, note-view, code-view, markdown-view, rich-editor, whiteboard-view, command-palette, theme-engine, conflict-bar, history-view, broken-references, search-view, links-panel, terminal-view, config
 
 ## Budget rows owned
 

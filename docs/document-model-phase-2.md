@@ -15,7 +15,7 @@ Reader and Wiki already agreed on content after [Phase 1](document-model-phase-1
 | Properties | Always opened line 1. | The title, summary, cover and each info box fact open their own line. |
 | Wide tables | A Wiki table moved the whole page sideways, by 455 px in a 367 px pane. | The table scrolls by itself. |
 
-[`navigate.ts`](../src/renderer/article-view/navigate.ts) holds the shared movement. Reader keeps margin notes, the image viewer and margin controls. Wiki keeps the info box and the footnote list. Board cards stay inert.
+[`navigate.ts`](../src/renderer/note-view/navigate.ts) holds the shared movement. Reader keeps margin notes, the image viewer and margin controls. Wiki keeps the info box and the footnote list. Board cards stay inert.
 
 ## Rendering cost
 
@@ -43,8 +43,11 @@ Every paragraph in Reader had a + that was a Tab stop. Now Cmd+Option+M (Ctrl+Al
 
 Testing it showed that focus could not return to the page while the dialog was still open after an image import. The dialog now closes first.
 
+## Follow-up · Notes inside a removed note
+
+Removing a side note used to leave behind any note that only it cited. Two notes citing each other both stayed. A cited note written inside the removed definition was deleted with it, although the page still used it. Removing a note inside a quote or another note could also pull the next line into it. `removeNote` now removes a definition only when the removed note led to it and nothing left in the file cites it. One undo restores everything.
+
 ## Left for later
 
 - Tables have no `thead` in the shared Markdown renderer, which boards and Pages also use.
 - A table inside a quote, list or callout can still overflow.
-- Removing a note that cites another leaves the inner definition in the file.

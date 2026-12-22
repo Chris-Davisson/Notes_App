@@ -194,7 +194,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
       }}>
       {onDone && <div className="reading-tools" data-testid="reading-tools">
         {note === null ? <>
-          <button type="button" disabled={inProperties} onClick={() => setNote('')}>Footnote</button>
+          <button type="button" disabled={inProperties} onClick={() => setNote('')}>Side note</button>
           <button type="button" onClick={onDone}>Done</button>
         </> : (
           <form onSubmit={e => {
@@ -203,7 +203,7 @@ export function MarkdownView({ path, services, viewKey, autoFocus, onReady, read
             editor.current?.run(insertFootnote(note.trim()));
             cancelNote();
           }}>
-            <input autoFocus aria-label="Footnote text" placeholder="Write a footnote" value={note} onChange={e => setNote(e.target.value)} />
+            <input autoFocus aria-label="Side note" placeholder="Write a side note" value={note} onChange={e => setNote(e.target.value)} />
             <button disabled={!note.trim() || inProperties}>Add</button>
             <button type="button" onClick={cancelNote}>Cancel</button>
           </form>

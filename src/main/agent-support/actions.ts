@@ -71,7 +71,7 @@ export const actions = {
   links: action('wiki', 'read', 'Inspect backlinks, outgoing links and unresolved targets. Continue with nextOffset.', z.strictObject({ path, offset })),
   preview_wiki: action('wiki', 'read', 'Validate destinations and preview a Markdown index without saving.', wiki),
   create_wiki: action('wiki', 'edit', 'Save a new grouped Markdown index with verified relative links. Use the same input as preview_wiki.', wiki),
-  preview_article: action('wiki', 'read', 'Compose a wiki article (a Markdown note that opens in Article view: title, summary, info box facts, lead, sections, See also, Sources) and verify its links without saving.', article),
+  preview_article: action('wiki', 'read', 'Compose a wiki article (a Markdown note that opens in the Wiki view: title, summary, info box facts, lead, sections, See also, Sources) and verify its links without saving.', article),
   create_article: action('wiki', 'edit', 'Save a new wiki article. Use the same input as preview_article.', article),
   create_page: action('spatial', 'create', 'Create a new .page with an optional text column.', z.strictObject({ path, text: column.optional() })),
   create_canvas: action('spatial', 'edit', 'Create a .canvas whiteboard with optional cards and edges.', z.strictObject({ path, operations: operations.optional() })),
