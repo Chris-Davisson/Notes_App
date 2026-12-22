@@ -1,6 +1,6 @@
 import { parser } from '@lezer/html';
 import { decodeNamedCharacterReference } from 'decode-named-character-reference';
-import { type Element, elements, h, type Html, isBlank, isElement, type Span, text } from './tree';
+import { type Element, h, type Html, isBlank, isElement, type Span, text } from './tree';
 
 type SyntaxNode = ReturnType<typeof parser.parse>['topNode'];
 
@@ -91,23 +91,35 @@ function paragraphs(nodes: readonly Html[]): Element[] {
 function clean(nodes: readonly Html[], pre = false): Html[] {
   return nodes.flatMap((node): Html[] => {
     if (typeof node === 'string') return [pre ? node : node.replace(/[ \t\r\n\f]+/g, ' ')];
-    const { tag, attrs, at } = node;
-    if (DROPPED.has(tag) || 'hidden' in attrs) return [];
-    const allowed = Object.hasOwn(INLINE, tag) ? INLINE[tag] : Object.hasOwn(BLOCK, tag) ? BLOCK[tag] : undefined;
-    const children = clean(node.children, pre || tag === 'pre');
-    // A wrapper means nothing itself. One holding only words was a paragraph.
-    if (!allowed) return children.some(isBlock) || tag === 'span' || tag === 'font' ? children : isBlankRun(children) ? [] : [h('p', {}, children, at)];
-    const kept = Object.fromEntries(allowed.filter(name => name in attrs).map(name => [name, attrs[name]!]));
-    if (tag === 'pre') return [h('pre', { 'data-language': '' }, [h('code', {}, [text(children)])], at)];
-    if (tag === 'img' && !kept.src) return [];
-    // An unclosed <b>, or a link around a card, formats the words in each block.
-    if (tag in INLINE && children.some(isBlock)) {
-      return paragraphs(children).map(block => /^(p|h[1-6])$/.test(block.tag) ? { ...block, children: [h(tag, kept, block.children, at)] } : block);
+    if (DROPPED.has(node.tag) || 'hidden' in node.attrs) return [];
+    const result = cleanElement(node, pre);
+    // Keep fragment targets as private metadata, never as document-wide DOM ids.
+    const id = node.attrs.id || (node.tag === 'a' && node.attrs.name);
+    if (id) {
+      if (!isElement(result[0])) result.unshift(h('span', {}));
+      const target = result[0] as Element;
+      target.anchors = [id, ...target.anchors ?? []];
     }
-    // Browsers end a paragraph where a block starts inside it.
-    if (/^(p|h[1-6])$/.test(tag) && children.some(isBlock)) return paragraphs(children);
-    return tag === 'p' && isBlankRun(children) ? [] : [h(tag, kept, children, at)];
+    return result;
   });
+}
+
+function cleanElement(node: Element, pre: boolean): Html[] {
+  const { tag, attrs, at } = node;
+  const allowed = Object.hasOwn(INLINE, tag) ? INLINE[tag] : Object.hasOwn(BLOCK, tag) ? BLOCK[tag] : undefined;
+  const children = clean(node.children, pre || tag === 'pre');
+  // A wrapper means nothing itself. One holding only words was a paragraph.
+  if (!allowed) return children.some(isBlock) || tag === 'span' || tag === 'font' ? children : isBlankRun(children) ? [] : [h('p', {}, children, at)];
+  const kept = Object.fromEntries(allowed.filter(name => name in attrs).map(name => [name, attrs[name]!]));
+  if (tag === 'pre') return [h('pre', { 'data-language': '' }, [h('code', {}, [text(children)])], at)];
+  if (tag === 'img' && !kept.src) return [];
+  // An unclosed <b>, or a link around a card, formats the words in each block.
+  if (tag in INLINE && children.some(isBlock)) {
+    return paragraphs(children).map(block => /^(p|h[1-6])$/.test(block.tag) ? { ...block, children: [h(tag, kept, block.children, at)] } : block);
+  }
+  // Browsers end a paragraph where a block starts inside it.
+  if (/^(p|h[1-6])$/.test(tag) && children.some(isBlock)) return paragraphs(children);
+  return tag === 'p' && isBlankRun(children) ? [] : [h(tag, kept, children, at)];
 }
 
 const isBlankRun = (nodes: readonly Html[]) => nodes.every(isBlank);
@@ -115,11 +127,26 @@ const isBlankRun = (nodes: readonly Html[]) => nodes.every(isBlank);
 /** The article in an HTML file: its blocks, title and description. */
 export function htmlBlocks(source: string) {
   const page = parseHtml(source);
-  const all = [...elements(page)];
-  const root = all.find(el => el.tag === 'article') ?? all.find(el => el.tag === 'main') ?? all.find(el => el.tag === 'body');
+  // Choose the reading root only among visible elements. Never promote a
+  // template, navigation item or hidden subtree by looking through its parent.
+  function* visible(nodes: Html[]): Generator<Element> {
+    for (const node of nodes) {
+      if (!isElement(node) || DROPPED.has(node.tag) || 'hidden' in node.attrs) continue;
+      yield node;
+      yield* visible(node.children);
+    }
+  }
+  const all = [...visible(page)];
+  const container = all.find(el => el.tag === 'main') ?? all.find(el => el.tag === 'body');
+  const content = container ? container.children : page;
+  const articles = [...visible(content)].filter(el => el.tag === 'article');
+  const root = articles.length === 1 ? articles[0] : container;
   const blocks = paragraphs(clean(root ? root.children : page));
-  const title = all.find(el => el.tag === 'title');
-  const summary = all.find(el => el.tag === 'meta' && el.attrs.name?.toLowerCase() === 'description');
+  if (root?.attrs.id && blocks[0]) blocks[0].anchors = [root.attrs.id, ...blocks[0].anchors ?? []];
+  const metadata = page.flatMap(node => isElement(node) && node.tag === 'html' ? node.children : [node])
+    .flatMap(node => isElement(node) && node.tag === 'head' ? node.children : [node]).filter(isElement);
+  const title = metadata.find(el => el.tag === 'title');
+  const summary = metadata.find(el => el.tag === 'meta' && el.attrs.name?.toLowerCase() === 'description');
   return {
     blocks,
     ...(title && text(title).trim() ? { title: { value: text(title).trim(), line: title.at!.line } } : {}),

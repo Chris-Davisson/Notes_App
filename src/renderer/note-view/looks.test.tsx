@@ -50,6 +50,24 @@ describe.each(looks)('the %s look', look => {
     expect(page).toContain('aria-label="Side note 1"');
   });
 
+  it('keeps links and citations in the promoted title and numbers them before the body', () => {
+    const source = '# [Map](Map.md)[^a]\n\nBody[^b]\n\n[^a]: Survey[^c]\n\n[^b]: Other\n\n[^c]: Nested';
+    const note = readNote(source, 'Notes/Field.md' as WsPath);
+    expect(note.titleBlock?.notes).toEqual(['a', 'c']);
+    expect([...note.notes.keys()]).toEqual(['a', 'b', 'c']);
+    const page = show(look, source);
+    expect(page).toMatch(/<h1[^>]*>.*?data-href="Map.md".*?aria-label="Side note 1".*?<\/h1>/);
+    expect(page).toContain('aria-label="Side note 2"');
+  });
+
+  it('scopes HTML fragment targets to the rendered note, including wrappers and the promoted title', () => {
+    const page = show(look, '<h1 id="top">Title</h1><a href="#part">Jump</a><section id="part"><h2 id="sub">Part</h2></section>', 'Field.html' as WsPath);
+    expect(page).toContain('data-href="#part"');
+    expect(page).toContain('data-note-anchors="[&quot;top&quot;]"');
+    expect(page).toContain('data-note-anchors="[&quot;part&quot;,&quot;sub&quot;]"');
+    expect(page).not.toMatch(/ id="(top|part|sub)"/);
+  });
+
   it('shows an HTML file with the same parts, without anything that runs', () => {
     const page = show(look, '<title>Site</title><h1>River</h1><p onclick="x()">Go <a href="Map.md">on</a></p><script>bad()</script><figure><img src="a.png"><figcaption>Dawn</figcaption></figure>', 'Notes/Field.html' as WsPath);
     expect(page).toMatch(/<h1 class="note-title">River<\/h1>/);

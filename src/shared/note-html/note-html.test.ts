@@ -78,6 +78,21 @@ describe('Markdown', () => {
 });
 
 describe('HTML', () => {
+  it.each(['template', 'nav', 'div hidden'])('ignores articles inside %s when choosing the root', wrapper => {
+    const source = `<${wrapper}><article>Hidden</article></${wrapper.split(' ')[0]}><main>Visible</main>`;
+    expect(body(web(source))).toEqual(['<p>Visible</p>']);
+  });
+
+  it('skips a hidden article itself and keeps all visible articles in order', () => {
+    const note = web('<main><article hidden>Draft</article><article>One</article><article>Two</article></main>');
+    expect(body(note)).toEqual(['<p>One</p>', '<p>Two</p>']);
+  });
+
+  it('still extracts a single visible article from surrounding text', () => {
+    expect(body(web('<main>Intro<article hidden>Draft</article><article>Story</article>Footer</main>'))).toEqual(['<p>Story</p>']);
+  });
+
+
   it('reads the article and leaves out the page around it', () => {
     const note = web('<!doctype html><html><head><title>River | Site</title>\n<meta name="description" content="A &amp; B">\n</head><body><nav>Menu</nav><main><div><h1>River</h1><p>One&nbsp;two&#8212;three.</p><section><h2>Start</h2>Loose <em>words</em></section></div></main><footer>Foot</footer></body></html>');
     expect(note).toMatchObject({ title: 'River', titleLine: 3, head: { summary: 'A & B', lines: { summary: 2 } }, markdown: false });

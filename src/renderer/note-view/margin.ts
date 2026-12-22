@@ -38,12 +38,16 @@ export function removeNote(source: string, id: string, anchor: Anchor) {
   const cuts: Anchor[] = [];
   const definitions: Definition[] = [];
   const citations: { id: string; within: Definition | undefined }[] = [];
+  const links = new Map<string, Definition | undefined>();
+  const references: { id: string; within: Definition | undefined }[] = [];
   const visit = (node: Nodes, within?: Definition) => {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (start !== undefined && end !== undefined) {
+      if (node.type === 'definition' && !links.has(node.identifier)) links.set(node.identifier, within);
+      if (node.type === 'linkReference' || node.type === 'imageReference') references.push({ id: node.identifier, within });
       if (node.type === 'footnoteReference') {
-        if (node.identifier === id && start >= anchor.start && end <= anchor.end) cuts.push({ start, end });
+        if (!within && node.identifier === id && start >= anchor.start && end <= anchor.end) cuts.push({ start, end });
         else citations.push({ id: node.identifier, within });
       }
       if (node.type === 'footnoteDefinition') definitions.push(within = { id: node.identifier, start, end, within });
@@ -65,6 +69,8 @@ export function removeNote(source: string, id: string, anchor: Anchor) {
   // Keep what the rest of the file cites, and any definition written around a kept one.
   const kept = (d: Definition) =>
     citations.some(c => c.id === d.id && !(c.within && unused.has(c.within))) ||
+    // Reference definitions inside a footnote can serve links anywhere in the file.
+    references.some(r => links.get(r.id) === d && !(r.within && unused.has(r.within))) ||
     definitions.some(inner => inner.within === d && !unused.has(inner));
   for (let found; (found = [...unused].find(kept));) unused.delete(found);
 

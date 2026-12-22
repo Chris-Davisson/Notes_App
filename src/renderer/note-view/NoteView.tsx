@@ -124,7 +124,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     if (!link || (!pin && (previews.pinned || !link.closest('[data-prose]') || !getComputedStyle(page.current!).getPropertyValue('--beside')))) return;
     const hit = resolveWiki(files, link.dataset.wiki!);
     if (hit.status !== 'resolved') return;
-    if (open || !has('previews') || fileKindOf(hit.path) !== 'note') {
+    if (open || link.closest('.note-title') || !has('previews') || fileKindOf(hit.path) !== 'note') {
       if (pin) services.open(hit.path);
       return;
     }
@@ -174,6 +174,15 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     }
     if (el.closest('[data-wiki]')) return wiki(el, true, event.metaKey || event.ctrlKey);
     const href = el.closest<HTMLElement>('[data-href]')?.dataset.href;
+    if (!note.markdown && href?.startsWith('#')) {
+      let id = href.slice(1);
+      try { id = decodeURIComponent(id); } catch { /* Literal percent in an id. */ }
+      const target = [...page.current!.querySelectorAll<HTMLElement>('[data-note-anchors]')]
+        .find(el => (JSON.parse(el.dataset.noteAnchors!) as string[]).includes(id));
+      if (target) jumpTo(target);
+      else if (!id || id.toLowerCase() === 'top') viewport.current!.scrollTop = 0;
+      return;
+    }
     if (href) openLink({ basePath: path, files, workspaceId, definitions: () => ({}), open: services.open, openExternal }, href);
     else if (!previews.pinned && !el.closest('.note-preview')) previews.close();
   };
@@ -206,10 +215,23 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
     }} />;
   };
 
+  const sideNotes = ({ node, notes, cites }: typeof note.blocks[number], i: number) =>
+    notes.map(id => {
+      const count = cites.get(id) ?? 0;
+      const label = count <= 1 ? 'Remove side note' : `Remove ${count === 2 ? 'both' : count} references in this block`;
+      return (
+        <div key={id} className="note-footnote" tabIndex={-1} data-note={id} data-expanded={expanded === i + ':' + id}>
+          <b>{note.notes.get(id)!.number}</b> {drawn.notes.get(id)}
+          {canChange && count > 0 && <button type="button" className="note-remove" aria-label={label} title={label}
+            onClick={() => change(removeNote(source, id, node.at!))}>×</button>}
+        </div>
+      );
+    });
+
   // A page of nothing but pictures keeps them in the text.
   const sideImages = has('margin') && prefs.images === 'side' && note.blocks.some(block => !block.figures);
   const block = (i: number) => {
-    const { node, figures, notes, cites } = note.blocks[i]!;
+    const { node, figures, notes } = note.blocks[i]!;
     const side = sideImages && figures;
     const marks = highlights.in(i);
     const showPreview = previews.block === i;
@@ -231,17 +253,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
           <aside className="note-margin">
             {side && drawn.blocks[i]}
             {showPreview && (previews.pinned ? <div className="note-inline-pin">{previews.card}</div> : previews.card)}
-            {beside.map(id => {
-              const count = cites.get(id) ?? 0;
-              const label = count <= 1 ? 'Remove side note' : `Remove ${count === 2 ? 'both' : count} references in this block`;
-              return (
-                <div key={id} className="note-footnote" tabIndex={-1} data-note={id} data-expanded={expanded === i + ':' + id}>
-                  <b>{note.notes.get(id)!.number}</b> {drawn.notes.get(id)}
-                  {canChange && count > 0 && <button type="button" className="note-remove" aria-label={label} title={label}
-                    onClick={() => change(removeNote(source, id, at!))}>×</button>}
-                </div>
-              );
-            })}
+            {beside.length > 0 && sideNotes(note.blocks[i]!, i)}
             {marks.map(mark => highlights.entry(mark, () => setPanel(null)))}
           </aside>
         )}>
@@ -256,6 +268,14 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const toggle = (name: 'appearance' | 'contents') => () => setPanel(panel === name ? null : name);
   const filled = fill(layout, {
     ...simple,
+    title: attrs => (
+      <>
+        {simple.title!(attrs)}
+        {has('margin') && !!note.titleBlock?.notes.length && (
+          <aside className="note-margin">{sideNotes(note.titleBlock, -1)}</aside>
+        )}
+      </>
+    ),
     cover: attrs => {
       const cover = simple.cover!(attrs);
       return cover && sideImages ? <aside className="note-margin">{cover}</aside> : cover;

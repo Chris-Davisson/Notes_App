@@ -2,7 +2,7 @@ import { createElement, Fragment, type HTMLAttributes, type ReactNode, type RefA
 import type { Note, Section } from '../../shared/note-html/note';
 import { type Element, elements, type Html, isBlank, isElement, text } from '../../shared/note-html/tree';
 import { Icon } from '../styles/Icon';
-import { draw, type DrawContext, pictureOf } from './draw';
+import { anchorProps, draw, type DrawContext, pictureOf } from './draw';
 
 /** What a slot's own attributes say, such as `<note-contents heading="Contents">`. */
 export type Slot = (attrs: Record<string, string>) => ReactNode;
@@ -37,14 +37,14 @@ function Figure({ node, note, ctx, cover }: { node: Element; note: Note; ctx: Dr
   const label = caption ? text(caption).trim() : '';
   const { at } = node;
   return (
-    <figure {...(cover ? field(note, 'image', note.head.lines.image) : ctx.lines && at ? { 'data-source-line': at.line } : {})}>
+    <figure {...anchorProps(node)} {...(cover ? field(note, 'image', note.head.lines.image) : ctx.lines && at ? { 'data-source-line': at.line } : {})}>
       <div className="note-picture">
         {draw(node.children.filter(child => child !== caption), ctx)}
         {ctx.lines && <button type="button" className="note-enlarge" aria-label={label ? `Enlarge image, ${label}` : 'Enlarge image'} />}
       </div>
       {ctx.lines && note.markdown && <button type="button" className="note-remove" data-start={at?.start} data-end={at?.end}
         aria-label={cover ? 'Remove cover' : 'Remove image'} title="Remove image from note">×</button>}
-      {caption && <figcaption>{draw(caption.children, ctx)}</figcaption>}
+      {caption && <figcaption {...anchorProps(caption)}>{draw(caption.children, ctx)}</figcaption>}
     </figure>
   );
 }
@@ -58,7 +58,7 @@ function isPicture(node: Element) {
 function drawBlock(node: Element, note: Note, ctx: DrawContext): ReactNode {
   const items = 'data-figures' in node.attrs ? node.children.filter(isElement) : node.tag === 'figure' ? [node] : [];
   if (!items.length || !items.every(isPicture)) return draw(node, ctx);
-  return <div className="note-figures">{items.map((item, i) => <Figure key={i} node={item} note={note} ctx={ctx} />)}</div>;
+  return <div {...anchorProps(node)} className="note-figures">{items.map((item, i) => <Figure key={i} node={item} note={note} ctx={ctx} />)}</div>;
 }
 
 /** Everything in the note as React, drawn once and placed by a template.
@@ -73,6 +73,7 @@ export function drawNote(note: Note, context: DrawContext) {
   const cover = note.cover && pictureOf(ctx, note.cover.children[0] as Element) ? <Figure cover node={note.cover} note={note} ctx={ctx} /> : null;
   return {
     cover,
+    title: note.titleBlock ? draw(note.titleBlock.node.children, ctx) : note.title,
     blocks: note.blocks.map(block => drawBlock(block.node, note, ctx)),
     notes: new Map([...note.notes].map(([id, { body }]) => [id, draw(body, ctx)])),
     facts: note.facts.map(fact => ({ ...fact, values: fact.values.map(value => draw(value, { ...ctx, lines: false })) })),
@@ -100,7 +101,7 @@ export function Contents({ sections, current, jump, heading }: { sections: reado
 export function noteSlots(note: Note, drawn: Drawn, live: boolean): Partial<Record<string, Slot>> {
   const { head } = note;
   return {
-    title: () => <h1 className="note-title" {...(live ? field(note, 'title', note.titleLine) : {})}>{note.title}</h1>,
+    title: () => <h1 className="note-title" {...anchorProps(note.titleBlock?.node)} {...(live ? field(note, 'title', note.titleLine) : {})}>{drawn.title}</h1>,
     summary: () => head.summary ? <p className="note-summary" {...(live ? field(note, 'summary', head.lines.summary) : {})}>{head.summary}</p> : null,
     cover: () => drawn.cover && <div className="note-cover note-figures">{drawn.cover}</div>,
     tags: () => head.aliases.length || head.tags.length ? (

@@ -12,11 +12,13 @@ const long = Array.from({ length: 12 }, (_, i) => `## Mile ${i + 1}\n\n${'The li
 const html = `<!doctype html>
 <title>Falls | Trails</title>
 <main onclick="document.title = 'clicked'">
-<h1>The falls</h1>
+<h1 id="falls">The falls</h1>
+<p><a href="#trail%20access">Jump to access</a></p>
 <p>Follow the <a href="River.md">river</a>.</p>
 <h2>History</h2>
 <p>Found in 1802.</p>
-<h2>Access</h2>
+<h2 id="trail access">Access</h2>
+<p><a href="#falls">Return to title</a></p>
 <p>Open in May.</p>
 </main>
 <script>document.title = 'ran'; window.ran = true;</script>
@@ -27,6 +29,7 @@ try {
   await mkdir(profile);
   await writeFile(join(workspace, 'River.md'), `---\nplace: "[[Lake]]"\n---\n# River\n\nThe source.[^a]\n\n${long}[^a]: Survey of 1987.\n`);
   await writeFile(join(workspace, 'Lake.md'), '# Lake\n\nStill water.\n');
+  await writeFile(join(workspace, 'Title.md'), '# Title[^a]\n\nBody\n\n[^a]: Title source\n');
   await writeFile(join(workspace, 'Falls.html'), html);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -91,6 +94,10 @@ try {
   for (const look of ['reader', 'article', 'print']) {
     const view = await show(look);
     assert.equal(await view.getByRole('heading', { level: 1 }).textContent(), 'The falls');
+    await view.getByText('Jump to access').click();
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Access');
+    await view.getByText('Return to title').press('Enter');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'The falls');
     await view.getByText('Found in 1802.').dblclick();
     assert.equal(await view.locator('.note-add-zone, .note-remove').count(), 0);
     assert.equal(await by('reading-editor').count(), 0);
@@ -102,6 +109,14 @@ try {
   await page.locator('[data-path="River.md"][data-testid="pane-ready"]').waitFor();
   assert.equal(await readFile(join(workspace, 'Falls.html'), 'utf8'), html);
   console.log('OK  HTML opens in every look, runs nothing and edits as Code');
+  await open('Title.md');
+  await show('reader');
+  await reader.locator('.note-title [data-cite]').click();
+  await reader.locator('header [data-note="a"]:focus').waitFor();
+  await reader.getByRole('button', { name: 'Remove side note' }).click();
+  await reader.locator('.note-title [data-cite]').waitFor({ state: 'detached' });
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z');
+  await reader.locator('header [data-note="a"]').getByText('Title source').waitFor();
   assert.deepEqual(errors, []);
 } finally {
   await app?.close();

@@ -64,6 +64,10 @@ function wikiPicture(files: WhiteboardFiles, target: string): string | null {
   return path ? `/${path}${suffix}` : null;
 }
 
+export function anchorProps(node?: Element): Record<string, string> {
+  return node?.anchors ? { 'data-note-anchors': JSON.stringify(node.anchors) } : {};
+}
+
 export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined): ReactNode {
   const all = (nodes: readonly Html[]): ReactNode => nodes.map((child, i) => <Fragment key={i}>{one(child)}</Fragment>);
   const link = (name: 'data-href' | 'data-wiki', target: string | undefined, label: string | undefined) => {
@@ -85,24 +89,25 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
       return node.split(/\r?\n/).map((line, i) => <Fragment key={i}>{i > 0 && <br />}{line}</Fragment>);
     }
     const { tag, attrs, children, at } = node;
-    const line = ctx?.lines && at && (LINED.has(tag) || 'data-raw' in attrs) ? { 'data-source-line': at.line } : {};
+    const anchors = anchorProps(node);
+    const line = ctx?.lines && at && (LINED.has(tag) || 'data-raw' in attrs) ? { ...anchors, 'data-source-line': at.line } : anchors;
     switch (tag) {
       case 'a':
         if ('data-cite' in attrs) return ctx?.cite?.(attrs['data-cite']!) ?? null;
         if ('data-wiki' in attrs) return wikiLink(attrs['data-wiki']!, all(children));
-        return <span className="rich-link" {...link('data-href', attrs.href, attrs.href)}>{all(children)}</span>;
+        return <span {...anchors} className="rich-link" {...link('data-href', attrs.href, attrs.href)}>{all(children)}</span>;
       case 'img': {
         const wiki = attrs['data-wiki'];
         const { alt = '', src: url } = attrs;
         const drawn = ctx && pictureOf(ctx, node);
-        if (drawn) return <span className="rich-image">{drawn}</span>;
+        if (drawn) return <span {...anchors} className="rich-image">{drawn}</span>;
         if (wiki !== undefined) return wikiLink(wiki, alt);
-        return alt || url ? <span className="rich-image is-missing">{alt || url}</span> : null;
+        return alt || url ? <span {...anchors} className="rich-image is-missing">{alt || url}</span> : null;
       }
       case 'pre': return <pre {...line} className="rich-code" data-language={attrs['data-language']}><code>{text(node)}</code></pre>;
-      case 'code': return 'data-raw' in attrs ? <code {...line} className="rich-raw-inline">{text(node)}</code> : <code>{text(node)}</code>;
+      case 'code': return 'data-raw' in attrs ? <code {...line} className="rich-raw-inline">{text(node)}</code> : <code {...anchors}>{text(node)}</code>;
       case 'table': return <table {...line} className="rich-table">{all(children)}</table>;
-      case 'li': return 'data-checked' in attrs ? task(node, all, Boolean(ctx?.editable)) : <li>{all(children)}</li>;
+      case 'li': return 'data-checked' in attrs ? task(node, all, Boolean(ctx?.editable)) : <li {...anchors}>{all(children)}</li>;
       case 'aside': {
         const [title, ...rest] = children as Element[];
         const type = attrs['data-callout']!;
@@ -113,7 +118,7 @@ export function draw(node: Html | readonly Html[], ctx: DrawContext | undefined)
           </div>
         );
       }
-      case 'br': case 'hr': return createElement(tag);
+      case 'br': case 'hr': return createElement(tag, anchors);
       default: {
         const { start, scope, colspan, rowspan, title } = attrs;
         return createElement(tag, {

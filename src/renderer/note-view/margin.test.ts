@@ -73,3 +73,18 @@ describe('notes cited by a removed note', () => {
     expect(remove('A[^a]\n\n[^a]: Outer[^b]\n\n    [^b]: Inner\n\nEnd')).toBe('A\n\nEnd');
   });
 });
+
+it('never cuts a citation twice when its definition shares the quoted block', () => {
+  const source = '> Text[^a]\n>\n> [^a]: Again[^a]\n\nKEEP THIS TEXT';
+  expect(removeNote(source, 'a', { start: 0, end: source.indexOf('\n\n') })).toBe('> Text\n>\n> \n\nKEEP THIS TEXT');
+});
+
+it('keeps citations inside a different definition in the same block', () => {
+  const source = '> Text[^a]\n>\n> [^b]: Other[^a]\n\nB[^b]\n\n[^a]: fact';
+  expect(removeNote(source, 'a', { start: 0, end: source.indexOf('\n\n') })).toBe(source.replace('Text[^a]', 'Text'));
+});
+
+it.each(['[link][x]', '![picture][x]'])('protects the definition used by %s outside the removed note', link => {
+  const source = 'A[^a]\n\nRead ' + link + '\n\n[^a]: Footnote\n\n    [x]: other.md';
+  expect(removeNote(source, 'a', { start: 0, end: 5 })).toBe(source.replace('A[^a]', 'A'));
+});

@@ -37,10 +37,12 @@ The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the pa
 ## Behavior
 
 - The HTML comes from [`src/shared/note-html`](../../shared/note-html/note.ts), built from the file in memory and never saved. Markdown and HTML share its rules for titles, figures, sections and note numbers. HTML goes through an allowlist. Scripts, styles, forms, frames, `nav` and event handlers are dropped.
+- HTML extraction skips hidden and discarded subtrees. A single visible article is read on its own. Multiple articles stay together inside their main content area or body. Fragment links use targets scoped to the current page so split panes can display the same IDs.
+- A heading promoted to the title keeps its links and citations. Title citations are numbered before body citations.
 - Elements carry their source line. A double-click opens the lower Markdown editor there. HTML files are read-only in a look, and Edit opens their code.
 - Citations open the note beside the block when the look has margins, otherwise the note in the list. Escape and ↩ go back. Contents moves the focus with the page.
 - `layout.ts` keeps the place by block. Each tab keeps its own place through edits and changes of look, and the last one is saved for the next opening. It also stacks margin groups and estimates remaining time at 230 words per minute.
-- `margin.ts` changes the Markdown. × removes the direct citations of a note in that block. Once nothing cites a note, its definition goes, along with notes that only it cited. A note nothing cited beforehand stays.
+- `margin.ts` changes the Markdown. × removes the direct citations of a note in that block. Once nothing cites a note, its definition goes, along with notes that only it cited. A note nothing cited beforehand stays. A definition also stays if it contains a link or image reference definition still used elsewhere.
 - `margin-keys.ts` holds the `addToMargin` command (Mod+Alt+M), which app-shell registers. Up and Down move between paragraphs and Escape goes back. The + buttons are not Tab stops.
 - `annotations.ts` anchors highlights to a quote, offset and up to 32 characters of context on each side. Unmatched highlights stay at the end of the page.
 - `preferences.tsx` offers paper colors and type settings where the toolbar has `appearance`. They are stored in `reader.preferences`, and places and highlights in `reading.places`.

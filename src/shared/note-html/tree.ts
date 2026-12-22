@@ -17,6 +17,7 @@ export interface Element {
   children: Html[];
   /** Where it was written. */
   at?: Span;
+  anchors?: string[];
 }
 
 export type Html = string | Element;
@@ -54,9 +55,11 @@ export function asFigures(node: Element): Element {
   if (node.tag !== 'p') return node;
   const images = node.children.filter(child => !isBlank(child)).filter(isElement);
   if (!images.length || node.children.some(child => !isBlank(child) && !(isElement(child) && child.tag === 'img'))) return node;
-  return h('div', { 'data-figures': '' }, images.map(image => {
+  const figures = h('div', { 'data-figures': '' }, images.map(image => {
     const { title, alt = '' } = image.attrs;
     const caption = title?.trim() || (CAPTIONLESS.test(alt.trim()) ? '' : alt.trim());
     return h('figure', {}, [image, ...(caption ? [h('figcaption', {}, [caption])] : [])], image.at);
   }), node.at);
+  if (node.anchors) figures.anchors = node.anchors;
+  return figures;
 }

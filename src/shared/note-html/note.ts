@@ -29,6 +29,7 @@ export interface Section {
 export interface Note {
   title: string;
   titleLine: number;
+  titleBlock?: Block;
   head: ArticleHead;
   /** The `image` or `cover` property. */
   cover?: Element;
@@ -108,20 +109,22 @@ export function readNote(source: string, path: WsPath): Note {
   };
   const sections: Section[] = [];
   let words = 0;
-  const blocks = all.filter(node => node !== promoted).map((written, block): Block => {
+  const makeBlock = (written: Element, block: number): Block => {
     const node = asFigures(written);
     const depth = headingDepth(node);
-    if (depth && depth <= 3) sections.push({ title: text(node) || 'Untitled section', depth, block });
+    if (block >= 0 && depth && depth <= 3) sections.push({ title: text(node) || 'Untitled section', depth, block });
     words += text(written).match(/\S+/g)?.length ?? 0;
     const cites = citations([node]);
     const figures = 'data-figures' in node.attrs || node.tag === 'figure';
     return { node, cites, notes: [...cites.keys()], figures, wide: figures || node.tag === 'table' || node.tag === 'pre' };
-  });
+  };
+  const titleBlock = promoted && makeBlock(promoted, -1);
+  const blocks = all.filter(node => node !== promoted).map(makeBlock);
   // Direct citations are numbered first. Iterating the map also visits the
   // notes this finds, once each, even when notes cite each other.
   const nested = new Map<string, string[]>();
   for (const id of numbers.keys()) nested.set(id, [...citations(footnotes.get(id) ?? []).keys()]);
-  for (const block of blocks) {
+  for (const block of titleBlock ? [titleBlock, ...blocks] : blocks) {
     const seen = new Set(block.notes);
     for (const id of seen) for (const next of nested.get(id) ?? []) seen.add(next);
     block.notes = [...seen];
@@ -130,7 +133,7 @@ export function readNote(source: string, path: WsPath): Note {
   const heading = blocks.findIndex(block => headingDepth(block.node));
   const cover = coverOf(head.image);
   return {
-    title, titleLine, head, blocks, sections, notes, words, markdown, ...(cover ? { cover } : {}),
+    title, titleLine, ...(titleBlock ? { titleBlock } : {}), head, blocks, sections, notes, words, markdown, ...(cover ? { cover } : {}),
     split: heading < 0 ? blocks.length : heading,
     facts: head.facts.map(({ key, value, line }) => ({
       key, line, label: propertyLabel(key),
