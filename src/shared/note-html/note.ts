@@ -143,6 +143,6 @@ export function readNote(source: string, path: WsPath): Note {
 /** A few words to preview a linked note. */
 export function excerpt(source: string, path: WsPath): string {
   const { head, blocks } = readNote(source, path);
-  const first = blocks.find(block => block.node.tag === 'p');
+  const first = blocks.find(block => block.node.tag === 'p' && !text(block.node).startsWith(':::'));
   return (head.summary || (first ? text(first.node) : source.slice(0, 200))).slice(0, 300);
 }

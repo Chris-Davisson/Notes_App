@@ -33,13 +33,14 @@
   margin: 0 0 var(--space-3);
   font-weight: var(--font-weight-bold);
 }
-.docs-rail button {
+/* note-view.css loads later and resets buttons, so these name the look. */
+.look-docs .docs-rail button {
   padding: var(--space-1) var(--space-3);
   padding-left: calc(var(--space-3) + var(--level) * 0.9em);
   border-left: var(--rule);
   color: var(--muted);
 }
-.docs-rail button[aria-current] {
+.look-docs .docs-rail button[aria-current] {
   color: var(--link);
   background: var(--ui-active);
   border-color: currentColor;
@@ -83,7 +84,7 @@
   color: var(--muted);
   user-select: none;
 }
-.docs-caption button { padding: var(--space-1) var(--space-2); font-family: var(--font-ui); }
+.look-docs .docs-caption button { padding: var(--space-1) var(--space-2); font-family: var(--font-ui); }
 .look-docs .docs-example pre { margin: 0; padding: 1em; border: none; line-height: 1.6; }
 .docs-example :is(.tok-keyword, .tok-bool, .tok-null) { color: var(--color-canvas-6); }
 .docs-example :is(.tok-propertyName, .tok-typeName, .tok-tagName) { color: var(--link); }
@@ -93,7 +94,7 @@
 
 /* Keep tools out of the copied example. */
 .docs-caption span { margin-right: auto; overflow-wrap: anywhere; }
-.docs-caption [aria-pressed="true"] { color: var(--link); background: var(--ui-active); border-radius: var(--radius-sm); }
+.look-docs .docs-caption [aria-pressed="true"] { color: var(--link); background: var(--ui-active); border-radius: var(--radius-sm); }
 .docs-example pre[data-wrap="true"] { white-space: pre-wrap; overflow-wrap: anywhere; }
 .docs-example .docs-mark { background: color-mix(in srgb, var(--link) 15%, transparent); }
 .docs-annotation { padding: var(--space-3); border-top: var(--rule); font-size: 0.9em; }

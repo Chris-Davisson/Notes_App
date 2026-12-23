@@ -154,6 +154,11 @@ try {
   await docs.getByText('Copied', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.example), example);
   assert.ok(await docs.locator('.docs-mark').count());
+  // The shared button reset must not flatten the look's own spacing.
+  const padding = target => target.evaluate(el => parseFloat(getComputedStyle(el).paddingLeft));
+  assert.ok(await padding(docs.getByRole('button', { name: 'Wrap' })) > 0);
+  const outline = docs.locator('.docs-rail nav button');
+  assert.ok(await padding(outline.filter({ hasText: 'Options' })) > await padding(outline.first()));
   const ts = docs.getByRole('tab', { name: 'TypeScript' });
   await ts.press('ArrowRight');
   assert.equal(await docs.locator('pre code').textContent(), 'const url = 1;');

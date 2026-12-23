@@ -10,7 +10,7 @@ import { Block, Contents, drawNote, fill, inPart, noteSlots } from './content';
 import { useHighlights } from './highlights';
 import { ImageViewer, type Picture, pictureAt } from './ImageViewer';
 import { useReadingLayout } from './layout';
-import { jumpTo, noteTrail } from './navigate';
+import { noteTrail } from './navigate';
 import { usePageText } from './page-text';
 import { PreferencesPanel, usePreferences } from './preferences';
 import { usePreviews } from './previews';
@@ -44,7 +44,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const bar = useRef<HTMLDivElement>(null);
   const note = useMemo(() => readNote(source, path), [source, path]);
   const drawn = useMemo(() => drawNote(note, { basePath: path, workspaceId, files, links: 'click', examples: has('examples') }), [note, path, workspaceId, files, version, tools]);
-  const { page, viewport, minutes, current } = useReadingLayout(store, path, viewKey, ready && settings.loaded, note.words, drawn);
+  const { page, viewport, minutes, current, jump } = useReadingLayout(store, path, viewKey, ready && settings.loaded, note.words, drawn);
   const highlights = useHighlights(store, path, page, has('highlights'), [drawn, prefs.images]);
   const previews = usePreviews(services);
   const { draft, setDraft } = highlights;
@@ -136,14 +136,14 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       let slug = href.slice(1);
       try { slug = decodeURIComponent(slug); } catch { /* Literal percent. */ }
       const anchor = page.current!.querySelector<HTMLElement>(`.docs-anchor[data-slug="${CSS.escape(slug)}"]`);
-      if (anchor?.nextElementSibling instanceof HTMLElement) return jumpTo(anchor.nextElementSibling);
+      if (anchor?.nextElementSibling instanceof HTMLElement) return jump(anchor.nextElementSibling);
     }
     if (!note.markdown && href?.startsWith('#')) {
       let id = href.slice(1);
       try { id = decodeURIComponent(id); } catch { /* Literal percent in an id. */ }
       const target = [...page.current!.querySelectorAll<HTMLElement>('[data-note-anchors]')]
         .find(el => (JSON.parse(el.dataset.noteAnchors!) as string[]).includes(id));
-      if (target) jumpTo(target);
+      if (target) jump(target);
       else if (!id || id.toLowerCase() === 'top') viewport.current!.scrollTop = 0;
       return;
     }
@@ -174,13 +174,13 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const contents = (title: boolean, heading?: string, smooth = false) => {
     const sections = title ? titled : note.sections;
     if (sections.length < 2) return null;
-    const jump = (block: number) => {
+    const goTo = (block: number) => {
       setPanel(null);
       const target = page.current!.querySelector<HTMLElement>(`[data-block="${block}"] :is(h1, h2, h3)`);
-      if (target) jumpTo(target, smooth);
+      if (target) jump(target, smooth);
       if (block === -1) viewport.current!.scrollTop = 0;
     };
-    const props = { sections, current, heading, jump };
+    const props = { sections, current, heading, jump: goTo };
     return has('examples') ? <DocsContents note={note} {...props} /> : <Contents {...props} />;
   };
 

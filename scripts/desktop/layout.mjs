@@ -189,6 +189,12 @@ try {
   await settings('dark', 1, null);
   await snapshot('operations');
   await checkLayout();
+  for (let width = 1600; width >= 900; width -= 50) {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 696), width);
+    await page.waitForFunction((w) => Math.abs(innerWidth - w) < 2, width);
+    await checkLayout();
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(976, 696));
   await by('recent-operations').getByRole('button', { name: /Recent Operations/ }).click();
   // Link navigation opens a second tab. A single tree click replaces the current one.
   await by('links-panel').getByText('Route.canvas', { exact: true }).click();

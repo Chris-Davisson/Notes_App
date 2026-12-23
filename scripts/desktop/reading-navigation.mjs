@@ -84,6 +84,18 @@ try {
       const top = document.querySelector(s).getBoundingClientRect().top;
       return Math.abs(document.activeElement.getBoundingClientRect().top - top) < 80;
     }, scroller);
+    // A page that changes size mid-jump, as when a picture loads, still arrives.
+    await scroll.evaluate(el => { el.scrollTop = 0; });
+    await page.waitForFunction(() => ![...document.querySelectorAll('nav [aria-current]')].some(el => el.textContent === 'Nested stop'));
+    await view.locator('nav').first().getByRole('button', { name: 'Nested stop' }).evaluate(el => {
+      const paper = document.querySelector('.note-page');
+      el.click();
+      paper.style.minHeight = paper.offsetHeight + 40 + 'px';
+    });
+    await page.waitForFunction(s => {
+      const top = document.querySelector(s).getBoundingClientRect().top;
+      return Math.abs(document.activeElement.getBoundingClientRect().top - top) < 80;
+    }, scroller);
     await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
     await current('Last');
 

@@ -112,6 +112,7 @@ it('previews a linked note by its summary, then its first paragraph', () => {
   const path = 'A.md' as WsPath;
   expect(excerpt('---\nsummary: Short\n---\n# Title\n\nText', path)).toBe('Short');
   expect(excerpt('# Title\n\nFirst *paragraph*.\n\nSecond.', path)).toBe('First paragraph.');
+  expect(excerpt('# Title\n\n:::step Install\n\nGet it.\n\n:::', path)).toBe('Get it.');
 });
 
 it('reattaches a highlight after edits only when its place is clear', () => {
@@ -157,6 +158,16 @@ describe('Docs interactions', () => {
     expect(docs).toContain('<b>1</b>Install');
     expect(docs).toContain('<b>2</b>Run');
     expect(docs).not.toContain(':::');
+  });
+
+  it.each(['reader', 'article', 'print'] as const)('shows group titles and content without markers in %s', look => {
+    const page = show(look, [
+      'Before.', ':::tabs\n```sh npm\nnpm install\n```\n```sh pnpm\npnpm install\n```\n:::',
+      ':::step Install\n\nGet **it**.\n\n:::', ':::step Run\nStart it.\n:::', ':::api GET /health\n\nReady.\n\n:::',
+    ].join('\n\n'));
+    for (const part of ['<strong>npm</strong>', '<strong>pnpm</strong>', 'pnpm install', '1. Install', '<strong>it</strong>', '2. Run', 'Start it.', '<code>GET /health</code>', 'Ready.']) expect(page).toContain(part);
+    expect(page).not.toContain(':::');
+    expect(show(look, ':::details Help\n\n## Still visible')).toContain(':::details Help');
   });
 
   it('does not swallow unterminated or invalid groups or parse HTML text as directives', () => {

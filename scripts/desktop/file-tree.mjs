@@ -114,7 +114,8 @@ export async function testFileTree({ app, page, workspace, saved }) {
     await checkFile(null, b);
     await press(undo);
     await checkFile(b);
-    assert.equal(await row(b).getAttribute('aria-selected'), 'true', 'Restored file should be selected in the tree');
+    // Selection follows the restored row once the tree has redrawn.
+    await tree.locator(`[role="treeitem"][data-path="${b}"][aria-selected="true"]`).waitFor();
     await press(redo);
     await checkFile(null, b);
     await press(undo);

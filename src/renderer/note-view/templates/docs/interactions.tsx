@@ -31,43 +31,73 @@ function Tabs({ labels, panels }: { labels: string[]; panels: ReactNode[] }) {
   );
 }
 
-/** Keep one slot per original block so reading positions survive switching looks.
- * Unmatched or ambiguous directives remain visible as ordinary Markdown. */
+interface Group { kind: string; title: string; start: number; end: number; body?: string }
+
+/** `:::` groups in a note. Unmatched or ambiguous markers stay ordinary Markdown. */
+function groupsIn(note: Note): Group[] {
+  if (!note.markdown) return [];
+  const groups: Group[] = [];
+  const markers = note.blocks.map(({ node }) => node.tag === 'p' && node.children.length === 1 &&
+    typeof node.children[0] === 'string' ? node.children[0].trim() : '');
+  for (let start = 0; start < markers.length; start++) {
+    const marker = markers[start]!;
+    const compact = /^:::(details|api|step) ([^\n]+)\n([\s\S]+)\n:::$/.exec(marker);
+    if (compact) {
+      groups.push({ kind: compact[1]!, title: compact[2]!, start, end: start, body: compact[3]! });
+      continue;
+    }
+    const [, kind, title = ''] = /^:::(tabs|details|api|step)(?: (.+))?$/.exec(marker) ?? [];
+    if (!kind) continue;
+    let end = start + 1;
+    while (end < markers.length && !markers[end]!.startsWith(':::') && !/^h[1-6]$/.test(note.blocks[end]!.node.tag)) end++;
+    if (markers[end] !== ':::' || end === start + 1) continue;
+    if (kind === 'tabs' ? note.blocks.slice(start + 1, end).some(({ node }) => node.tag !== 'pre') : !title) continue;
+    groups.push({ kind, title, start, end });
+    start = end;
+  }
+  return groups;
+}
+
+const tabLabel = (note: Note, block: number) => exampleInfo(note.blocks[block]!.node.attrs['data-meta'] ?? '').label;
+
+/** The groups for looks without tabs or folding: titles and content, without the markers. */
+export function plainBlocks(note: Note, drawn: ReactNode[]) {
+  const result = [...drawn];
+  let step = 0;
+  for (const { kind, title, start, end, body } of groupsIn(note)) {
+    if (kind === 'tabs') {
+      result[start] = null;
+      for (let i = start + 1; i < end; i++) {
+        const label = tabLabel(note, i);
+        if (label) result[i] = <><p><strong>{label}</strong></p>{drawn[i]}</>;
+      }
+    } else {
+      const name = <p><strong>{kind === 'step' && `${++step}. `}{kind === 'api' ? <code>{title}</code> : title}</strong></p>;
+      result[start] = body === undefined ? name : <>{name}<p>{body}</p></>;
+    }
+    if (end > start) result[end] = null;
+  }
+  return result;
+}
+
+/** Keep one slot per original block so reading positions survive switching looks. */
 export function interactiveBlocks(note: Note, drawn: ReactNode[]) {
   if (!note.markdown) return drawn;
   const result = [...drawn];
-  const markers = note.blocks.map(({ node }) => node.tag === 'p' && node.children.length === 1 &&
-    typeof node.children[0] === 'string' ? node.children[0].trim() : '');
   let step = 0;
-  for (let i = 0; i < markers.length; i++) {
-    const marker = markers[i]!;
-    const compact = /^:::(details|api|step) ([^\n]+)\n([\s\S]+)\n:::$/.exec(marker);
-    const match = compact ?? /^:::(tabs|details|api|step)(?: (.+))?$/.exec(marker);
-    if (!match) continue;
-    const [, kind, title] = match;
-    let end = i;
-    if (!compact) {
-      end++;
-      while (end < markers.length && !markers[end]!.startsWith(':::') && !/^h[1-6]$/.test(note.blocks[end]!.node.tag)) end++;
-      if (markers[end] !== ':::' || end === i + 1) continue;
-    }
+  for (const { kind, title, start, end, body } of groupsIn(note)) {
     if (kind === 'tabs') {
-      const items = note.blocks.slice(i + 1, end);
-      if (items.some(({ node }) => node.tag !== 'pre')) continue;
-      const labels = items.map(({ node }, n) => exampleInfo(node.attrs['data-meta'] ?? '').label || node.attrs['data-language'] || String(n + 1));
-      result[i] = <Tabs labels={labels} panels={drawn.slice(i + 1, end)} />;
+      const labels = note.blocks.slice(start + 1, end).map(({ node }, n) => tabLabel(note, start + 1 + n) || node.attrs['data-language'] || String(n + 1));
+      result[start] = <Tabs labels={labels} panels={drawn.slice(start + 1, end)} />;
     } else {
-      if (!title) continue;
-      const body = compact ? <p>{compact[3]}</p> : drawn.slice(i + 1, end).map((child, n) => <div key={n}>{child}</div>);
-      result[i] = (
+      result[start] = (
         <details className={'docs-' + kind}>
           <summary>{kind === 'step' && <b>{++step}</b>}{kind === 'api' ? <code>{title}</code> : title}</summary>
-          <div>{body}</div>
+          <div>{body === undefined ? drawn.slice(start + 1, end).map((child, n) => <div key={n}>{child}</div>) : <p>{body}</p>}</div>
         </details>
       );
     }
-    result.fill(null, i + 1, end + 1);
-    i = end;
+    result.fill(null, start + 1, end + 1);
   }
   const seen = new Map<string, number>();
   for (const { block, title } of note.sections) {

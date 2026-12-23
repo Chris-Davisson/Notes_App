@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import type { ReadingPlaces, ReadingSpot } from '../view-renderers/reading-places';
+import { jumpTo } from './navigate';
 
 /** Align a group with its paragraph, pushing subsequent groups down as needed.
  * CSS returns them to normal flow when a pane loses its outer margins. */
@@ -50,6 +51,8 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, viewKey: st
   const key = viewKey + '\0' + path;
   const viewport = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLElement>(null);
+  /** Where a jump is heading, until the page gets there. */
+  const target = useRef<HTMLElement | null>(null);
   const [current, setCurrent] = useState(-1);
   const [minutes, setMinutes] = useState(Math.ceil(words / 230));
   useLayoutEffect(() => {
@@ -72,6 +75,12 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, viewKey: st
     };
     const restore = () => {
       arrange(paper);
+      if (target.current?.isConnected) {
+        // Going back to the old place would cancel the jump.
+        target.current.scrollIntoView({ block: 'start' });
+        spot = measure();
+        return;
+      }
       const index = Math.floor(spot.block ?? 0);
       const el = blocks[index];
       const max = root.scrollHeight - root.clientHeight;
@@ -91,11 +100,15 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, viewKey: st
     observer.observe(root);
     observer.observe(paper);
     root.addEventListener('scroll', save);
+    const arrive = () => { target.current = null; };
+    const arrivals = ['scrollend', 'wheel', 'pointerdown'];
+    arrivals.forEach(type => root.addEventListener(type, arrive, { passive: true }));
     const flush = () => store.flush();
     window.addEventListener('pagehide', flush);
     return () => {
       observer.disconnect();
       root.removeEventListener('scroll', save);
+      arrivals.forEach(type => root.removeEventListener(type, arrive));
       window.removeEventListener('pagehide', flush);
       flush();
     };
@@ -113,5 +126,9 @@ export function useReadingLayout(store: ReadingPlaces, path: WsPath, viewKey: st
     observe();
     return () => { sizes.disconnect(); changes.disconnect(); };
   }, []);
-  return { viewport, page, current, minutes };
+  const jump = (el: HTMLElement, smooth = false) => {
+    target.current = el;
+    jumpTo(el, smooth);
+  };
+  return { viewport, page, current, minutes, jump };
 }

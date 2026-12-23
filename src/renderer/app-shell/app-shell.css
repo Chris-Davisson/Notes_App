@@ -84,7 +84,10 @@
   align-items: center;
   gap: var(--ui-gap);
   color: var(--color-text-faint);
-  max-width: 22%;
+  /* Grows into spare room, so a long folder name never wraps the header. */
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
 }
 
 .pane-crumb span {
@@ -566,12 +569,12 @@
   font-size: var(--font-size-sm);
 }
 
-@container pane-head (width < 62em) {
+@container pane-head (width < 80em) {
   .pane-crumb, .pane-action span { display: none; }
   .pane-tools:popover-open .pane-action span { display: inline; }
 }
 
-@container pane-head (width < max(46em, 36rem)) {
+@container pane-head (width < max(54em, 36rem)) {
   .pane-tools:not(:popover-open) { display: none; }
   .pane-more:has(+ .pane-tools:not(:empty)) { display: inline-flex; }
 }
