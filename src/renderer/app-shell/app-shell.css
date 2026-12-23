@@ -497,28 +497,14 @@
 
 .pane-default-view input { margin: 0; cursor: pointer; }
 .pane-tools:popover-open .pane-default-view { display: flex; padding: var(--ui-gap); }
-.pane-tools:popover-open .pane-default-view span::after { content: ' for this file'; }
-
-@container pane-head (width < 68em) {
-  .pane-tools:not(:popover-open) .pane-default-view span { display: none; }
-  .pane-tools:not(:popover-open):has(.pane-default-view) .app-shell__views { margin-inline: 0; }
-  .pane-tools:not(:popover-open):has(.pane-default-view) .app-shell__view { padding-inline: var(--space-1); }
-}
-
 .app-shell__view.is-active {
   color: var(--color-text);
   background: var(--color-surface-raised);
   box-shadow: var(--shadow-sm);
 }
 
-.pane-splits {
-  display: inline-flex;
-  padding-left: var(--ui-gap);
-  border-left: var(--ui-rule);
-}
-
-.pane-tools:not(:popover-open) { display: contents; }
-.pane-more, .pane-splits .app-shell__icon span { display: none; }
+.pane-tools:not(:popover-open), .pane-more:has(+ .pane-tools:empty) { display: none; }
+.app-shell__header > .pane-action span { display: none; }
 
 .workspace-sync:popover-open {
   display: grid;
@@ -555,11 +541,14 @@
   border: 0;
 }
 .pane-tools:popover-open .app-shell__views {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
   margin: 0 0 var(--ui-gap);
 }
 
-.pane-tools:popover-open .app-shell__view { flex: 1; }
+.pane-tools:popover-open .app-shell__view:only-child { grid-column: 1 / -1; }
+.pane-tools:popover-open .app-shell__view { min-height: var(--ui-control); }
 .pane-tools:popover-open .app-shell__icon span { display: inline; }
 .pane-tools:popover-open :is(.pane-action, .app-shell__icon) {
   display: flex;
@@ -570,13 +559,7 @@
 }
 
 @container pane-head (width < 80em) {
-  .pane-crumb, .pane-action span { display: none; }
-  .pane-tools:popover-open .pane-action span { display: inline; }
-}
-
-@container pane-head (width < max(54em, 36rem)) {
-  .pane-tools:not(:popover-open) { display: none; }
-  .pane-more:has(+ .pane-tools:not(:empty)) { display: inline-flex; }
+  .pane-crumb { display: none; }
 }
 
 @container pane-head (width < 26em) {
@@ -591,13 +574,10 @@
 
 .app-shell.is-zen .pane__tabs,
 .app-shell.is-zen .pane-crumb,
-.app-shell.is-zen .pane-tools:not(:popover-open),
 .app-shell__content[data-hide-format] .format-bar,
 .app-shell__header:not(:has(~ .app-shell__content .format-bar)) .zen-format {
   display: none;
 }
-
-.app-shell.is-zen .pane-more:has(+ .pane-tools:not(:empty)) { display: inline-flex; }
 
 .app-shell.is-zen .app-shell__icon[aria-pressed="true"] { color: var(--color-accent); }
 

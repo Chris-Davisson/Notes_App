@@ -41,7 +41,9 @@ A profile with no settings or prior-use markers starts in **Notebook** with **Ca
 
 Switching modes preserves the pane layout. Both sidebars offer Search, Settings and a New menu. File and folder actions use the current session. Narrow panes move secondary actions into popovers.
 
-[Interface presets](src/contracts/theme-engine.ts) control optional UI elements. Calm enables word count, Links and External changes. Power enables all parts. Active Nearby remains visible. Custom stores individual choices and resolves back to a named preset when all values match. Earlier profiles use Power unless saved choices specify a different mix. The Markdown toolbar is independent of these presets.
+[The feature registry](src/contracts/features.ts) defines presentation groups, preset membership, creation actions, optional commands and view shortcuts. Settings → Features offers Calm, Standard and Power. Custom stores individual choices and resolves back to a named preset when all values match. Legacy profiles preserve their toolbar setting and earlier choices. Active Nearby remains visible.
+
+The shell filters menus and palette results, keeping commands registered for shortcuts. [View visibility](src/renderer/app-shell/feature-views.ts) operates after file routing and preserves the active view, saved defaults, declared layouts and native file support. Presets have no role in parsing, saving, service activation or permissions.
 
 ### View routing
 
@@ -64,7 +66,7 @@ Views that need text share one `FileBuffer` per open path.
 | Images, video, audio, PDF, fonts, `.stl`, archives (`.zip`/`.tar`/`.gz`), Office/EPUB, `.sqlite`/`.db`, `.wasm`, binary | `media` (Preview) | — | Streamed via `canvas-file://` or inspected via read-only `write-path` IPCs. PDFs and EPUBs reopen where you left off and keep bookmarks (`reading-places.ts`) |
 | All other text/code files | `code` (Code) | — | Monaco editor (lazy chunk, syntax highlighting only) |
 
-In Notebook, the pane header shows Code only for extensions that default to Code. The command palette still offers view switching.
+Notebook and Workspace share a view strip. The active view remains on the strip, while inactive Print and Markdown Text views appear under More pane actions. In narrow panes and Zen mode all view choices move into this menu.
 
 ---
 

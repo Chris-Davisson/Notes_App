@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 /** One file in every look: HTML files, Print, and moving between looks. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -51,7 +52,7 @@ try {
   const by = name => page.getByTestId(name);
   const open = name => page.locator(`.file-tree__row[data-path="${name}"]`).click();
   const show = async name => {
-    await by('view-' + name).click();
+    await chooseView(page, name);
     await by(name + '-view').waitFor();
     return by(name + '-view');
   };
@@ -129,7 +130,7 @@ try {
     assert.equal(await page.locator('.cm-content, .monaco-editor').count(), 0);
   }
   assert.deepEqual(await page.evaluate(() => [window.ran, /ran|clicked/.test(document.title)]), [undefined, false]);
-  await by('view-code').click();
+  await chooseView(page, 'code');
   await page.locator('.monaco-editor').first().waitFor();
   await (await show('reader')).getByText('river', { exact: true }).click();
   await page.locator('[data-path="River.md"][data-testid="pane-ready"]').waitFor();
@@ -197,6 +198,54 @@ try {
   await docs.getByText('GET /health', { exact: true }).click();
   await docs.locator('.docs-api td', { hasText: '503' }).waitFor();
   assert.equal(await docs.locator('.note-page').getByText(':::', { exact: true }).count(), 0);
+  const appearance = docs.getByRole('button', { name: 'Appearance', exact: true });
+  const options = docs.locator('.note-options');
+  const articleWidth = () => docs.locator('.note-page').evaluate(el => el.clientWidth);
+  const code = docs.locator('.docs-tabs pre');
+  await appearance.click();
+  await options.getByRole('button', { name: 'Sepia' }).click();
+  await options.getByLabel('Typeface').selectOption('serif');
+  await options.getByRole('slider', { name: 'Text size' }).press('ArrowRight');
+  await options.getByRole('slider', { name: 'Code size' }).press('ArrowRight');
+  await options.getByLabel('Wrap long lines').click();
+  await docs.locator('.docs-tabs pre[data-wrap=true]').waitFor();
+  assert.equal(await code.evaluate(el => getComputedStyle(el).fontSize), '15px');
+  assert.equal(await docs.locator('.note-page').evaluate(el => getComputedStyle(el).fontSize), '17px');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(600, 800));
+  await page.waitForFunction(() => Math.abs(innerWidth - 600) < 2);
+  assert.ok(await options.evaluate(el => {
+    const panel = el.closest('.note-popover');
+    const rect = panel.getBoundingClientRect();
+    const pane = el.closest('.note').getBoundingClientRect();
+    return panel.scrollWidth <= panel.clientWidth && rect.left >= pane.left && rect.right <= pane.right;
+  }), 'Appearance stays inside a narrow pane');
+  await appearance.click();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1600, 800));
+  await docs.locator('.docs-index').waitFor();
+  const wide = await articleWidth();
+  assert.ok(wide > 850);
+  await appearance.click();
+  await options.getByRole('button', { name: 'Reading' }).click();
+  assert.ok(await articleWidth() < wide);
+  await options.getByRole('button', { name: 'Full width' }).click();
+  await options.getByLabel('Show outline on wide screens').click();
+  await docs.locator('.docs-index').waitFor({ state: 'hidden' });
+  assert.ok(await articleWidth() > wide);
+  await page.keyboard.press('Escape');
+  await show('reader');
+  assert.equal(await reader.getAttribute('data-paper'), 'auto');
+  await show('docs');
+  await docs.locator('.docs-tabs pre[data-wrap=true]').waitFor();
+  assert.equal(await docs.getAttribute('data-paper'), 'sepia');
+  assert.equal(await docs.getAttribute('data-layout'), 'full');
+  assert.equal(await docs.getAttribute('data-outline'), 'false');
+  await appearance.click();
+  await options.getByRole('button', { name: 'Reset appearance' }).click();
+  await docs.locator('.docs-index').waitFor();
+  assert.equal(await docs.getAttribute('data-paper'), 'auto');
+  assert.equal(await docs.getAttribute('data-layout'), 'wide');
+  await docs.locator('.docs-tabs pre[data-wrap=false]').waitFor();
+  console.log('OK  Docs appearance, code wrapping and outline persist independently of Reader and reset');
   assert.deepEqual(errors, []);
 } finally {
   await app?.close();

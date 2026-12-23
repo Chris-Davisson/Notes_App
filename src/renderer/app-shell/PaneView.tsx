@@ -1,3 +1,5 @@
+import type { AppSettings } from '../../contracts/theme-engine';
+import { visibleFileViews } from './feature-views';
 import { lazy, Suspense, useId, useContext, useCallback, useEffect, useImperativeHandle, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import type { BufferStore, FileBuffer } from '../../contracts/buffer-store';
 import type { CommandRegistry } from '../../contracts/command-palette';
@@ -14,7 +16,7 @@ import { useCompactBar } from '../styles/useCompactBar';
 import { ConflictBar } from '../conflict-bar/ConflictBar';
 import type { ConflictFatigue } from '../conflict-bar/fatigue';
 import { activeTab } from '../pane-layout/model';
-import { allowedViewsFor, hasSourceBackup, needsBuffer, viewLabelFor, viewRuleFor } from '../view-renderers/rules';
+import { allowedViewsFor, hasSourceBackup, needsBuffer, viewLabelFor } from '../view-renderers/rules';
 import type { TerminalSessions } from '../terminal-view/sessions';
 import { readingPlaces } from '../view-renderers/reading-places';
 import { requestReveal } from '../view-renderers/reveal';
@@ -41,6 +43,7 @@ const SearchView = lazy(() => import('../search-view/SearchView').then((m) => ({
 const TerminalView = lazy(() => import('../terminal-view/TerminalView').then((m) => ({ default: m.TerminalView })));
 
 export interface PaneViewProps {
+  settings?: AppSettings | null;
   empty: ReactNode;
   draftReview: WsPath | null;
   pane: PaneNode;
@@ -175,14 +178,30 @@ export function PaneView(props: PaneViewProps) {
 
   const allowedViews = path && content?.type === 'file' ? allowedViewsFor(path, buffer?.text, content.view) : [];
   const noteViews = path !== null && fileKindOf(path) === 'note' && allowedViews.some(isLook);
-  const visibleViews = notebookMode && !noteViews && path && viewRuleFor(path).default !== 'code' ? allowedViews.filter((v) => v !== 'code') : allowedViews;
+  const visibleViews = path && content?.type === 'file'
+    ? visibleFileViews(props.settings, allowedViews, path, buffer?.text, content.view, defaultView,
+      props.settings?.defaultViews?.[extensionOf(path) ?? '']) : [];
   const view = content?.type === 'file' ? content.view : undefined;
-  const alternate = visibleViews.find((v) => v !== view);
+  const alternate = allowedViews.find((v) => v !== view);
   const waitsForPaint = content?.type === 'file' && needsBuffer(content.path, content.view);
   const isDirtyManual = !autoSave && buffer?.state === 'dirty' && path !== null;
   const toolsId = useId();
-  const { ref: barRef, compact: narrow } = useCompactBar();
-  const compact = narrow || props.zen;
+  const { ref: barRef, compact: tiny, narrow } = useCompactBar(52);
+  const compact = tiny || props.zen;
+  // Keep the current view on the strip even when it was chosen from More.
+  const inMenu = (v: ViewMode) => compact || narrow || (v !== view && (v === 'print' || (noteViews && v === 'code')));
+  const menuViews = visibleViews.filter(inMenu);
+  const viewButtons = (views: readonly ViewMode[], label: string) =>
+    path && visibleViews.length > 1 && views.length > 0 && (
+      <span className="app-shell__views" role="group" aria-label={label}>
+        {views.map(v => (
+          <button key={v} type="button" className={`app-shell__view${v === view ? ' is-active' : ''}`}
+            aria-pressed={v === view} data-testid={`view-${v}`} onClick={() => switchView(v)}>
+            {viewLabelFor(path, v)}
+          </button>
+        ))}
+      </span>
+    );
   const [showFormatting, setShowFormatting] = useState(false);
   const actions = (
     <>
@@ -302,6 +321,7 @@ export function PaneView(props: PaneViewProps) {
             <Icon name="type" />
           </button>
         )}
+        {viewButtons(visibleViews.filter(v => !inMenu(v)), 'View')}
         <button type="button" className="app-shell__icon pane-more" popoverTarget={toolsId} title="More pane actions" aria-label="More pane actions" onMouseDown={(e) => e.preventDefault()}>
           <Icon name="more" />
         </button>
@@ -310,22 +330,7 @@ export function PaneView(props: PaneViewProps) {
             if ((event.target as Element).closest('button') && event.currentTarget.matches(':popover-open')) event.currentTarget.hidePopover();
           }}>
           {compact && actions}
-          {content?.type === 'file' && visibleViews.length > 1 && (
-            [visibleViews.filter((v) => !isLook(v)), visibleViews.filter(isLook)].map((group, i) => group.length > 0 && <span key={i} className="app-shell__views" role="group" aria-label={i ? 'Look' : 'View'}>
-              {group.map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  className={`app-shell__view${v === content.view ? ' is-active' : ''}`}
-                  aria-pressed={v === content.view}
-                  data-testid={`view-${v}`}
-                  onClick={() => switchView(v)}
-                >
-                  {viewLabelFor(content.path, v)}
-                </button>
-              ))}
-            </span>)
-          )}
+          {viewButtons(menuViews, 'More views')}
           {noteViews && content?.type === 'file' && (
             <label className="pane-default-view" title={defaultView === content.view
               ? 'Clear the default view for this file'
@@ -333,7 +338,7 @@ export function PaneView(props: PaneViewProps) {
               <input type="checkbox" data-testid="file-default-view" aria-label="Default view for this file"
                 checked={defaultView === content.view}
                 onChange={event => places.setDefaultView(content.path, event.currentTarget.checked ? content.view : undefined)} />
-              <span>Default</span>
+              <span>Default view for this file</span>
             </label>
           )}
           {!notebookMode && content?.type === 'file' && (

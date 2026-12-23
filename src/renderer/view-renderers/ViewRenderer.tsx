@@ -1,3 +1,4 @@
+import { useShows } from '../theme-engine/context';
 import { lazy, Suspense, useCallback } from 'react';
 import type { WsPath } from '../../contracts/paths';
 import { isLook, type ViewMode, type ViewRendererProps } from '../../contracts/view-renderers';
@@ -46,6 +47,7 @@ export function preloadView(view: ViewMode): Promise<unknown> {
  * Binary Inspector instead of a dead placeholder.
  */
 export function ViewRenderer(props: ViewRendererProps) {
+  const showContext = useShows('showContextButton');
   const { path, view, services, viewKey, autoFocus, onReady } = props;
   const binary =
     (view === 'code' || view === 'markdown' || view === 'rich' || view === 'kanban' || isLook(view)) &&
@@ -116,7 +118,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             viewKey={viewKey}
             autoFocus={autoFocus}
             onOpen={(p) => services.open(p)}
-            onBundle={(nodeIds) => services.bundle({ kind: 'board', path, nodeIds })}
+            onBundle={showContext ? (nodeIds) => services.bundle({ kind: 'board', path, nodeIds }) : undefined}
             createNote={services.createNote}
             onRename={services.renameFile ? (newName) => services.renameFile!(path, newName) : undefined}
             renderCardEditor={services.renderCardEditor}
@@ -140,7 +142,7 @@ export function ViewRenderer(props: ViewRendererProps) {
             viewKey={viewKey}
             autoFocus={autoFocus}
             onOpen={(p) => services.open(p)}
-            onBundle={(nodeIds) => services.bundle({ kind: 'board', path, nodeIds })}
+            onBundle={showContext ? (nodeIds) => services.bundle({ kind: 'board', path, nodeIds }) : undefined}
             createNote={services.createNote}
             onRename={services.renameFile ? (newName) => services.renameFile!(path, newName) : undefined}
             renderCardEditor={services.renderCardEditor}

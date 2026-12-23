@@ -3,7 +3,7 @@ import { CloneWorkspace } from '../theme-engine/CloneWorkspace';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
-import type { ViewModes } from '../../contracts/theme-engine';
+import { CREATIONS, offersCommand, shows, type FeatureSettings, type ViewModes } from '../../contracts/theme-engine';
 import { wsBasename, wsDirname } from '../../shared/workspace-path';
 import type { FileTreeHandle } from '../file-tree';
 import { isNotebookPageFile } from './binder-model';
@@ -11,24 +11,22 @@ import { FileIcon, Icon } from '../styles/Icon';
 import './workspace-actions.css';
 
 const icons = { newNote: 'note', newArticle: 'article', newPage: 'page', newKanban: 'kanban', newBoard: 'board', newFile: 'code' } as const;
-const kinds = { newNote: 'Markdown note', newArticle: 'Wiki article', newPage: 'Notebook page', newBoard: 'Canvas board', newKanban: 'Kanban board', newFile: 'New file' };
-type Kind = keyof typeof kinds;
-
 interface Actions {
   notebook: boolean;
   /** Modes offered (Settings → Display); the switch shows only with both. */
   modes?: ViewModes;
-  /** The New terminal button (Settings → Display). */
-  terminal?: boolean;
+  settings?: FeatureSettings | null;
   registry: CommandRegistry;
   destination: string;
 }
 
-export function WorkspaceActions({ notebook, modes = 'both', terminal = true, registry, destination }: Actions) {
+export function WorkspaceActions({ notebook, modes = 'both', settings, registry, destination }: Actions) {
   const [expanded, setExpanded] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const primary = notebook ? 'newPage' : 'newNote';
+  const primary = notebook && shows(settings, 'showPages') ? 'Notebook page' : 'Markdown note';
+  const [more, setMore] = useState(false);
+  const choices = CREATIONS.filter(({ id }) => more || offersCommand(settings, id));
   useEffect(() => {
     if (!expanded) return;
     const outside = (e: Event) => { if (!picker.current?.contains(e.target as Node)) setExpanded(false); };
@@ -40,6 +38,9 @@ export function WorkspaceActions({ notebook, modes = 'both', terminal = true, re
       document.removeEventListener('focusin', outside);
     };
   }, [expanded]);
+  useEffect(() => {
+    if (more && expanded) picker.current?.querySelector<HTMLButtonElement>('[data-extra]')?.focus();
+  }, [more, expanded]);
 
   return (
     <div className="workspace-actions">
@@ -64,18 +65,19 @@ export function WorkspaceActions({ notebook, modes = 'both', terminal = true, re
             items[(index + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
           }
         }}>
-          <button data-testid="capture" aria-label="New" title={`New ${kinds[primary]} in ${destination} (${registry.bindingOf('capture') ?? ''})`}
+          <button data-testid="capture" aria-label="New" title={`New ${primary} in ${destination} (${registry.bindingOf('capture') ?? ''})`}
             onClick={() => { setExpanded(false); registry.run('capture'); }}><Icon name="add" /><span>New</span></button>
-          <button ref={trigger} aria-expanded={expanded} aria-label="Choose what to create" onClick={() => setExpanded(!expanded)}><Icon name="down" /></button>
+          <button ref={trigger} aria-expanded={expanded} aria-label="Choose what to create" onClick={() => { setMore(false); setExpanded(!expanded); }}><Icon name="down" /></button>
           {expanded && <div className="workspace-picker" role="group" aria-label="Create a file">
             <span title={destination}>New in {destination}</span>
-            {(Object.keys(kinds) as Kind[]).map((id) => <button key={id} onClick={() => { setExpanded(false); registry.run(id); }}>
-              <Icon name={icons[id]} />{kinds[id]}
+            {choices.map(({ id, label }) => <button key={id} data-extra={offersCommand(settings, id) ? undefined : true} onClick={() => { setExpanded(false); registry.run(id); }}>
+              <Icon name={icons[id]} />{label}
             </button>)}
+            {choices.length < CREATIONS.length && <button onClick={() => setMore(true)}>More…</button>}
           </div>}
         </div>
         <button data-testid="workspace-search" aria-label="Search" title={`Search (${registry.bindingOf('searchWorkspace')})`} onClick={() => registry.run('searchWorkspace')}><Icon name="search" /><span>Search</span></button>
-        {!notebook && terminal && <button className="workspace-terminal" data-testid="new-terminal" title="New terminal" aria-label="New terminal" onClick={() => registry.run('newTerminal')}><Icon name="terminal" /></button>}
+        {!notebook && shows(settings, 'showTerminalButton') && <button className="workspace-terminal" data-testid="new-terminal" title="New terminal" aria-label="New terminal" onClick={() => registry.run('newTerminal')}><Icon name="terminal" /></button>}
       </div>
     </div>
   );
@@ -86,27 +88,27 @@ export function WorkspaceActions({ notebook, modes = 'both', terminal = true, re
  * against the active pane, and a blank tab can show it in any pane, so the
  * pane it sits in becomes active first (a click does that on pointer-down).
  */
-export function StartPane({ tree, notebook, registry, destination, onOpen, onFocus }: Actions & { tree: FileTreeHandle; onOpen(path: WsPath): void; onFocus?(): void }) {
+export function StartPane({ tree, settings, notebook, registry, destination, onOpen, onFocus }: Actions & { tree: FileTreeHandle; onOpen(path: WsPath): void; onFocus?(): void }) {
   const rows = useSyncExternalStore(tree.subscribe, tree.rows);
   const recent = useMemo(() => {
     void rows;
     return tree.entries().filter((item) => item.kind === 'file' && isNotebookPageFile(item.path))
       .sort((a, b) => b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path)).slice(0, 5);
   }, [tree, rows]);
-  const actions: Kind[] = notebook ? ['newPage', 'newNote'] : ['newNote', 'newPage'];
+  const actions: (keyof typeof icons)[] = notebook ? ['newPage', 'newNote'] : ['newNote', 'newPage'];
   return (
     <div className="start-pane" data-testid="start-pane" onFocusCapture={onFocus}>
       <section>
         <h1><Icon name="folder" />{destination}</h1>
         <div className="start-pane__actions">
-          {actions.map((id) => <button key={id} onClick={() => registry.run(id)}>
+          {actions.filter(id => offersCommand(settings, id)).map((id) => <button key={id} onClick={() => registry.run(id)}>
             <Icon name={icons[id]} /><strong>{id === 'newNote' ? 'New note' : 'New page'}</strong>
             <span>{id === 'newNote' ? 'Write in Markdown' : 'Arrange text and media'}</span>
           </button>)}
         </div>
-        <button className="start-pane__row" data-testid="start-new-file" onClick={() => registry.run('newFile')}>
+        {offersCommand(settings, 'newFile') && <button className="start-pane__row" data-testid="start-new-file" onClick={() => registry.run('newFile')}>
           <Icon name="code" />New file
-        </button>
+        </button>}
         <button className="start-pane__row start-pane__search" onClick={() => registry.run('searchWorkspace')}>
           <Icon name="search" />Search workspace<kbd>{registry.bindingOf('searchWorkspace')}</kbd>
         </button>

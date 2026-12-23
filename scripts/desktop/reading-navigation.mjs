@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -66,14 +67,13 @@ try {
   for (const [name, scroller, note] of [['reader', '.note-scroll', '.note-footnote'], ['article', '.note-scroll', '.note-ends li']]) {
     await resize(1700);
     await page.locator('.file-tree__row[data-path="Note.md"]').click();
-    const more = page.getByRole('button', { name: 'More pane actions' });
-    if (await more.isVisible()) await more.click();
-    await page.getByTestId('view-' + name).click();
+    await chooseView(page, name);
     const view = page.getByTestId(name + '-view');
     await view.waitFor();
     const scroll = page.locator(scroller);
 
     // Contents moves the page and the focus, and says where you are.
+    if (name === 'article') await view.locator('.wiki-outline summary').click();
     const current = text => page.waitForFunction(([s, t]) =>
       [...document.querySelectorAll(s + ' nav [aria-current="location"]')].some(el => el.checkVisibility() && el.textContent === t), ['[data-testid="' + name + '-view"]', text]);
     assert.ok(await view.locator('nav ol > li > button').count() >= 3);

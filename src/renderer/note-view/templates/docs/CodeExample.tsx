@@ -1,5 +1,7 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { createContext, useContext, lazy, Suspense, useEffect, useState } from 'react';
 import { behavior } from '../../../../shared/config';
+
+export const WrapExamples = createContext(false);
 
 const Syntax = lazy(() => import('./Syntax'));
 
@@ -10,7 +12,9 @@ export function exampleInfo(meta: string) {
 
 export function CodeExample({ language, source, meta }: { language: string; source: string; meta: string }) {
   const [status, setStatus] = useState('Copy');
-  const [wrap, setWrap] = useState(false);
+  const defaultWrap = useContext(WrapExamples);
+  const [wrap, setWrap] = useState(defaultWrap);
+  useEffect(() => setWrap(defaultWrap), [defaultWrap]);
   const { lines, annotation } = exampleInfo(meta);
   useEffect(() => {
     if (status === 'Copy') return;

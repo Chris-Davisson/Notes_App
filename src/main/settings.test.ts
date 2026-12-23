@@ -49,7 +49,9 @@ describe('app settings', () => {
     expect(fresh).toMatchObject({ interfacePreset: 'calm', shellMode: 'notebook' });
     expect(fresh).not.toHaveProperty('viewModes');
     expect(shellModeOf(fresh)).toBe('notebook');
-    expect(INTERFACE_PARTS.filter((part) => shows(fresh, part))).toEqual(['showWordCount', 'showLinksPanel', 'showExternalChanges']);
+    expect(INTERFACE_PARTS.filter((part) => shows(fresh, part))).toEqual([
+      'showMarkdownToolbar', 'showWordCount', 'showPages', 'showReader', 'showCanvas', 'showLinksPanel', 'showExternalChanges',
+    ]);
 
     // The new install's start is written down, so it lasts once a workspace has been opened.
     const used = join(dir, 'workspaces.json');
@@ -89,6 +91,23 @@ describe('app settings', () => {
     const chosen = await open().set({ interfacePreset: 'custom' });
     expect(chosen.interfacePreset).toBe('power');
     expect((await open().set({ showNearby: false, interfacePreset: 'custom' })).showNearby).toBe(false);
+  });
+
+  it('persists Standard, keeps native menus in sync and migrates a hidden toolbar', async () => {
+    const file = join(dir, 'settings.json');
+    const open = () => new SettingsStore(file, join(dir, 'themes'));
+    await writeFile(file, JSON.stringify({ interfacePreset: 'calm', showMarkdownToolbar: false }));
+    const legacy = await open().get();
+    expect(legacy).toMatchObject({ interfacePreset: 'custom', showMarkdownToolbar: false, showDocs: false });
+    const store = open();
+    await store.set({ interfacePreset: 'standard' });
+    expect((await open().get()).interfacePreset).toBe('standard');
+    expect(store.shows('showMarkdownToolbar')).toBe(true);
+    expect(store.shows('showDocs')).toBe(true);
+    expect(store.shows('showAiTasks')).toBe(false);
+    await store.set({ showAiTasks: true });
+    expect(store.shows('showAiTasks')).toBe(true);
+    expect((await open().set({ showAiTasks: false })).interfacePreset).toBe('standard');
   });
 
   it('stores the modes offered, with both by default', async () => {

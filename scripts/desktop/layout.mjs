@@ -145,6 +145,7 @@ try {
   await by('format-bar').waitFor();
   await zen.click();
   await checkLayout();
+  await page.getByRole('button', { name: 'More pane actions' }).click();
   await page.getByRole('button', { name: 'Split right' }).click();
   await by('md-content').nth(1).waitFor();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(976, 696));

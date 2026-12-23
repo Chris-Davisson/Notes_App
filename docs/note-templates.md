@@ -53,6 +53,8 @@ The desktop tests cover switching looks, navigation, split-pane updates, Markdow
 
 Open [the example](software-note.md) in **Docs**. Use **Markdown** or **Text** for editing. Add `layout: docs` to the YAML frontmatter for automatic opening unless a saved view takes priority.
 
+Select **Aa** beside **On this page** or in the compact toolbar to customize Docs. **Reading** uses a narrower column, **Wide** gives examples and tables more room, and **Full width** uses the available width. Ordinary paragraphs keep a shorter line length. Turn off **Show outline on wide screens** to move section search into **Table of contents**. You can also change paper, typeface, text size, spacing, code size and default line wrapping. **Reset appearance** restores Docs defaults for this workspace. Reader preferences and the source file stay unchanged.
+
 Use top-level headings through level three for navigation. With at least one section after the title, the outline appears on the right or under **Table of contents** in narrow panes. Search filters the outline by heading and section text. Press Enter to jump to the first result. The # button beside a Markdown section heading copies a local fragment for a link like `[Quick start](#quick-start)`. Hover over or focus a wiki link in the body to preview a linked Markdown note. Click to pin it or Cmd/Ctrl+click to open it. Click a local diagram to enlarge it, then zoom in and drag to pan.
 
 Start a group on its own line and close it with `:::`. Leave a blank line on either side of the body for formatted text. Keep groups separate and put headings outside them.

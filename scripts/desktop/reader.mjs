@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -72,9 +73,7 @@ try {
   };
   const by = name => page.getByTestId(name);
   const view = async name => {
-    const more = page.getByRole('button', { name: 'More pane actions' });
-    if (await more.isVisible()) await more.click();
-    await by('view-' + name).click();
+    await chooseView(page, name);
   };
   await by('start-pane').waitFor();
   await resize(1500);
@@ -92,7 +91,9 @@ try {
   await screenshot('night');
   const fileDefault = by('file-default-view');
   const openNote = name => page.locator('.file-tree__row[data-path="' + name + '"]').click();
+  await page.getByRole('button', { name: 'More pane actions' }).click();
   await fileDefault.check();
+  await page.keyboard.press('Escape');
   if (process.env.READER_SHOTS) await page.locator('.app-shell__main .app-shell__header').first().screenshot({ path: join(process.env.READER_SHOTS, 'default.png') });
   await view('article');
   assert.equal(await fileDefault.isChecked(), false);
@@ -103,19 +104,25 @@ try {
   await reader.waitFor();
   assert.equal(await fileDefault.isChecked(), true);
   await view('article');
+  await page.getByRole('button', { name: 'More pane actions' }).click();
   await fileDefault.check();
+  await page.keyboard.press('Escape');
   await openNote('Field guide.md');
   await by('markdown-view').waitFor();
   await openNote('River.md');
   await by('article-view').waitFor();
   await by('article-view').locator('figcaption').filter({ hasText: 'The river winds through the upper valley at first light.' }).waitFor();
+  await page.getByRole('button', { name: 'More pane actions' }).click();
   await fileDefault.uncheck();
+  await page.keyboard.press('Escape');
   await openNote('Field guide.md');
   await openNote('River.md');
   await by('markdown-view').waitFor();
   await view('reader');
   await reader.waitFor();
+  await page.getByRole('button', { name: 'More pane actions' }).click();
   await fileDefault.check();
+  await page.keyboard.press('Escape');
   await reader.getByRole('button', { name: 'Appearance' }).click();
   const papers = reader.locator('.note-papers span');
   const colors = await papers.evaluateAll(els => els.map(el => getComputedStyle(el).backgroundColor));

@@ -1,4 +1,6 @@
+import type { FeatureSettings } from './features';
 import type { ViewMode } from './view-renderers';
+export * from './features';
 
 /**
  * Block: theme-engine (renderer). Themes are token overrides (VISION §1,
@@ -32,54 +34,6 @@ export type ShellMode = 'workspace' | 'notebook';
 /** Which modes the sidebar offers: one alone, or both with a switch between them. */
 export type ViewModes = 'workspace' | 'notebook' | 'both';
 
-/**
- * Optional interface parts (Settings → Display → Interface). Which show comes
- * from the interface preset; only `'custom'` stores each part's value.
- */
-export const INTERFACE_PARTS = [
-  'showWordCount',
-  'showTokenCount',
-  'showCursorPosition',
-  'showContextButton',
-  'showMakeTask',
-  'showTerminalButton',
-  'showRecentOperations',
-  'showLinksPanel',
-  'showExternalChanges',
-  'showNearby',
-] as const;
-export type InterfacePart = (typeof INTERFACE_PARTS)[number];
-
-/**
- * Calm (new installs) keeps writing and trust signals and hides specialist
- * chrome; Power shows everything (settings files from before presets);
- * Custom is any other mix, stored part by part.
- */
-export type InterfacePreset = 'calm' | 'power' | 'custom';
-export const PRESET_PARTS: Readonly<Record<Exclude<InterfacePreset, 'custom'>, Readonly<Record<InterfacePart, boolean>>>> = {
-  calm: {
-    showWordCount: true,
-    showTokenCount: false,
-    showCursorPosition: false,
-    showContextButton: false,
-    showMakeTask: false,
-    showTerminalButton: false,
-    showRecentOperations: false,
-    showLinksPanel: true,
-    showExternalChanges: true,
-    showNearby: false,
-  },
-  power: Object.fromEntries(INTERFACE_PARTS.map((part) => [part, true])) as Record<InterfacePart, boolean>,
-};
-
-/** Whether an optional interface part shows. Without a preset (settings not loaded yet), Power. */
-export function shows(settings: AppSettings | null | undefined, part: InterfacePart): boolean {
-  const preset = settings?.interfacePreset ?? 'power';
-  if (preset !== 'custom') return PRESET_PARTS[preset][part];
-  const stored = settings?.[part];
-  return typeof stored === 'boolean' ? stored : PRESET_PARTS.power[part];
-}
-
 /** The mode in force: the one offered, or with both offered (the default), the one last chosen. */
 export function shellModeOf(settings: AppSettings | null | undefined): ShellMode {
   const offered = settings?.viewModes ?? 'both';
@@ -97,7 +51,7 @@ export interface HistoryLimits {
   reviewPaths: number;
 }
 
-export interface AppSettings {
+export interface AppSettings extends FeatureSettings {
   historyLimits?: HistoryLimits;
   /** A preset id from `config/tokens.json` or a custom theme id. */
   theme: string;
@@ -118,25 +72,9 @@ export interface AppSettings {
   vimKeybindings?: boolean;
   /** Line up a Markdown table's pipes and dashes in the file when the caret leaves it (`false` by default). */
   formatTables?: boolean;
-  showTokenCount?: boolean;
-  showWordCount?: boolean;
-  /** Ln and Col in the editor footer. */
-  showCursorPosition?: boolean;
-  showContextButton?: boolean;
-  showMakeTask?: boolean;
-  showTerminalButton?: boolean;
-  showRecentOperations?: boolean;
-  showLinksPanel?: boolean;
-  showExternalChanges?: boolean;
-  /** The Nearby row in the sidebar footer; it shows anyway while Nearby is on. */
-  showNearby?: boolean;
-  /** Which interface parts show (`PRESET_PARTS`); `'custom'` stores each part. New installs get `'calm'`, older settings files `'power'`. */
-  interfacePreset?: InterfacePreset;
-  /** `'both'` (with the sidebar switch) when absent. */
   viewModes?: ViewModes;
   headerSize?: 'compact' | 'standard' | 'large';
   headingScale?: number;
-  showMarkdownToolbar?: boolean;
   canvasBorder?: number;
   /** Shell presentation: `'workspace'` (IDE tree, tabs, splits) or `'notebook'` (calm 2-column Binder & single focused page). */
   shellMode?: ShellMode;

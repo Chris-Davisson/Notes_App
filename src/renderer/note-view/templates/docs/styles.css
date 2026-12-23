@@ -1,58 +1,145 @@
-/* Keep the reference column readable in a split pane and follow the app theme. */
+/* Use the available pane for examples and tables, with a separate measure for prose. */
 .look-docs {
+  --docs-width: 64rem;
+  --docs-pad: clamp(var(--space-4), 3cqw, 3rem);
+  --docs-code: color-mix(in srgb, var(--ink) 4%, var(--paper));
+}
+.look-docs[data-layout="reading"] { --docs-width: 46rem; }
+.look-docs[data-layout="full"] { --docs-width: 1fr; }
+.look-docs[data-paper="auto"] {
   --paper: var(--color-surface);
   --ink: var(--color-text);
   --link: var(--color-accent-strong);
   --muted: var(--color-text-muted);
+  --docs-code: var(--color-bg);
   color-scheme: inherit;
 }
 .docs-layout {
   display: grid;
-  grid-template-columns: minmax(0, 48rem);
+  grid-template-columns: minmax(0, var(--docs-width));
   justify-content: center;
-  gap: var(--space-8);
-  padding: var(--space-8) clamp(var(--space-4), 5cqw, 4rem) var(--size-page-trail);
+  gap: var(--space-4);
+  padding: 0 var(--docs-pad) var(--size-page-trail);
 }
-.docs-rail { display: none; }
-.look-docs:not(:has(.docs-rail)) .note-bar { display: none; }
-@container note (width >= 58rem) {
-  .look-docs .note-bar { display: none; }
-  .docs-layout:has(.docs-rail) { grid-template-columns: minmax(0, 48rem) 14rem; }
-  .docs-rail {
-    display: block;
-    position: sticky;
-    top: var(--space-8);
-    align-self: start;
+.docs-rail {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  min-width: 0;
+  background: var(--paper);
+  z-index: var(--z-pane-header);
+}
+.look-docs .note-bar {
+  position: relative;
+  padding-inline: 0;
+}
+.look-docs .note-bar > button { flex: none; color: var(--ink); }
+.look-docs .note-bar > button:hover,
+.look-docs .note-bar > button[aria-expanded="true"] {
+  color: var(--link);
+  background: var(--tint);
+  border-radius: var(--radius-md);
+  text-decoration: none;
+}
+.look-docs .note-scroll { scroll-padding-top: var(--size-header-height); }
+.look-docs .note-bar .note-popover {
+  inset: calc(100% + var(--space-1)) 0 auto auto;
+  width: min(27em, 100%);
+  max-height: calc(100cqh - 2 * var(--size-header-height));
+  overscroll-behavior: contain;
+}
+.look-docs .note-popover.is-contents { left: 0; right: auto; }
+@container note (width < 22rem) {
+  .look-docs .note-bar .note-popover { padding: var(--space-2); }
+  .look-docs .note-papers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .look-docs .note-options label { flex-wrap: wrap; }
+  .look-docs .docs-widths { flex-wrap: wrap; }
+  .look-docs .docs-widths button { min-width: 6em; }
+}
+.docs-index, .docs-outline-title { display: none; }
+
+@container note (width >= 56rem) {
+  .look-docs[data-outline="true"]:has(.docs-index) .docs-layout {
+    grid-template-columns: minmax(0, var(--docs-width)) clamp(12rem, 18cqw, 16rem);
+    gap: clamp(var(--space-6), 3cqw, 3rem);
+    padding-top: var(--space-6);
   }
-  .docs-rail nav { max-height: calc(100cqh - 2 * var(--space-8) - 5em); overflow-y: auto; }
+  .look-docs[data-outline="true"] .docs-rail:has(.docs-index) {
+    grid-column: 2;
+    grid-row: 1;
+    top: var(--space-6);
+  }
+  .look-docs[data-outline="true"] .docs-index { display: block; }
+  .look-docs[data-outline="true"] .docs-rail:has(.docs-index) .note-popover { width: 27em; }
+  .look-docs[data-outline="true"] .docs-rail:has(.docs-index) .note-bar {
+    padding: 0;
+    margin-bottom: var(--space-3);
+    border: none;
+  }
+  .look-docs[data-outline="true"] .docs-rail:has(.docs-index) :is(.note-place, [aria-label="Table of contents"]) { display: none; }
+  .look-docs[data-outline="true"] .docs-rail:has(.docs-index) .docs-outline-title {
+    display: block;
+    margin-right: auto;
+    color: var(--ink);
+  }
+  .docs-index nav { max-height: calc(100cqh - 2 * var(--space-8) - 7em); overflow-y: auto; }
 }
-.docs-rail .note-contents-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-3);
-  font-weight: var(--font-weight-bold);
-}
-/* note-view.css loads later and resets buttons, so these name the look. */
-.look-docs .docs-rail button {
-  padding: var(--space-1) var(--space-3);
+.look-docs .docs-rail .note-contents button {
+  padding: var(--space-2) var(--space-3);
   padding-left: calc(var(--space-3) + var(--level) * 0.9em);
   border-left: var(--rule);
   color: var(--muted);
+  line-height: 1.35;
 }
-.look-docs .docs-rail button[aria-current] {
+.look-docs .docs-rail .note-contents button:hover { color: var(--ink); background: var(--tint); text-decoration: none; }
+.look-docs .docs-rail .note-contents button[aria-current] {
   color: var(--link);
-  background: var(--ui-active);
+  background: color-mix(in srgb, var(--link) 9%, transparent);
   border-color: currentColor;
   font-weight: var(--font-weight-bold);
 }
-.look-docs .note-page { font: var(--font-size-lg)/1.65 var(--font-ui); overflow-wrap: anywhere; }
-.look-docs header { margin-bottom: 1.75em; }
+.look-docs .note-options fieldset { margin: 0 0 var(--space-3); padding: 0; min-width: 0; border: 0; border-bottom: var(--rule); }
+.look-docs .note-options legend { padding: 0; font-weight: var(--font-weight-bold); margin-bottom: var(--space-2); }
+.look-docs .note-options label { margin-bottom: var(--space-3); }
+.docs-widths {
+  display: flex;
+  background: var(--tint);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-3);
+  padding: var(--space-1);
+}
+.look-docs .docs-widths button {
+  flex: 1;
+  margin: 0;
+  padding: var(--space-2) 0;
+  font-weight: var(--font-weight-medium);
+  color: var(--muted);
+  border-radius: var(--radius-md);
+  text-align: center;
+}
+.look-docs .docs-widths button[aria-pressed="true"] { color: var(--ink); background: var(--paper); box-shadow: var(--shadow-sm); }
+.look-docs .note-page {
+  font: var(--print)/var(--leading) var(--face);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  letter-spacing: var(--letters);
+  word-spacing: var(--words);
+}
+.look-docs .note-page :is(header, pre, code, button, summary, h1, h2, h3, .docs-caption) {
+  letter-spacing: normal;
+  word-spacing: normal;
+}
+.look-docs .note-page :is(h1, h2, h3, summary, button, .note-tags) { font-family: var(--font-ui); }
+.look-docs .note-page :is([data-prose] > p, [data-prose] > ul, [data-prose] > ol, .note-summary, details p) { max-width: 78ch; }
+.look-docs .note-page :is(.note-tag, .rich-link, .rich-wikilink) { color: var(--link); }
+.look-docs .note-page .note-tag { background: color-mix(in srgb, var(--link) 10%, transparent); }
+.look-docs .note-page :is(blockquote, h6, figcaption, .note-aliases) { color: var(--muted); }
+.look-docs header { margin-bottom: 1.3em; }
 .look-docs .note-tags { margin: 0 0 var(--space-3); }
 .look-docs .note-title { margin: 0; font-size: 2.1em; line-height: 1.15; letter-spacing: -0.035em; }
 .look-docs .note-summary { margin: 0.65em 0 0; font-size: 1.1em; color: var(--muted); }
 .look-docs [data-prose] :is(h1, h2) {
-  margin: 2em 0 0.75em;
+  margin: 1.55em 0 0.65em;
   padding-bottom: 0.35em;
   font-size: 1.5em;
   letter-spacing: -0.02em;
@@ -68,7 +155,7 @@
 .look-docs .note-ends { margin-top: 3em; padding-top: 1em; border-top: var(--rule); font-size: 0.9em; }
 .docs-example {
   margin: 1.2em 0;
-  background: var(--color-bg);
+  background: var(--docs-code);
   border: var(--rule);
   border-radius: var(--radius-lg);
   overflow: hidden;
@@ -85,12 +172,17 @@
   user-select: none;
 }
 .look-docs .docs-caption button { padding: var(--space-1) var(--space-2); font-family: var(--font-ui); }
-.look-docs .docs-example pre { margin: 0; padding: 1em; border: none; line-height: 1.6; }
+.look-docs .docs-example pre { margin: 0; padding: 1em; border: none; line-height: 1.6; background: var(--docs-code); font-size: calc(var(--font-size-md) * var(--code-size)); }
 .docs-example :is(.tok-keyword, .tok-bool, .tok-null) { color: var(--color-canvas-6); }
 .docs-example :is(.tok-propertyName, .tok-typeName, .tok-tagName) { color: var(--link); }
 .docs-example .tok-string { color: var(--color-success); }
 .docs-example .tok-number { color: var(--color-warning); }
 .docs-example .tok-comment { color: var(--muted); font-style: italic; }
+
+/* Custom papers can have the opposite contrast to the app theme. */
+.look-docs:not([data-paper="auto"]) .docs-example :is(.tok-keyword, .tok-bool, .tok-null) { color: var(--ink); font-weight: var(--font-weight-bold); }
+.look-docs:not([data-paper="auto"]) .docs-example .tok-string { color: color-mix(in srgb, var(--color-success) 40%, var(--ink)); }
+.look-docs:not([data-paper="auto"]) .docs-example .tok-number { color: color-mix(in srgb, var(--color-warning) 40%, var(--ink)); }
 
 /* Keep tools out of the copied example. */
 .docs-caption span { margin-right: auto; overflow-wrap: anywhere; }
@@ -104,6 +196,18 @@
 .docs-tabs [role=tab] { flex: none; padding: var(--space-2) var(--space-3); color: var(--muted); font-size: 0.9em; }
 .docs-tabs [aria-selected=true] { color: var(--link); box-shadow: inset 0 calc(-2 * var(--size-hairline)) currentColor; }
 .docs-tabs .docs-example { margin: 0; border: none; border-radius: 0; }
+/* The active example's tools share the tab row when there is room. */
+@container note (width >= 34rem) {
+  .docs-tabs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    background: var(--docs-code);
+  }
+  .docs-tabs [role=tabpanel]:not([hidden]), .docs-tabs .docs-example { display: contents; }
+  .docs-tabs [role=tablist], .docs-tabs .docs-caption { background: var(--tint); }
+  .docs-tabs .docs-caption span { display: none; }
+  .docs-tabs :is(pre, .docs-annotation) { grid-column: 1 / -1; min-width: 0; }
+}
 .look-docs details { border: var(--rule); border-radius: var(--radius-md); margin: 0 0 1em; }
 .look-docs summary { cursor: pointer; padding: var(--space-3); font-weight: var(--font-weight-bold); }
 .look-docs summary::marker { color: var(--link); }
@@ -134,6 +238,9 @@
 }
 .look-docs .docs-anchor { float: right; padding: var(--space-1) var(--space-2); color: var(--muted); font-family: var(--font-mono); }
 .look-docs .docs-anchor:hover { color: var(--link); }
+@media (hover: hover) {
+  .look-docs [data-prose]:not(:hover, :focus-within) .docs-anchor { opacity: 0; }
+}
 .look-docs .note-page { --beside: 1; }
 .look-docs .note-preview {
   padding: var(--space-3) var(--space-4);

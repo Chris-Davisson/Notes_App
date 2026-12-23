@@ -96,7 +96,7 @@ export interface WhiteboardViewProps {
   /** Renames this file in place (inline title edit in Notebook Page view). */
   onRename?(newName: string): Promise<boolean>;
   /** A context bundle of the selected cards (Phase 6 decision 8); app-shell shows it for copying. */
-  onBundle(nodeIds: string[]): void;
+  onBundle?(nodeIds: string[]): void;
   /** The editor an entered file card mounts: Markdown for notes and `.txt` (`enterCardRich`, Phase 8 decision 5), Monaco for code (`enterCardMonaco`); app-shell supplies it. */
   renderCardEditor(path: WsPath): ReactNode;
   /** The rich editor an entered text card mounts (Phase 4 decision 12). */

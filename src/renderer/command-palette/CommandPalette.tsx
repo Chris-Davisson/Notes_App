@@ -17,13 +17,13 @@ interface Item {
 }
 
 /** The command and file palettes: type to filter, arrows to move, Enter to run, Esc to close. */
-export function CommandPalette({ mode, registry, files, onOpenFile, onClose }: { mode: PaletteMode; registry: CommandRegistry; files(): WsPath[]; onOpenFile(path: WsPath): void; onClose(): void }) {
+export function CommandPalette({ mode, registry, files, onOpenFile, onClose, visible }: { visible?(id: string): boolean; mode: PaletteMode; registry: CommandRegistry; files(): WsPath[]; onOpenFile(path: WsPath): void; onClose(): void }) {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), [mode]);
   // Commands that can run right now, as the palette opens.
-  const [commands] = useState(() => registry.list());
+  const [commands] = useState(() => registry.list().filter(c => !visible || visible(c.id)));
   const all = useMemo(() => (mode === 'files' ? files() : []), [mode, files]);
 
   const items = useMemo<Item[]>(() => {

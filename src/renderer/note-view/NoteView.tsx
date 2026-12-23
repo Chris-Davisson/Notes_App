@@ -14,7 +14,10 @@ import { noteTrail } from './navigate';
 import { usePageText } from './page-text';
 import { PreferencesPanel, usePreferences } from './preferences';
 import { usePreviews } from './previews';
+import { useShows } from '../theme-engine/context';
 import { useTaskMenu } from './task-menu';
+import { WikiContents } from './templates/article/WikiContents';
+import { WrapExamples } from './templates/docs/CodeExample';
 import { DocsContents } from './templates/docs/DocsContents';
 import { templates } from './templates';
 import './note-view.css';
@@ -31,7 +34,8 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const { layout, tools, slots } = templates[look];
   const has = (tool: string) => tools.has(tool);
   const store = readingPlaces(workspaceId);
-  const settings = usePreferences(workspaceId);
+  const docs = has('examples');
+  const settings = usePreferences(workspaceId, docs);
   const { prefs } = settings;
   const [ready, setReady] = useState(false);
   const [version, setVersion] = useState(0);
@@ -49,7 +53,8 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   const { draft, setDraft } = highlights;
 
   const writable = buffers.get(path)?.state !== 'readOnly';
-  const tasks = useTaskMenu({ enabled: writable && note.markdown && has('tasks'), services, path, note, source, openEditor: () => onSwitchView('markdown') });
+  const showTasks = useShows('showAiTasks');
+  const tasks = useTaskMenu({ enabled: showTasks && writable && note.markdown && has('tasks'), services, path, note, source, openEditor: () => onSwitchView('markdown') });
 
   useEffect(() => {
     let live = true;
@@ -79,7 +84,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       if (item.top < bounds.top) nav.scrollTop += item.top - bounds.top;
       if (item.bottom > bounds.bottom) nav.scrollTop += item.bottom - bounds.bottom;
     }
-  }, [current]);
+  }, [current, prefs.outline]);
 
   const focusPage = () => viewport.current?.focus({ preventScroll: true });
   const wiki = (el: Element, pin: boolean, open = false) => {
@@ -170,7 +175,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
   };
 
   const titled = useMemo(() => [{ title: note.title, depth: 1, block: -1 }, ...note.sections], [note]);
-  const contents = (title: boolean, heading?: string, smooth = false) => {
+  const contents = (title: boolean, heading?: string, smooth = false, collapsible = false) => {
     const sections = title ? titled : note.sections;
     if (sections.length < 2) return null;
     const goTo = (block: number) => {
@@ -180,6 +185,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       if (block === -1) viewport.current!.scrollTop = 0;
     };
     const props = { sections, current, heading, jump: goTo };
+    if (collapsible) return <WikiContents {...props} />;
     return has('examples') ? <DocsContents note={note} {...props} /> : <Contents {...props} />;
   };
 
@@ -230,7 +236,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       const cover = simple.cover!(attrs);
       return cover && sideImages ? <aside className="note-margin">{cover}</aside> : cover;
     },
-    contents: attrs => contents('title' in attrs, attrs.heading, 'smooth' in attrs),
+    contents: attrs => 'card' in attrs ? null : contents('title' in attrs, attrs.heading, 'smooth' in attrs, 'collapsible' in attrs),
     pinned: () => previews.pinned && <div className="note-pinned">{previews.card}</div>,
     backlinks: ({ heading }) => <Backlinks path={path} open={services.open} heading={heading} />,
     body: ({ part }) => (
@@ -244,10 +250,11 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       const items = show.split(' ');
       return (
         <div ref={bar} className="note-bar">
-          {items.includes('contents') && <button disabled={busy} aria-label="Table of contents" aria-expanded={panel === 'contents'} onClick={toggle('contents')}>☰</button>}
+          {docs && <strong className="docs-outline-title">On this page</strong>}
+          {items.includes('contents') && (!docs || note.sections.length > 0) && <button disabled={busy} aria-label="Table of contents" aria-expanded={panel === 'contents'} onClick={toggle('contents')}>☰</button>}
           <span className="note-place">{items.includes('place') && (note.sections.find(s => s.block === current)?.title ?? note.title)}</span>
           {items.includes('time') && prefs.time && <span className="note-time">{minutes ? minutes + ' min left' : 'Finished'}</span>}
-          {items.includes('appearance') && <button disabled={busy} title="Appearance" aria-label="Appearance" aria-expanded={panel === 'appearance'} onClick={toggle('appearance')}>Aa</button>}
+          {items.includes('appearance') && <button disabled={busy || !settings.loaded} title="Appearance" aria-label="Appearance" aria-expanded={panel === 'appearance'} onClick={toggle('appearance')}>Aa</button>}
           {panel && <div className={'note-popover is-' + panel}>{panel === 'contents' ? contents(true) : <PreferencesPanel {...settings} />}</div>}
         </div>
       );
@@ -262,8 +269,10 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
 
   return (
     <div className={`note look-${look}`} data-testid={look + '-view'}
+      {...(docs ? { 'data-layout': prefs.layout, 'data-outline': prefs.outline } : {})}
       {...(slots.has('bar') ? { 'data-paper': prefs.paper, 'data-type': prefs.type } : {})}
       style={{
+        '--code-size': prefs.codeSize / 14,
         '--note-size': prefs.size / 20, '--leading': prefs.spacing, '--measure': prefs.width + 'ch',
         '--letters': prefs.letters / 100 + 'em', '--words': prefs.words / 100 + 'em',
       } as CSSProperties}
@@ -271,7 +280,7 @@ export function NoteView({ path, look, viewKey, services, autoFocus, onReady, on
       onKeyDown={keyDown} onContextMenu={tasks.open}>
       {picture && <ImageViewer picture={picture} close={() => setPicture(null)} />}
       {highlights.form}
-      {filled}
+      {docs ? <WrapExamples.Provider value={prefs.wrap}>{filled}</WrapExamples.Provider> : filled}
       {tasks.menu}
     </div>
   );

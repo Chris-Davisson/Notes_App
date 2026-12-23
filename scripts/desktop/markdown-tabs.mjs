@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 import assert from 'node:assert/strict';
 
 export async function checkMarkdownTabs(page) {
@@ -19,7 +20,7 @@ export async function checkMarkdownTabs(page) {
   await tab(a).click();
   await page.evaluate(() => window.notesApi.invoke('settings:set', { autoSave: false }));
   await page.getByTestId('manual-save-badge').waitFor();
-  await page.getByTestId('view-code').click();
+  await chooseView(page, 'code');
   const lines = page.getByTestId('code-view').locator('.view-line');
   await lines.first().click();
   await page.keyboard.press('End');
@@ -107,7 +108,7 @@ export async function checkMarkdownTabs(page) {
   console.log('OK  Markdown tab undo and redo');
   // Text view still has a saved model for "Sample". The Markdown edit
   // changed its content, so bringing Text back must discard that stack.
-  await page.getByTestId('view-code').click();
+  await chooseView(page, 'code');
   await lines.first().waitFor();
   assert.equal(await undo.isEnabled(), false, 'Stale Text undo must not overwrite a Markdown edit');
   assert.equal(await redo.isEnabled(), false);

@@ -182,7 +182,7 @@ Each block links to its local `BLOCK.md`. The process column identifies the sour
 | `md-bridge` | shared | mdast ↔ ProseMirror schema, serializer handlers, block-range patcher, link extraction | [Details](../src/shared/md-bridge/BLOCK.md) |
 | `pane-layout` | renderer | Split/tab layout model, Zen mode, session restore | [Details](../src/renderer/pane-layout/BLOCK.md) |
 | `view-renderers` | renderer | `(filePath, viewMode)` → renderer registry, view routing/labels (`rules.ts`), `KanbanView`, `FormatToolbar`, `active-format`, Data/Media studios, and PDF/EPUB reading places and bookmarks | [Details](../src/renderer/view-renderers/BLOCK.md) |
-| `theme-engine` | renderer | Theme tokens, interface presets, sidebar modes, keymaps and Settings (General, Display, AI and Sync) | [Details](../src/renderer/theme-engine/BLOCK.md) |
+| `theme-engine` | renderer | Theme tokens, interface presets, sidebar modes, keymaps and Settings (Display, Features, General, AI and Sync) | [Details](../src/renderer/theme-engine/BLOCK.md) |
 | `command-palette` | renderer | Commands, runtime keymap overrides, and command/file palettes | [Details](../src/renderer/command-palette/BLOCK.md) |
 | `rich-editor` | renderer | ProseMirror surface over `md-bridge` (for `.docx`, `.rtf`, and whiteboard inline text cards), with `md-bridge` in a worker | [Details](../src/renderer/rich-editor/BLOCK.md) |
 | `markdown-view` | renderer | CodeMirror live preview over a note's buffer (default for `.md`/`.markdown`/`.mdx`, switchable on `.docx`/`.rtf`/`.kanban`, plus entered note cards), Properties form, table tidying | [Details](../src/renderer/markdown-view/BLOCK.md) |

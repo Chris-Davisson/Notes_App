@@ -1,5 +1,5 @@
 import type { NotesApi } from '../../contracts/ipc';
-import type { AppSettings, CustomTheme } from '../../contracts/theme-engine';
+import { shows, type AppSettings, type CustomTheme } from '../../contracts/theme-engine';
 import type { TokensConfig } from '../../shared/config/schema';
 import { tokenVarName } from '../../shared/tokens/compile';
 
@@ -70,7 +70,7 @@ export function createThemeEngine(api: Pick<NotesApi, 'invoke' | 'on'>, tokens: 
     applied = Object.keys(props);
     root.dataset.theme = preset;
     root.dataset.headerSize = settings.headerSize ?? 'compact';
-    root.dataset.markdownToolbar = settings.showMarkdownToolbar === false ? 'hidden' : 'visible';
+    root.dataset.markdownToolbar = shows(settings, 'showMarkdownToolbar') ? 'visible' : 'hidden';
     listeners.forEach((l) => l());
   };
 

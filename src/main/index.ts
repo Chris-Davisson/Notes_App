@@ -409,7 +409,7 @@ function flushBeforeClose(win: BrowserWindow): void {
   });
 }
 
-async function openWindow(): Promise<void> {
+async function openWindow(settings: SettingsStore): Promise<void> {
   const defaultTheme = config.tokens.themes[config.tokens.defaultTheme];
   const placementFile = join(app.getPath('userData'), 'window-state.json');
   const placement = placeWindow(await readJson<unknown>(placementFile, null), screen.getAllDisplays().map((d) => d.workArea));
@@ -417,7 +417,7 @@ async function openWindow(): Promise<void> {
     isDev,
     backgroundColor: String(defaultTheme?.color?.bg ?? 'black'),
     onFormatAction: (action) => emit('app:formatAction', action),
-    getLlmTasks: () => llm?.runnableTasks() ?? [],
+    getLlmTasks: () => settings.shows('showAiTasks') ? llm?.runnableTasks() ?? [] : [],
     onLlmTask: (taskId) => emit('app:llmTask', taskId),
     placement,
   });
@@ -559,10 +559,10 @@ void app.whenReady().then(async () => {
   const settings = registerAppHandlers();
   // The native context menu reads AI tasks synchronously: have them before the window can be right-clicked.
   await Promise.all([registerWorkspace(settings), llm?.getConfig().catch(() => {})]);
-  await openWindow();
+  await openWindow(settings);
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) void openWindow();
+    if (BrowserWindow.getAllWindows().length === 0) void openWindow(settings);
   });
 });
 

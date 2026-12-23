@@ -17,7 +17,7 @@ export interface BinderSidebarProps {
   renameRequest?: { path: WsPath; token: number } | null;
   onOpen(path: WsPath): void;
   onSection(section: WsPath): void;
-  onNewPage(section: WsPath): Promise<void>;
+  onNewPage?(section: WsPath): Promise<void>;
   creationItems(dir: WsPath): MenuItem[];
   locationItems(dir: WsPath): MenuItem[];
   onOpenSettings(): void;
@@ -323,14 +323,14 @@ export function BinderSidebar({ tree, showHiddenFiles, activePath, renameRequest
               ))
             )}
           </div>
-          <button
+          {onNewPage && <button
             type="button"
             className="binder__add binder__add--primary"
             data-testid="binder-add-page"
             onClick={() => void onNewPage(activeSection)}
           >
             + Page
-          </button>
+          </button>}
         </nav>
       </div>
 

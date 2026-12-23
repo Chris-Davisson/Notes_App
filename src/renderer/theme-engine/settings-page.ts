@@ -1,4 +1,4 @@
-export type SettingsPage = 'display' | 'general' | 'ai' | 'sync';
+export type SettingsPage = 'features' | 'display' | 'general' | 'ai' | 'sync';
 
 let currentPage: SettingsPage = 'display';
 const listeners = new Set<(page: SettingsPage) => void>();

@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 /** Exercise the extracted Windows package or a local production build. */
 import assert from 'node:assert/strict';
 import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -52,9 +53,7 @@ try {
   console.log('OK  Inspect worker reads SQLite and archives and stops a gzip bomb');
   const originalSize = await page.evaluate(() => [innerWidth, innerHeight]);
   const switchView = async name => {
-    const more = page.getByRole('button', { name: 'More pane actions' });
-    if (await more.isVisible()) await more.click();
-    await by('view-' + name).click();
+    await chooseView(page, name);
   };
   const resize = async (width, height) => {
     await app.evaluate(({ BrowserWindow }, size) => {

@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  type AppSettings, type CustomTheme, INTERFACE_PARTS, type InterfacePart, type InterfacePreset, PRESET_PARTS, shows, type TokenOverrides,
+  type AppSettings, type CustomTheme, PRESETS, INTERFACE_PARTS, type InterfacePart, type InterfacePreset, PRESET_PARTS, shows, type TokenOverrides,
 } from '../contracts/theme-engine';
 import { cleanViews } from '../shared/file-kind/views';
 import { getConfig } from '../shared/config';
@@ -48,6 +48,11 @@ export class SettingsStore {
 
   private defaults(): AppSettings {
     return { theme: getConfig().tokens.defaultTheme, typography: { uiFont: null, monoFont: null, scale: 1 }, sidebarWidth: null };
+  }
+
+  /** Native menus are synchronous. Startup loads settings before opening a window. */
+  shows(part: InterfacePart): boolean {
+    return shows(this.cache, part);
   }
 
   async get(): Promise<AppSettings> {
@@ -194,7 +199,6 @@ export class SettingsStore {
       ...(v.headerSize === 'standard' || v.headerSize === 'large' ? { headerSize: v.headerSize } : {}),
       ...(typeof v.headingScale === 'number' && Number.isFinite(v.headingScale) && v.headingScale !== 1
         ? { headingScale: Math.min(max, Math.max(min, v.headingScale)) } : {}),
-      ...(v.showMarkdownToolbar === false ? { showMarkdownToolbar: false } : {}),
       ...(typeof v.canvasBorder === 'number' && Number.isInteger(v.canvasBorder) && v.canvasBorder >= 0 && v.canvasBorder <= 6
         ? { canvasBorder: v.canvasBorder } : {}),
       ...(v.showHiddenFiles === true ? { showHiddenFiles: true } : {}),
@@ -219,10 +223,10 @@ export class SettingsStore {
 
 /**
  * A patch naming interface parts without a preset switches to Custom, from
- * the parts in force; choosing Calm or Power drops the stored parts.
+ * the parts in force; choosing a named preset drops the stored parts.
  */
 function presetPatch(current: AppSettings, patch: Partial<AppSettings>): Partial<AppSettings> {
-  if (patch.interfacePreset === 'calm' || patch.interfacePreset === 'power') {
+  if (PRESETS.some(preset => preset === patch.interfacePreset)) {
     return Object.fromEntries(INTERFACE_PARTS.map((part) => [part, undefined]));
   }
   const named = INTERFACE_PARTS.filter((part) => typeof patch[part] === 'boolean');
@@ -240,12 +244,15 @@ function presetPatch(current: AppSettings, patch: Partial<AppSettings>): Partial
  */
 function cleanParts(v: Record<string, unknown>): Partial<AppSettings> {
   const stored = v.interfacePreset;
-  const preset: InterfacePreset = stored === 'calm' || stored === 'power' || stored === 'custom'
-    ? stored
-    : INTERFACE_PARTS.some((part) => v[part] === false) ? 'custom' : 'power';
-  if (preset !== 'custom') return { interfacePreset: preset };
+  const preset: InterfacePreset = PRESETS.find(name => name === stored) ??
+    (stored === 'custom' || INTERFACE_PARTS.some(part => v[part] === false) ? 'custom' : 'power');
+  if (preset !== 'custom') {
+    // Before the registry, toolbar visibility was independent of named presets.
+    if (v.showMarkdownToolbar === false) return { interfacePreset: 'custom', ...PRESET_PARTS[preset], showMarkdownToolbar: false };
+    return { interfacePreset: preset };
+  }
   const values = Object.fromEntries(INTERFACE_PARTS.map((part) => [part, typeof v[part] === 'boolean' ? v[part] : PRESET_PARTS.power[part]])) as Record<InterfacePart, boolean>;
-  for (const named of ['calm', 'power'] as const) {
+  for (const named of PRESETS) {
     if (INTERFACE_PARTS.every((part) => values[part] === PRESET_PARTS[named][part])) return { interfacePreset: named };
   }
   return { interfacePreset: 'custom', ...values };

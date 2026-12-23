@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -39,10 +40,7 @@ try {
   };
   const view = async (i, name) => {
     await pane(i).locator('.pane__tab').first().click();
-    const button = page.getByTestId('view-' + name);
-    const more = page.locator('.pane.is-active').getByRole('button', { name: 'More pane actions' });
-    if (await more.isVisible()) await more.click();
-    await button.last().click();
+    await chooseView(pane(i), name);
     await pane(i).getByTestId(name + '-view').waitFor();
   };
   const show = async (name, views) => {

@@ -104,7 +104,7 @@ export function useTaskMenu({ enabled, services, path, note, source, openEditor 
   };
   return {
     open,
-    menu: menu && createPortal(
+    menu: enabled && menu && createPortal(
       <div ref={box} className="note-menu" role="menu" data-testid="article-context-menu" style={{ left: menu.x, top: menu.y }}>
         <div className="note-menu-header">
           <span className="note-menu-target">{menu.label}</span>

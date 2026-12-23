@@ -1,3 +1,4 @@
+import { chooseView } from './pane-actions.mjs';
 /** A failed lazy editor must not remove the renderer's save/quit listener. */
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
@@ -51,12 +52,12 @@ try {
   console.log('OK  Failed Monaco import still opens editable JavaScript with formatting');
   await page.locator('.file-tree__row[data-path="fallback.html"]').click();
   await by('web-frame').waitFor();
-  await by('view-code').click();
+  await chooseView(page, 'code');
   await source.locator('.cm-line').nth(1).waitFor();
   assert.match(await source.innerText(), /<p>Hello<\/p>/);
   console.log('OK  Failed Monaco import still opens HTML source from Web');
   await page.locator('.file-tree__row[data-path="fallback.md"]').click();
-  await by('view-code').click();
+  await chooseView(page, 'code');
   const raw = source.locator('.cm-line').nth(2);
   await raw.waitFor();
   assert.equal(await raw.textContent(), '**Raw**');
@@ -76,7 +77,7 @@ try {
   await by('manual-save-badge').waitFor();
   await by('page-column-text').click({ position: { x: 8, y: 10 } });
   await by('page-column-editor').fill(draft);
-  await by('view-code').click();
+  await chooseView(page, 'code');
   const fallback = by('view-failure');
   await fallback.waitFor();
   assert.match(await fallback.innerText(), /Code view/);
@@ -88,7 +89,7 @@ try {
   // A rejected dynamic import is cached until reload. The real reload path must
   // save a recovery copy and let the restored tab load Code on the next attempt.
   await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
-  await by('view-code').click();
+  await chooseView(page, 'code');
   await fallback.getByRole('button', { name: 'Reload app' }).click();
   await by('draft-recovery').waitFor();
   await by('code-view').locator('.monaco-editor').waitFor();
@@ -100,7 +101,7 @@ try {
   assert.equal(await disk(), original);
   await by('view-page').click();
   await by('notebook-page-title').waitFor();
-  await by('view-code').click();
+  await chooseView(page, 'code');
   await by('code-view').locator('.monaco-editor').waitFor();
   await by('view-page').click();
   await by('notebook-page-title').waitFor();

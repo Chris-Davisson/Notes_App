@@ -1,6 +1,6 @@
 /*
- * The Wiki look, in the app's own colours. The column is the Markdown editor's
- * writing width, so switching views keeps the text in place. Titles and
+ * The Wiki look, in the app's own colours. The reading column is 10% wider
+ * than the editor when the pane has room. Titles and
  * section headings are serif, with a rule under each section heading.
  */
 .look-article {
@@ -13,27 +13,66 @@
   font: var(--font-size-md)/var(--font-line-height) var(--font-ui);
 }
 .wiki-layout {
+  --wiki-reading-width: calc(var(--size-writing-width) * 1.1);
   display: grid;
-  grid-template-columns: minmax(0, var(--size-writing-width));
+  grid-template-columns: minmax(0, var(--wiki-reading-width));
   justify-content: center;
   column-gap: var(--space-8);
   padding: var(--space-6) clamp(var(--ui-gutter), 5%, var(--space-8)) var(--size-page-trail);
 }
-.wiki-rail { display: none; }
-/* The page always takes the writing column, never the rail's. */
-.look-article .note-page { grid-column: -2; }
+/* Keep the reading column centered whether the outline is open or closed. */
+.wiki-rail {
+  min-width: 0;
+  align-self: start;
+  margin-bottom: var(--space-4);
+  font-size: var(--font-size-sm);
+  color: var(--muted);
+  text-align: left;
+}
 
 @container note (width >= 78em) {
-  /* A note without contents stays centered. */
-  .wiki-layout:has(> .wiki-rail) { grid-template-columns: var(--size-article-rail) minmax(0, var(--size-writing-width)); }
+  .wiki-layout:has(> .wiki-rail) {
+    grid-template-columns: minmax(7em, 1fr) minmax(0, var(--wiki-reading-width)) minmax(7em, 1fr);
+    column-gap: 0;
+    padding-inline: var(--space-4);
+  }
   .wiki-rail {
     position: sticky;
     top: var(--space-6);
-    display: block;
-    align-self: start;
-    max-height: calc(100cqh - 2 * var(--size-header-height));
-    overflow-y: auto;
+    max-width: var(--size-article-rail);
+    padding-right: var(--space-3);
   }
+  .wiki-outline .note-contents {
+    position: relative;
+    overflow-y: auto;
+    max-height: calc(100cqh - 2 * var(--size-header-height));
+  }
+}
+
+.wiki-outline summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-gap);
+  width: fit-content;
+  min-height: var(--ui-control);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+  list-style: none;
+}
+.wiki-outline summary:hover { color: var(--ink); }
+.wiki-outline summary:focus-visible { outline: var(--size-hairline) solid var(--link); }
+.wiki-outline .note-contents { margin-top: var(--space-2); }
+.wiki-outline .note-contents button {
+  padding: var(--space-1) 0;
+  padding-left: calc(var(--level, 0) * var(--space-3));
+  color: var(--muted);
+  line-height: 1.35;
+  text-align: left;
+  outline-offset: calc(-1 * var(--size-hairline));
+}
+.wiki-outline .note-contents button[aria-current] {
+  color: var(--ink);
+  font-weight: var(--font-weight-bold);
 }
 
 .look-article .note-page > header {
@@ -48,7 +87,7 @@
   font-weight: var(--font-weight-normal);
   line-height: 1.15;
 }
-.look-article button:is(.note-contents *, .note-backlinks *):hover {
+.look-article .note-backlinks button:hover {
   color: var(--color-text);
   text-decoration: none;
   background-color: var(--color-surface-hover);
@@ -132,7 +171,7 @@
   .wiki-body .note-facts { float: none; width: 100%; max-width: none; margin: 0 0 var(--space-4); }
 }
 
-/* Contents: in the side rail on wide panes, as a box after the lead otherwise. */
+/* Embedded cards keep their static list in the body. */
 .wiki-contents {
   display: inline-block;
   min-width: min(100%, var(--size-infobox-width));
@@ -142,28 +181,16 @@
   border: var(--ui-rule);
   border-radius: var(--radius-lg);
 }
-@container note (width >= 78em) {
-  .wiki-contents { display: none; }
-}
 .look-article .note-contents { font-size: var(--font-size-sm); }
 .look-article .note-contents-heading {
   display: flex;
   gap: var(--ui-gap);
   align-items: center;
   margin: 0 0 var(--space-2);
-  padding-inline: var(--space-2);
   font-weight: var(--font-weight-bold);
   color: var(--color-text-muted);
 }
 .look-article .note-contents :is(ol, li) { margin: 0; padding: 0; }
-.look-article .note-contents button {
-  padding: var(--space-1) var(--space-2);
-  padding-left: calc(var(--space-2) + var(--level, 0) * var(--space-3));
-  line-height: 1.35;
-  color: var(--color-text-muted);
-  border-radius: var(--radius-md);
-}
-.wiki-rail .note-contents button[aria-current] { color: var(--color-text); box-shadow: inset var(--size-binder-stripe) 0 0 var(--color-accent); }
 
 /* Side notes, then every note that links here. */
 .look-article :is(.note-ends, .note-backlinks) {
@@ -214,6 +241,5 @@
 .is-card .note-scroll { overflow: visible; }
 .is-card .wiki-layout { display: block; padding: 0; }
 .is-card .wiki-rail { display: none; }
-.is-card .wiki-contents { display: inline-block; }
 .look-article.is-card .note-page > header { margin-bottom: var(--space-3); padding-bottom: var(--space-2); }
 .is-card .note-title { font-size: var(--font-size-2xl); }

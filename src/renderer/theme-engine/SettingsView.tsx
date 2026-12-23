@@ -4,7 +4,7 @@ import { useId, useContext, useEffect, useMemo, useState, useSyncExternalStore, 
 import { AUTO_UPDATE_LINKS_KEY, type ReleaseDownload, type SelfBuildResult, type SelfStatus } from '../../contracts/app';
 import type { CommandRegistry } from '../../contracts/command-palette';
 import type { WsPath } from '../../contracts/paths';
-import { type AppSettings, type CustomTheme, type InterfacePart, type InterfacePreset, shows, type ViewModes } from '../../contracts/theme-engine';
+import { type AppSettings, type CustomTheme, FEATURES, INTERFACE_PARTS, type InterfacePreset, shows, type ViewModes } from '../../contracts/theme-engine';
 import { behavior, getConfig } from '../../shared/config';
 import { effectiveKeymap } from '../../shared/keymap';
 import { FileIcon, FileIconTheme, FolderIcon } from '../styles/Icon';
@@ -210,14 +210,46 @@ export function SettingsView({
   return (
     <div className="settings" data-testid="settings-view">
       <div className="settings__tabs" role="tablist" aria-label="Settings">
-        {(['display', 'general', 'ai', 'sync'] as const).map((id) => (
+        {(['display', 'features', 'general', 'ai', 'sync'] as const).map((id) => (
           <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-selected={page === id} aria-controls="settings-page"
             data-testid={`settings-tab-${id}`} onClick={() => setPage(id)}>
-            {id === 'display' ? 'Display' : id === 'sync' ? 'Sync' : id === 'ai' ? 'AI' : 'General'}
+            {id === 'features' ? 'Features' : id === 'display' ? 'Display' : id === 'sync' ? 'Sync' : id === 'ai' ? 'AI' : 'General'}
           </button>
         ))}
       </div>
       <div id="settings-page" role="tabpanel" aria-labelledby={`settings-tab-${page}`}>
+      {page === 'features' && <section className="settings__section">
+        <h2 className="settings__heading">Features</h2>
+        <label className="settings__row">
+          <span>Preset</span>
+          <select data-testid="settings-interface-preset" value={settings.interfacePreset ?? 'power'}
+            onChange={(e) => void engine.set({ interfacePreset: e.target.value as InterfacePreset })}>
+            <option value="calm">Calm</option>
+            <option value="standard">Standard</option>
+            <option value="power">Power</option>
+            {settings.interfacePreset === 'custom' && <option value="custom">Custom</option>}
+          </select>
+        </label>
+        <p className="settings__note">Calm focuses on writing. Standard adds Wiki, Docs and task boards. Power shows all controls. Customize any group below.</p>
+        <p className="settings__note">These choices change menus and controls. Existing files, shortcuts and running services keep working.</p>
+        {featureGroups.map(({ group, parts }) => {
+          const count = parts.filter(part => shows(settings, part)).length;
+          return <details key={group} className="settings__features">
+            <summary>{group} <span>{count} of {parts.length}</span></summary>
+            <label className="settings__row">
+              <input type="checkbox" checked={count === parts.length}
+                ref={el => { if (el) el.indeterminate = count > 0 && count < parts.length; }}
+                onChange={e => void engine.set(Object.fromEntries(parts.map(part => [part, e.target.checked])))} />
+              <span>Show all controls in {group}</span>
+            </label>
+            {parts.map(part => <label key={part} className="settings__row">
+              <input type="checkbox" data-testid={part === 'showMarkdownToolbar' ? 'settings-markdown-toolbar' : `settings-${part}`}
+                checked={shows(settings, part)} onChange={e => void engine.set({ [part]: e.target.checked })} />
+              <span>{FEATURES[part].label}</span>
+            </label>)}
+          </details>;
+        })}
+      </section>}
       {page === 'sync' && <SyncSettings buffers={buffers} key={sessionId} sessionId={sessionId} />}
       {page === 'ai' && <LlmSettings sessionId={sessionId} onRefreshTree={onRefreshTree} />}
       {/* General: self-editing studio */}
@@ -424,29 +456,6 @@ export function SettingsView({
           </select>
         </label>
         <p className="settings__note">Workspace is the file tree, tabs and splits. Notebook is a quiet two-column binder with one page at a time.</p>
-        <label className="settings__row">
-          <span>Preset</span>
-          <select data-testid="settings-interface-preset" value={settings.interfacePreset ?? 'power'}
-            onChange={(e) => void engine.set({ interfacePreset: e.target.value as InterfacePreset })}>
-            <option value="calm">Calm</option>
-            <option value="power">Power</option>
-            {settings.interfacePreset === 'custom' && <option value="custom">Custom</option>}
-          </select>
-        </label>
-        <p className="settings__note">Calm keeps word count, links and external changes and hides specialist controls. Power shows everything. Changing any control below makes it Custom.</p>
-        <h3 className="settings__subheading">Editor footer</h3>
-        <PartToggle settings={settings} engine={engine} part="showWordCount" label="Word count" />
-        <PartToggle settings={settings} engine={engine} part="showTokenCount" label="Token count (o200k_base, counted locally; other models count differently)" />
-        <PartToggle settings={settings} engine={engine} part="showCursorPosition" label="Line and column (Ln, Col)" />
-        <h3 className="settings__subheading">Pane header</h3>
-        <PartToggle settings={settings} engine={engine} part="showContextButton" label="Context button (preview and copy a file as context)" />
-        <PartToggle settings={settings} engine={engine} part="showMakeTask" label="Make task button" />
-        <h3 className="settings__subheading">Sidebar</h3>
-        <PartToggle settings={settings} engine={engine} part="showTerminalButton" label="New terminal button" />
-        <PartToggle settings={settings} engine={engine} part="showRecentOperations" label="Recent Operations" />
-        <PartToggle settings={settings} engine={engine} part="showLinksPanel" label="Links panel" />
-        <PartToggle settings={settings} engine={engine} part="showExternalChanges" label="External changes counter" />
-        <PartToggle settings={settings} engine={engine} part="showNearby" label="Nearby (always shown while Nearby is on)" />
       </section>
       <section className="settings__section">
         <h2 className="settings__heading">File tree</h2>
@@ -502,11 +511,6 @@ export function SettingsView({
             <option value="">Theme default</option>
             {[0, 1, 2, 3, 4, 5, 6].map((width) => <option key={width} value={width}>{width ? width + ' px' : 'None'}</option>)}
           </select>
-        </label>
-        <label className="settings__row">
-          <input type="checkbox" data-testid="settings-markdown-toolbar" checked={settings.showMarkdownToolbar !== false}
-            onChange={(e) => void engine.set({ showMarkdownToolbar: e.target.checked })} />
-          <span>Markdown formatting toolbar</span>
         </label>
         <FontField label="Interface font" value={t.uiFont} onCommit={(uiFont) => void engine.set({ typography: { ...t, uiFont } })} />
         <FontField label="Monospace font" value={t.monoFont} onCommit={(monoFont) => void engine.set({ typography: { ...t, monoFont } })} />
@@ -773,15 +777,9 @@ function OpeningSettings({ settings, engine }: { settings: AppSettings; engine: 
   );
 }
 
-function PartToggle({ settings, engine, part, label }: { settings: AppSettings; engine: ThemeEngine; part: InterfacePart; label: string }) {
-  return (
-    <label className="settings__row">
-      <input type="checkbox" data-testid={`settings-${part}`} checked={shows(settings, part)}
-        onChange={(e) => void engine.set({ [part]: e.target.checked })} />
-      <span>{label}</span>
-    </label>
-  );
-}
+const featureGroups = [...new Set(INTERFACE_PARTS.map(part => FEATURES[part].group))].map(group => ({
+  group, parts: INTERFACE_PARTS.filter(part => FEATURES[part].group === group),
+}));
 
 function FontField({ label, value, onCommit }: { label: string; value: string | null; onCommit(v: string | null): void }) {
   const [draft, setDraft] = useState(value ?? '');

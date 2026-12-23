@@ -8,10 +8,25 @@
   font-size: var(--font-size-sm);
 }
 
-/* Display | General | Sync: the same segmented control as the sidebar's mode switch. */
+.settings__features summary {
+  padding: var(--space-3) 0;
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+}
+
+.settings__features summary span {
+  float: right;
+  color: var(--color-text-muted);
+}
+
+.settings__features .settings__row {
+  margin-inline-start: var(--space-4);
+}
+
 .settings__tabs {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(max-content, 1fr);
+  overflow-x: auto;
   max-width: 100%;
   grid-auto-flow: column;
   width: max-content;

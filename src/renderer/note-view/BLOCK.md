@@ -24,7 +24,7 @@ The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the pa
 | `<note-title>`, `<note-summary>`, `<note-tags>` | The title, summary, and aliases with tags | |
 | `<note-cover>` | The `image` or `cover` property | |
 | `<note-facts>` | An info box of the other properties | `cover` includes the picture |
-| `<note-contents>` | Headings through level three | `title` lists the title first, `heading` names the list, `smooth` animates jumps |
+| `<note-contents>` | Headings through level three | `title` lists the title first, `heading` names the list, `smooth` animates jumps, `collapsible` expands the outline in place and `card` keeps a static outline for embedded cards |
 | `<note-body>` | The text | `part="lead"` stops at the first heading, `part="rest"` starts there |
 | `<note-notes>` | Side notes in a list | `heading` |
 | `<note-backlinks>` | Notes that link here | `heading` |
@@ -42,7 +42,7 @@ The HTML holds one `<main>`, which scrolls, and one `<article>`, which is the pa
 - Citations open the note beside the block when the look has margins, otherwise the note in the list. Escape and ↩ go back. Contents moves the focus with the page.
 - `layout.ts` keeps the place by block. Each tab keeps its own place through edits and changes of look, and the last one is saved for the next opening. It also stacks margin groups and estimates remaining time at 230 words per minute.
 - `annotations.ts` anchors highlights to a quote, offset and up to 32 characters of context on each side. Unmatched highlights stay at the end of the page.
-- `preferences.tsx` offers paper colors and type settings where the toolbar has `appearance`. They are stored in `reader.preferences`, and places and highlights in `reading.places`.
+- `preferences.tsx` offers paper colors and type settings where the toolbar has `appearance`. Reader and Docs use separate workspace keys, `reader.preferences` and `docs.preferences`. Docs adds page width, outline visibility, code size and default wrapping. Individual examples can override wrapping. Places and highlights use `reading.places`.
 - `task-menu.tsx` finds the section, paragraph, lead or info box under a right-click. Without an applicable task, the native menu opens.
 
 ## Dependencies
