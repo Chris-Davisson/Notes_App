@@ -1,6 +1,8 @@
 import { type Look, LOOKS } from '../../../contracts/view-renderers';
 import { parseHtml } from '../../../shared/note-html/from-html';
 import { elements, type Html } from '../../../shared/note-html/tree';
+// The shared document styles come first, so each look overrides them.
+import '../../rich-editor/rich-doc.css';
 import './article/styles.css';
 import './docs/styles.css';
 import './print/styles.css';

@@ -17,7 +17,6 @@ import { usePreviews } from './previews';
 import { useTaskMenu } from './task-menu';
 import { DocsContents } from './templates/docs/DocsContents';
 import { templates } from './templates';
-import '../rich-editor/rich-doc.css';
 import './note-view.css';
 
 /**

@@ -4,7 +4,6 @@ import type { WhiteboardFiles } from '../../contracts/views';
 import { readNote } from '../../shared/note-html/note';
 import { drawNote, fill, noteSlots } from './content';
 import { templates } from './templates';
-import '../rich-editor/rich-doc.css';
 import './note-view.css';
 
 /**
