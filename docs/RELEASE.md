@@ -4,7 +4,7 @@ Notes App packages an Apple Silicon application and a Windows x64 installer and 
 
 ## Rolling alpha
 
-The [CI workflow](../.github/workflows/ci.yml) checks pushes and pull requests on Linux. Only pushes to `main` in `Chris-Davisson/Notes_App` can refresh the existing [v0.0.1 release](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1). The workflow uses the built-in GitHub token. Only the publish job needs `contents: write`.
+The [CI workflow](../.github/workflows/ci.yml) checks pushes and pull requests on Linux. Only pushes to `main` in `Chris-Davisson/Notes_App` can refresh the existing [v0.0.2 release](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.2). The workflow uses the built-in GitHub token. Only the publish job needs `contents: write`.
 
 1. Linux runs type checking, lint, documentation validation, Vitest, the release tests and the production build.
 2. Apple Silicon uses the native binaries shipped with `@parcel/watcher` and `node-pty`. The packaged app tests exercise the watcher and terminal after the smoke, desktop and layout checks. CI then verifies the extracted ZIP signature. Windows builds the x64 installer and portable ZIP and launches the extracted app with `--smoke-test`. The extracted app also tests the archive and SQLite inspection worker, narrow windows, download links, HTML source editing and Markdown undo across files. The installer still needs manual testing.

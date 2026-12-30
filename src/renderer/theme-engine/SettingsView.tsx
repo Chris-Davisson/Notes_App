@@ -684,7 +684,7 @@ function UpdateSettings() {
         {downloads.map(({ label, url }) => (
           <button key={url} className="settings__btn" type="button" onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>{label}</button>
         ))}
-        <button className="settings__btn" type="button" onClick={() => window.open('https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1', '_blank', 'noopener,noreferrer')}>View downloads</button>
+        <button className="settings__btn" type="button" onClick={() => window.open('https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.2', '_blank', 'noopener,noreferrer')}>View downloads</button>
       </div>
       <p className="settings__note" role="status">{message}</p>
     </section>

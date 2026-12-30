@@ -147,7 +147,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => {
     const original = globalThis.fetch;
     globalThis.fetch = async (...args) => {
-      if (String(args[0]).endsWith('/git/ref/tags/v0.0.1')) {
+      if (String(args[0]).endsWith('/git/ref/tags/v0.0.2')) {
         globalThis.fetch = original;
         return Response.json({ object: { type: 'commit', sha: 'a'.repeat(40) } });
       }
@@ -165,11 +165,11 @@ try {
     await download.click();
     const filename = process.platform === 'darwin' ? 'macOS-Apple-Silicon.zip' : 'Windows-x64-Setup.exe';
     assert.equal(await app.evaluate(() => globalThis.requestedDownload),
-      'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.1/Notes-App-0.0.1-' + filename);
+      'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.2/Notes-App-0.0.2-' + filename);
     if (process.platform === 'win32') {
       await page.getByRole('button', { name: 'Download portable ZIP' }).click();
       assert.equal(await app.evaluate(() => globalThis.requestedDownload),
-        'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.1/Notes-App-0.0.1-Windows-x64.zip');
+        'https://github.com/Chris-Davisson/Notes_App/releases/download/v0.0.2/Notes-App-0.0.2-Windows-x64.zip');
     }
     console.log('OK  Update check offers the matching direct browser download');
   }

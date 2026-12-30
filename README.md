@@ -4,7 +4,7 @@ Notes App opens a folder of notes and files on macOS or Windows. Use Notebook to
 
 ![Notes App demo showing Markdown live preview, linked Kanban tasks, Notebook Pages with live inline HTML, infinite Canvas boards, sandboxed local HTML tools, Notebook Binder mode, and AI Context Bundles](docs/assets/demo.gif)
 
-[Download the rolling alpha](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.1) for Apple Silicon or Windows x64. Successful pushes to `main` refresh the same three downloads. Use **Settings → General → Check for updates** to compare the installed build with GitHub. When a different build is available, choose the Windows installer, portable Windows ZIP or Apple Silicon Mac ZIP directly in Settings. Your browser downloads the file for manual installation. **View downloads** opens the full release page. See the [release process](docs/RELEASE.md#rolling-alpha).
+[Download the rolling alpha](https://github.com/Chris-Davisson/Notes_App/releases/tag/v0.0.2) for Apple Silicon or Windows x64. Successful pushes to `main` refresh the same three downloads. Use **Settings → General → Check for updates** to compare the installed build with GitHub. When a different build is available, choose the Windows installer, portable Windows ZIP or Apple Silicon Mac ZIP directly in Settings. Your browser downloads the file for manual installation. **View downloads** opens the full release page. See the [release process](docs/RELEASE.md#rolling-alpha).
 
 ## First launch
 

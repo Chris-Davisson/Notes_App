@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 
-export const tag = 'v0.0.1';
+export const tag = 'v0.0.2';
 export const names = ['Windows-x64-Setup.exe', 'Windows-x64.zip', 'macOS-Apple-Silicon.zip']
-  .map(suffix => 'Notes-App-0.0.1-' + suffix);
+  .map(suffix => 'Notes-App-0.0.2-' + suffix);
 
 function verify(asset, file) {
   assert.equal(asset?.size, file.size, 'Unexpected size for ' + file.name);

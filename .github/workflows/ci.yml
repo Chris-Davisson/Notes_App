@@ -60,7 +60,7 @@ jobs:
           npm run test:layout
           npm run test:packaged:mac
           mkdir downloads
-          ditto -c -k --keepParent --sequesterRsrc "release/mac-arm64/Notes App.app" downloads/Notes-App-0.0.1-macOS-Apple-Silicon.zip
+          ditto -c -k --keepParent --sequesterRsrc "release/mac-arm64/Notes App.app" downloads/Notes-App-0.0.2-macOS-Apple-Silicon.zip
           ditto -x -k downloads/*.zip "$RUNNER_TEMP/verify"
           codesign --verify --deep --strict "$RUNNER_TEMP/verify/Notes App.app"
       - name: Package Windows x64 and smoke-test the extracted ZIP
@@ -70,8 +70,8 @@ jobs:
           npm run package:win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory downloads
-          Copy-Item 'release/windows-x64/Notes App Setup 0.0.1.exe' downloads/Notes-App-0.0.1-Windows-x64-Setup.exe
-          Copy-Item 'release/windows-x64/Notes App-0.0.1-win.zip' downloads/Notes-App-0.0.1-Windows-x64.zip
+          Copy-Item 'release/windows-x64/Notes App Setup 0.0.2.exe' downloads/Notes-App-0.0.2-Windows-x64-Setup.exe
+          Copy-Item 'release/windows-x64/Notes App-0.0.2-win.zip' downloads/Notes-App-0.0.2-Windows-x64.zip
           Expand-Archive downloads/*.zip "$env:RUNNER_TEMP/verify"
           $app = Start-Process "$env:RUNNER_TEMP/verify/Notes App.exe" -ArgumentList '--smoke-test' -PassThru -Wait
           if ($app.ExitCode -ne 0) { throw "Windows smoke test failed ($($app.ExitCode))" }
