@@ -3,6 +3,7 @@
 | Topic | Reference |
 | --- | --- |
 | First launch, notes, sharing and commands | [User guide](../README.md) |
+| Proposed workflows for research, writing, tasks and capture | [Product roadmap](product-roadmap.md) |
 | Reader, Wiki, Docs and Print | [Formatted views](note-templates.md) |
 | Software notes, code tabs and API references | [Formatting guide](note-templates.md#writing-software-documentation) and [starter note](software-note.md) |
 | Processes, startup, file access, view routing and builds | [Architecture](../ARCHITECTURE.md) |
