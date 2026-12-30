@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { logDiagnostic } from './diagnostics';
@@ -93,8 +93,13 @@ export function writeJsonAtomic(file: string, value: unknown, mode?: number): Pr
   const run = async () => {
     await mkdir(dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
-    await writeFile(tmp, JSON.stringify(value, null, 2), mode !== undefined ? { mode } : undefined);
-    await rename(tmp, file);
+    try {
+      await writeFile(tmp, JSON.stringify(value, null, 2), mode !== undefined ? { mode } : undefined);
+      await rename(tmp, file);
+    } catch (error) {
+      await unlink(tmp).catch(() => {});
+      throw error;
+    }
   };
   const next = (chains.get(file) ?? Promise.resolve()).then(run, run);
   chains.set(file, next);

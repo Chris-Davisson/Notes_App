@@ -1,3 +1,4 @@
+import { Scratch } from '../scratch/Scratch';
 import { MiB } from '../../shared/history-limits';
 import { editorHistory } from '../buffer-store/editor-history';
 import { Nearby } from './Nearby';
@@ -1076,7 +1077,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
           api.send('app:nativeEdit', action);
           return;
         }
-        if (active.closest('.whiteboard, .nb-page')) {
+        if (active.closest('.whiteboard, .nb-page, .scratch')) {
           if (active.closest('.monaco-editor') && dispatchFocusedEdit(action)) return;
           if (active.closest('.cm-editor, .ProseMirror')) {
             api.send('app:nativeEdit', action);
@@ -1454,6 +1455,10 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
             title={sync.busy ? 'Syncing…' : 'Sync now'} aria-label="Sync workspace now" disabled={sync.busy} onClick={() => transfer('now')}>
             <Icon name="sync" />
           </button>}
+          <button type="button" className="app-shell__icon" data-testid="toggle-scratch" aria-label="Toggle Scratch"
+            title={`Toggle Scratch (${registry.bindingOf('toggleScratch') ?? ''})`} onClick={() => registry.run('toggleScratch')}>
+            <Icon name="note" />
+          </button>
           <button type="button" className="app-shell__icon" data-testid="open-settings" title="Settings"
             aria-label="Settings" onClick={() => openContent({ type: 'settings' })}>
             <Icon name="settings" />
@@ -1715,6 +1720,7 @@ function Workspace({ workspace, info, buffers, registry, cycleTheme, exit, editA
             />
           ))}
       </main>
+      <Scratch key={workspace.sessionId} session={workspace.sessionId} registry={registry} refresh={() => tree.refresh()} />
       {palette && <CommandPalette mode={palette} visible={id => offersCommand(settings, id)} registry={registry} files={() => tree.files()} onOpenFile={(p) => openFile(p)} onClose={() => setPalette(null)} />}
       {taskPrompt && <TaskPrompt source={taskPrompt} sessionId={workspace.sessionId} preferred={preferredBoard.current}
         buffers={buffers} exists={(path) => tree.has(path)} onClose={() => setTaskPrompt(null)} onOpen={openTask}

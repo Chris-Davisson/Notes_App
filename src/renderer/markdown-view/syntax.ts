@@ -52,7 +52,7 @@ export function markdownSyntax(): Extension {
  * would bundle the HTML, CSS and JavaScript languages for embedded code the
  * preview does not colour.
  */
-const language = new Language(commonmarkLanguage.data, (commonmarkLanguage.parser as MarkdownParser).configure([GFM, WikiLinks]), [], 'markdown');
+export const language = new Language(commonmarkLanguage.data, (commonmarkLanguage.parser as MarkdownParser).configure([GFM, WikiLinks]), [], 'markdown');
 
 /** `> [!type]` (with an optional `+` or `-` fold) opening a quote: a GitHub alert or Obsidian callout. */
 export const CALLOUT = /^\s{0,3}>\s?\[!([A-Za-z][\w-]*)\]([+-]?)/;

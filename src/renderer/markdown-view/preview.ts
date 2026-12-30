@@ -1,7 +1,7 @@
 import { syntaxTree } from '@codemirror/language';
 import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
-import type { SyntaxNode } from '@lezer/common';
+import type { SyntaxNode, Tree } from '@lezer/common';
 import { PropertiesWidget } from './properties-widget';
 import { CALLOUT, frontmatterEnd } from './syntax';
 
@@ -45,6 +45,7 @@ export type PreviewSpec =
   | { type: 'frontmatter'; from: number; to: number; lines: number; source: string; readOnly: boolean };
 
 export interface PreviewInput {
+  stable?: Tree;
   state: EditorState;
   /** Ranges to decorate (the viewport); the whole document when omitted. */
   ranges?: readonly { from: number; to: number }[];
@@ -55,7 +56,19 @@ export interface PreviewInput {
 const HEADING = /^(?:ATX|Setext)Heading(\d)$/;
 const BLANK_AFTER_MARK = /[ \t]/;
 
-export function previewSpecs({ state, ranges, focused, links }: PreviewInput): PreviewSpec[] {
+// JSON values and template expressions can contain Markdown punctuation as data.
+// Calls follow tree order, so a single forward scan also handles long JSON blocks.
+export function promptLiterals(text: string) {
+  const pattern = /\{\{[^{}]*\}\}|\$\{[^{}]*\}|^[ \t]*"(?:[^"\\]|\\.)*"[ \t]*:.*$|^[ \t]*[[{][^\n]*"[^\n]*[\]}][ \t]*$/gm;
+  const matches = text.matchAll(pattern);
+  let current = matches.next().value;
+  return (from: number, to: number) => {
+    while (current && from >= current.index + current[0].length) current = matches.next().value;
+    return !!current && from >= current.index && to <= current.index + current[0].length;
+  };
+}
+
+export function previewSpecs({ state, ranges, focused, links, stable }: PreviewInput): PreviewSpec[] {
   const { doc } = state;
   const specs: PreviewSpec[] = [];
   const sel = state.selection.ranges;
@@ -83,15 +96,17 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
   const text = (n: { from: number; to: number }) => doc.sliceString(n.from, n.to);
 
   // The frontmatter is the frontmatter field's (`frontmatterSpecs`); its lines parse as a rule and a heading here.
-  const fmEnd = frontmatterEnd(doc);
+  const fmEnd = stable ? -1 : frontmatterEnd(doc);
 
-  const tree = syntaxTree(state);
+  const tree = stable ?? syntaxTree(state);
+  const literal = stable ? promptLiterals(doc.toString()) : undefined;
   for (const { from, to } of ranges ?? [{ from: 0, to: doc.length }]) {
     tree.iterate({
       from,
       to,
       enter: (ref) => {
         if (fmEnd >= 0 && ref.from <= fmEnd) return ref.to <= fmEnd ? false : undefined;
+        if (literal?.(ref.from, ref.to) && ref.name !== 'Document') return false;
         const node = ref.node;
         const name = ref.name;
         const heading = HEADING.exec(name);
@@ -150,6 +165,7 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
             if (!lineActive(ref.from)) specs.push({ type: 'hide', from: ref.from, to: ref.to });
             return false;
           case 'FencedCode': {
+            if (stable && node.getChildren('CodeMark').length < 2) return false;
             const first = doc.lineAt(node.from);
             const last = doc.lineAt(node.to);
             lineClass(node.from, node.to, 'md-codeblock');
@@ -171,6 +187,10 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
             if (node.firstChild?.name === 'TableHeader') specs.push({ type: 'line', at: doc.lineAt(node.from).from, cls: 'md-table--head' });
             return undefined;
           case 'TableDelimiter':
+            if (stable) {
+              specs.push({ type: 'hide', from: ref.from, to: ref.to });
+              return false;
+            }
             specs.push({ type: 'mark', from: ref.from, to: ref.to, cls: 'md-table__pipe' });
             return undefined;
           case 'HTMLBlock':
@@ -195,7 +215,8 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
             linkSpecs(node);
             return undefined;
           case 'Image':
-            imageSpecs(node);
+            if (stable && node.getChild('URL')) linkSpecs(node);
+            else imageSpecs(node);
             return false;
           case 'Autolink': {
             const url = node.getChild('URL');
@@ -215,6 +236,7 @@ export function previewSpecs({ state, ranges, focused, links }: PreviewInput): P
             wikiSpecs(node);
             return false;
           case 'Escape':
+            if (stable) return false;
             if (!touched(ref.from, ref.to)) specs.push({ type: 'hide', from: ref.from, to: ref.from + 1 });
             return false;
           default:

@@ -77,6 +77,7 @@
     "openSettings": "Mod+,",
     "newTerminal": "Ctrl+`",
     "searchWorkspace": "Mod+Shift+F",
+    "toggleScratch": "Mod+Shift+J",
     "capture": "Mod+Alt+N",
     "makeTask": "Mod+Alt+K",
     "focusTree": "Mod+Shift+E"

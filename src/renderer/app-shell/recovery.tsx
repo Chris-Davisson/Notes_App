@@ -1,3 +1,4 @@
+import { sessions } from '../scratch/session';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { WorkspaceInfo } from '../../contracts/access';
 import type { WsPath } from '../../contracts/paths';
@@ -32,6 +33,7 @@ export function useWorkspaceExit(workspace: WorkspaceInfo | null, buffers: Buffe
       setError(null);
       const prepare = async () => {
         if (!buffers || !workspace) return;
+        await sessions.get(workspace.sessionId)?.flush();
         const moving = pendingPageEdits(workspace.id);
         if (moving) {
           if (document.querySelector('[aria-modal="true"]')) throw new Error('Finish the page rename before leaving the workspace.');

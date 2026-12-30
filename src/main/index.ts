@@ -11,6 +11,7 @@ import { createKeymapMatcher } from '../shared/keymap';
 import { isYoutubeOrigin, YOUTUBE_EMBED_ORIGIN } from '../shared/youtube';
 import { Access } from './access';
 import { registerNearby } from './sync/nearby-ipc';
+import { ScratchStore } from './scratch';
 import { AppState } from './app-state';
 import { registerPrivilegedSchemes } from './schemes';
 import { emit, handle, onSend, setIpcWindow } from './ipc';
@@ -251,6 +252,19 @@ async function registerWorkspace(settings: SettingsStore): Promise<void> {
   const userData = app.getPath('userData');
   const access = await Access.create({ registryFile: join(userData, 'workspaces.json'), caseInsensitive });
   nearby = registerNearby(access, userData);
+  const scratch = new ScratchStore(join(userData, 'scratch.json'));
+  const scope = (session: string) => {
+    if (!access.workspace || session !== access.workspace.sessionId) throw new Error('Workspace session ended');
+    return access.workspace.id;
+  };
+  const sweep = () => void scratch.cleanup().catch(() => logDiagnostic('scratch-cleanup-failed', {}));
+  sweep();
+  const cleanupInterval = 60 * 60 * 1000;
+  setInterval(sweep, cleanupInterval).unref();
+
+  handle('scratch:open', (session, target) => scratch.open(scope(session), target));
+  handle('scratch:leave', (session, lease) => scratch.leave(scope(session), lease));
+  handle('scratch:save', (session, page, revision) => scratch.save(scope(session), page, revision));
   workspaceIdNow = () => access.workspace?.id ?? null;
   workspaceRootNow = () => access.root;
   protocol.handle(MEDIA_SCHEME, createMediaHandler({ workspaceId: () => access.workspace?.id ?? null, resolve: (path) => access.resolve(path) }));
@@ -314,7 +328,10 @@ async function registerWorkspace(settings: SettingsStore): Promise<void> {
     inspector: workerInspector(join(__dirname, 'inspect-worker.cjs').replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')),
   });
   workspaceHost = host;
-  onSend('app:workspaceShown', (workspaceId) => host.startBackground(workspaceId));
+  onSend('app:workspaceShown', (workspaceId) => {
+    void scratch.cleanup(workspaceId).catch(() => logDiagnostic('scratch-cleanup-failed', {}));
+    host.startBackground(workspaceId);
+  });
   registerAccessHandlers(access, workspaceHost, new AppState(join(userData, 'workspace-state')), benchWorkspaceArg(), selfSourceRoot, async (reason, open) => {
     const win = BrowserWindow.getAllWindows()[0];
     if (!win) return null;

@@ -31,6 +31,10 @@ The view takes `ViewRendererProps` ([`src/contracts/view-renderers.ts`](../../co
 
 **Side note** in the formatting bar adds a Markdown footnote with `shared/article/footnotes.ts`. It is off in properties and code. The editor applies the marker and definition in one transaction, using CodeMirror offsets and the document line separator.
 
+## Scratch preview
+
+Scratch opts into [stable.ts](stable.ts) with a CodeMirror compartment. It shares the Markdown parser and preview specifications. Selection and focus do not change the decorations. Hidden ranges are atomic. A complete parse runs on document changes, and Source removes the preview in place. [exact.ts](exact.ts) tracks each original line separator through edits and history. The selection copier emits escaped, allowlisted HTML and Markdown from the same range. [prompt-tags.ts](prompt-tags.ts) limits a tag alone on its line, such as `<rules>`, to that line so the Markdown after it is still formatted. Backspace at the start of a formatted line removes its mark. Scratch has no file buffer, table tidier, media resolver or shared note history.
+
 ## Dependencies
 
 buffer-store, code-view (read-only fallback), rich-editor (`context.ts` link resolution and image URLs, `link-candidates.ts` for `[[`; both free of ProseMirror), command-palette (registry, through `ViewServices.registerCommands`), media-protocol (image URLs), `src/shared/references` (through `context.ts`)

@@ -19,6 +19,15 @@ Choose **Open Folder…** to open a local folder. **Other ways to start** contai
 
 Existing profiles without a preset use Power or retain a customized mix. The last selected mode applies when both modes are available. Some controls only appear in Workspace.
 
+## Scratch
+
+Press **Command+Shift+J** on macOS or **Ctrl+Shift+J** on Windows, click the note icon beside Settings, or choose **Toggle Scratch** from the command palette. Drag the panel edge or focus it and use the arrow keys to resize. **Source** shows the editable Markdown. **Margin** gives you a separate place for loose text. On a narrow panel, toggle Margin to return to the main text.
+
+- Paste as plain text. Copy a selection to offer Markdown and formatted HTML to the receiving app. Source copies the exact selected Markdown. **Copy Markdown** copies the entire working text as plain text, excluding the margin.
+- Paste first into a blank scratch to enable **Compare**. You can copy the first paste or restore it and undo the restoration. Typing first leaves Compare off for that draft.
+- **New** starts fresh. **Recent** reopens previous drafts. Scratch saves locally per workspace even in Manual Save mode. Drafts expire silently after 14 days without edits, a restore or a successful copy. Viewing a draft does not renew it. A visible draft stays until you leave it.
+- Only **Keep** creates a file. It saves the main Markdown in **Quick Notes** at the workspace root, adding a number if the name exists. The file survives Scratch expiration.
+
 ## Notes and navigation
 
 `Mod` means Command on macOS and Ctrl on Windows. `Mod+Shift+P` opens the command palette. Hiding a button leaves the corresponding command available.

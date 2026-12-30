@@ -23,8 +23,9 @@ import type { TextIndexEvents, TextIndexInvoke } from './text-index';
 import type { ContextBundlerInvoke } from './context-bundler';
 import type { MediaProtocolInvoke } from './media-protocol';
 import type { LlmEvents, LlmInvoke } from './llm';
+import type { ScratchInvoke } from './scratch';
 
-export type InvokeMap = SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WatcherInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke & LlmInvoke;
+export type InvokeMap = ScratchInvoke & SyncInvoke & AgentInvoke & AppInvoke & AccessInvoke & ScannerInvoke & WatcherInvoke & WritePathInvoke & HistoryInvoke & OperationInvoke & ReferenceIndexInvoke & SettingsInvoke & WebSandboxInvoke & TerminalInvoke & TextIndexInvoke & ContextBundlerInvoke & MediaProtocolInvoke & LlmInvoke;
 export type EventMap = SyncEvents & AgentEvents & AppEvents & AccessEvents & ScannerEvents & WatcherEvents & HistoryEvents & OperationEvents & ReferenceIndexEvents & SettingsEvents & WebSandboxEvents & TerminalEvents & TextIndexEvents & LlmEvents;
 export type SendMap = AgentSends & AppSends & WebSandboxSends & TerminalSends;
 
@@ -46,6 +47,9 @@ export const INVOKE_CHANNELS = {
   'agents:guide': true,
   'agents:status': true,
   'agents:mode': true,
+  'scratch:open': true,
+  'scratch:leave': true,
+  'scratch:save': true,
   'app:getInfo': true,
   'app:checkUpdate': true,
   'appState:get': true,
