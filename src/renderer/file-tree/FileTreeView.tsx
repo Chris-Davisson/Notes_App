@@ -687,6 +687,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
           <div className="file-tree__pins-title">Pinned</div>
           {pinned.map((path) => {
             const kind = tree.kindOf?.(path);
+            const canDrag = !locked || kind === 'file';
             const { label, tag } = fileLabel(wsBasename(path), kind === 'file' ? fileExtensions : 'inline');
             return (
               <div
@@ -694,9 +695,9 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
                 className={`file-tree__pin${path === activePath ? ' is-active' : ''}`}
                 title={path}
                 data-path={path}
-                draggable={!locked}
+                draggable={canDrag}
                 onDragStart={(e) => {
-                  if (locked) return e.preventDefault();
+                  if (!canDrag) return e.preventDefault();
                   e.dataTransfer.setData(DRAG_TYPE, path);
                   e.dataTransfer.setData(MULTI_DRAG_TYPE, path);
                 }}
@@ -784,6 +785,8 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
             const row = rows[item.index]!;
             const { label, tag } = fileLabel(row.name, row.kind === 'file' ? fileExtensions : 'inline');
             const isEditing = editing?.mode === 'rename' && editing.path === row.path;
+            // The lock blocks moves at tree drop targets. Files can still link to a canvas.
+            const canDrag = !isEditing && (!locked || row.kind === 'file');
             const isSelected = selection.selected.has(row.path);
             const isFocused = selection.focused === row.path;
             const isCut = cutSet.has(row.path);
@@ -811,9 +814,9 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
                 style={{ top: item.start, height: rowHeight, ['--depth' as string]: row.depth }}
                 data-path={row.path}
                 title={row.path}
-                draggable={!isEditing && !locked}
+                draggable={canDrag}
                 onDragStart={(e) => {
-                  if (locked || isEditing) return e.preventDefault();
+                  if (!canDrag) return e.preventDefault();
                   const bundle = selection.selected.has(row.path) ? [...selection.selected] : [row.path];
                   if (!selection.selected.has(row.path)) setSelection(selectSingle(row.path));
                   e.dataTransfer.setData(DRAG_TYPE, row.path);
@@ -925,7 +928,7 @@ export function FileTreeView({ tree, locked: savedLock, onLockChange, importDrop
       </div>
       {manualOrder && (
         <button type="button" className="file-tree__lock" aria-pressed={locked} aria-label="Lock file positions"
-          title={locked ? 'Unlock file dragging' : 'Lock file positions to prevent dragging'}
+          title={locked ? 'Unlock file positions' : 'Lock file positions'}
           onClick={() => { finishDrag(); onLockChange(!locked); }}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
             <path className="file-tree__shackle" d="M7 11V7a5 5 0 0 1 10 0v4" />

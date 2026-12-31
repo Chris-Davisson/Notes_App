@@ -12,7 +12,7 @@ let app;
 try {
   await mkdir(profile);
   await mkdir(join(workspace, 'Folder'), { recursive: true });
-  const files = { 'Test.md': '# Title', 'Folder/Inside.md': 'Child', 'Tune.wav': '', 'Clip.mp4': '', 'Board.md': '---\nkanban-plugin: board\n---\n\n## Inbox\n' };
+  const files = { 'Map.canvas': JSON.stringify({ nodes: [], edges: [] }), 'Test.md': '# Title', 'Folder/Inside.md': 'Child', 'Tune.wav': '', 'Clip.mp4': '', 'Board.md': '---\nkanban-plugin: board\n---\n\n## Inbox\n' };
   for (const [path, text] of Object.entries(files)) await writeFile(join(workspace, path), text);
   app = await electron.launch({
     args: ['scripts/desktop/isolated.cjs', '--bench-workspace', workspace],
@@ -33,7 +33,7 @@ try {
   const lock = page.getByRole('button', { name: 'Lock file positions' });
   await lock.click();
   await grip.waitFor({ state: 'detached' });
-  assert.equal(await row('Test.md').evaluate(el => el.draggable), false);
+  assert.equal(await row('Test.md').evaluate(el => el.draggable), true);
   for (const mode of ['name', 'modified', 'created']) {
     await sort.selectOption(mode);
     await lock.waitFor({ state: 'detached' });
@@ -41,7 +41,7 @@ try {
     await sort.selectOption('manual');
     await lock.waitFor();
     assert.equal(await lock.getAttribute('aria-pressed'), 'true');
-    assert.equal(await row('Test.md').evaluate(el => el.draggable), false);
+    assert.equal(await row('Test.md').evaluate(el => el.draggable), true);
   }
   await lock.click();
   await grip.waitFor();
@@ -81,6 +81,15 @@ try {
   assert.equal(await page.locator('audio').evaluate(el => el.autoplay), true);
   await row('Clip.mp4').click();
   assert.equal(await page.locator('video').evaluate(el => el.autoplay), false);
+  await row('Map.canvas').click();
+  await by('whiteboard').waitFor();
+  await lock.click();
+  await grip.waitFor({ state: 'detached' });
+  await row('Test.md').dragTo(row('Folder'));
+  await row('Test.md').dragTo(by('whiteboard'));
+  await by('whiteboard').locator('.wb-file__header[title="Test.md"]').waitFor();
+  assert.equal(await readFile(join(workspace, 'Test.md'), 'utf8'), '# Title');
+  console.log('OK  Locked files can be dropped onto a canvas but cannot be moved into a folder');
   console.log('OK  Tree lock, sibling-only drag, Article default, Kanban and independent media playback preferences');
 } catch (error) {
   if (app) console.error(await (await app.firstWindow()).locator('body').innerText());
